@@ -132,3 +132,32 @@ class NativeMCP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 403)
         response = await self.http.get("/mcp")
         self.assertEqual(response.status_code, 405)
+
+
+class OriginConfiguration(unittest.IsolatedAsyncioTestCase):
+    async def test_absent_origin_requires_explicit_opt_in_and_never_allows_bad_present_origin(self):
+        from zeoerp.mcp_server import StrictHTTPBoundary
+        async def accepted(scope, receive, send):
+            from starlette.responses import Response
+            await Response(status_code=204)(scope, receive, send)
+        for allow_missing in (False, True):
+            app = StrictHTTPBoundary(accepted, hosts=["erp.local"],
+                origins=["https://erp.local"], allow_missing_origin=allow_missing)
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app),
+                    base_url="http://erp.local", trust_env=False) as client:
+                self.assertEqual((await client.post("/mcp")).status_code,
+                                 204 if allow_missing else 403)
+                for origin in ("", "https://evil.local"):
+                    self.assertEqual((await client.post("/mcp", headers={"Origin": origin})).status_code, 403)
+                self.assertEqual((await client.post("/mcp", headers={"Origin": "https://erp.local"})).status_code, 204)
+                self.assertEqual((await client.post("/mcp", headers={"Host": "evil.local"})).status_code, 403)
+
+    async def test_factory_rejects_empty_origin_allowlist_entries(self):
+        service = build_synthetic_service()
+        try:
+            with self.assertRaises(ValueError):
+                service.server.app(hosts=["erp.local"], origins=[""])
+            with self.assertRaises(ValueError):
+                service.server.app(hosts=["erp.local"], origins=["https://erp.local"], allow_missing_origin=1)
+        finally:
+            service.demo.engine.close()

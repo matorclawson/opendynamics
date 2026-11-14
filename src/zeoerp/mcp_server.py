@@ -44,15 +44,18 @@ def tool_result(payload):
 
 class StrictHTTPBoundary:
     """Exact fixed Host/Origin, JSON POST only; no public authority from headers."""
-    def __init__(self, app, *, hosts, origins):
+    def __init__(self, app, *, hosts, origins, allow_missing_origin=False):
         self.app, self.hosts, self.origins = app, frozenset(hosts), frozenset(origins)
+        self.allow_missing_origin = allow_missing_origin
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             headers = dict(scope.get("headers", []))
             host = headers.get(b"host", b"").decode("latin1")
-            origin = headers.get(b"origin", b"").decode("latin1")
-            if host not in self.hosts or origin not in self.origins:
+            origin = headers.get(b"origin")
+            allowed_origin = (self.allow_missing_origin if origin is None else
+                              origin.decode("latin1") in self.origins)
+            if host not in self.hosts or not allowed_origin:
                 return await JSONResponse({"error": "transport_refused"}, status_code=403)(scope, receive, send)
             if scope["method"] != "POST":
                 return await JSONResponse({"error": "method_refused"}, status_code=405)(scope, receive, send)
@@ -178,11 +181,13 @@ class ERPServer:
         finally:
             _CURRENT.reset(token)
 
-    def app(self, *, hosts, origins):
-        if not hosts or not origins or any("*" in item for item in (*hosts, *origins)):
+    def app(self, *, hosts, origins, allow_missing_origin=False):
+        if (type(allow_missing_origin) is not bool or not hosts or not origins or
+                any(not item or "*" in item for item in (*hosts, *origins))):
             raise ValueError("EXACT_HOST_ORIGIN_REQUIRED")
         app = self.server.streamable_http_app(json_response=True, stateless_http=True,
             max_request_body_size=16384,
             transport_security=TransportSecuritySettings(allowed_hosts=list(hosts), allowed_origins=list(origins)))
-        app.add_middleware(StrictHTTPBoundary, hosts=hosts, origins=origins)
+        app.add_middleware(StrictHTTPBoundary, hosts=hosts, origins=origins,
+                           allow_missing_origin=allow_missing_origin)
         return app

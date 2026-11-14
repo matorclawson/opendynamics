@@ -60,7 +60,7 @@ operation_status or recovery tool is exposed.
 
 server.app(hosts=[...], origins=[...]) builds a stateless JSON StreamableHTTP
 ASGI application. Hosts and Origins are exact allowlists with no wildcard.
-The HTTP boundary requires POST and the pinned Origin, rejects other methods,
+The HTTP boundary requires POST and the pinned Origin by default, rejects other methods,
 and bounds request bodies to16KiB. This factory starts no socket or process.
 Live inherited-FD/UID/ACL/control-unit proof remains Runtime's install path.
 
@@ -79,3 +79,13 @@ this producer gate uses actual MCP2.3.0 and Core0.53.5.
 
 No MCP host deployment, authenticated live Broker/Google call, model route,
 Telegram/WhatsApp session, or real customer acceptance is claimed here.
+
+An authenticated server composition may explicitly set allow_missing_origin=True.
+Only an absent header is then accepted; empty or unlisted present Origin values
+still refuse, as do wrong Hosts. The default is False. This switch supplies no
+caller authority and does not replace the authenticated context factory.
+
+Dependency admission correction: the existing lock was proposed and source-read,
+but operator admission is outstanding under Architect ans_05d8fc3eb12187c4.
+Do not interpret the reproducible prior test result as permission to install or
+deploy those dependencies. An alternative older-release lock is being prepared.
