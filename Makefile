@@ -1,8 +1,14 @@
-.PHONY: verify check-domain
+PYTHON ?= .venv/bin/python
 
-# Run only through the admitted source-gate venue. No live provider calls.
-verify: check-domain
+.PHONY: setup verify check-domain
+setup:
+	uv venv --python 3.12.13 .venv
+	uv pip install --python $(PYTHON) --require-hashes --only-binary :all: --link-mode=copy --default-index https://pypi.org/simple -r requirements.lock
 
-# Current increment only; MCP/SDK and Broker qualification join the final gate.
+# Full gate includes the real SDK ClientSession/ASGI/Core-adapter workflow.
+# No provider calls or listening service are used.
+verify:
+	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p 'test_*.py' -v
+
 check-domain:
-	PYTHONPATH=src python3 -B -m unittest discover -s tests -p 'test_*.py' -v
+	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p 'test_core.py' -v

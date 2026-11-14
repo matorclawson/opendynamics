@@ -17,13 +17,18 @@ permission, and explicit approval before returning a grant. A RequestContext
 or actor string alone is not authentication. The included test authority is
 synthetic and must not be exposed as a production authentication mechanism.
 
-Step 2 adds a Sheets backend behind a plain value port, an in-memory fake,
-and a custody-Broker adapter. Products/Inventory, Orders, and Customers are
-projected with explicit capacity/availability semantics and durable uncertain
-write holds. See docs/SHEETS-BACKEND.md and the synthetic examples/sheets_demo.py.
-After this step merges, step 3 adds seven MCP tools; step 4 adds the admin
-Status poller and notices through a channel port. No live provider access,
-host deployment, payments, or real customer acceptance is claimed here.
+The Sheets backend provides a plain value port, fake, and custody-Broker
+adapter. The seven-tool MCP server now reuses the real Core registry/adapter
+and official SDK, with closed schemas and an injected verified-context factory.
+See docs/MCP-CONTRACT.md and docs/DEMO-RUNBOOK.md.
+
+make setup installs the approved hash lock into Python3.12.13 .venv.
+make verify includes actual in-process SDK client/server roundtrips.
+PYTHONPATH=src .venv/bin/python -B examples/mcp_demo.py demonstrates all seven
+tools with the in-memory ERP/Sheets composition and explicit synthetic approval.
+The later admin Status poller and channel notices are not implemented here.
+Live authentication, provider, host, and real customer acceptance remain
+separate qualification.
 
 Run the full synthetic suite with make verify on the authorized execution
 route. Tests never call providers. The old unaccepted WhatsApp-specific

@@ -242,6 +242,15 @@ class BrokerContract(unittest.TestCase):
         self.assertEqual(self.requests[-1]["operation_id"], "sheets.update_range")
         self.assertEqual(self.requests[-1]["arguments"]["values"], [[1, 0, 1, ""]])
 
+    def test_formula_prefix_is_passed_as_raw_cell_data_not_an_input_option(self):
+        formula = "=SUM(1,2)"
+        self.values.append_rows("Customers!A1:C100", [["synthetic-id", "demo", formula]], key="literal")
+        self.assertEqual(self.requests[-1]["arguments"]["rows"][0][2], formula)
+        self.assertEqual(set(self.requests[-1]["arguments"]), {"spreadsheet_id", "range", "rows"})
+        memory = InMemoryValues(tables())
+        memory.append_rows("Customers!A1:C100", [["synthetic-id", "demo", formula]], key="literal")
+        self.assertEqual(memory.tables["Customers"][-1][2], formula)
+
     def test_unknown_write_never_retried_inside_adapter(self):
         self.response = TimeoutError("synthetic")
         self.assertEqual(self.values.append_rows("Orders!A1:K400", [["order"]], key="original").status, "ambiguous")
