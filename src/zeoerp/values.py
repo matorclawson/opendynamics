@@ -42,11 +42,14 @@ def bounds(value):
     return result
 
 
-def checked_rows(rows, max_rows, max_columns, max_bytes=None):
+def checked_rows(rows, max_rows, max_columns, max_bytes=None, max_cell_chars=None):
     if (type(rows) is not list or len(rows) > max_rows
             or any(type(row) is not list or len(row) > max_columns for row in rows)
-            or any(type(v) not in (str, int, float) for row in rows for v in row)):
+            or any(type(v) not in (str, int, float, bool, type(None)) for row in rows for v in row)):
         raise ValuesUnavailable("INVALID_VALUES")
+    if max_cell_chars is not None and any(
+            isinstance(value, str) and len(value) > max_cell_chars for row in rows for value in row):
+        raise ValuesUnavailable("CELL_TOO_LARGE")
     import json
     try:
         raw = json.dumps(rows, allow_nan=False).encode()
@@ -104,7 +107,8 @@ class BrokerValues:
     Tests inject recording types; they do not prove the live SDK/auth wire.
     """
     def __init__(self, client, request_factory, *, connection_id, spreadsheet_id, expect):
-        if not connection_id or not spreadsheet_id or expect is None:
+        if (not connection_id or type(spreadsheet_id) is not str or
+                not re.fullmatch(r"[A-Za-z0-9_-]{20,100}", spreadsheet_id) or expect is None):
             raise ValuesUnavailable("BOUND_CONNECTION_REQUIRED")
         self.client, self.request_factory = client, request_factory
         self.connection_id, self.spreadsheet_id, self.expect = connection_id, spreadsheet_id, expect
@@ -121,8 +125,15 @@ class BrokerValues:
             raise ValuesUnavailable("READ_TOO_LARGE")
         try:
             response = self._invoke("sheets.read_range", {"range": range_}, "read_"+uuid.uuid4().hex)
+            error = getattr(response, "normalized_error", None)
+            if (response.status == "failed_safe" and error is not None and
+                    getattr(error, "message", None) == "sheets_result_too_large"):
+                raise ValuesUnavailable("BROKER_RESULT_TOO_LARGE")
             if response.status != "confirmed" or type(response.result) is not dict:
                 raise ValuesUnavailable("READ_NOT_CONFIRMED")
+            import json
+            if len(json.dumps(response.result, allow_nan=False).encode()) > 256 * 1024:
+                raise ValuesUnavailable("RESULT_TOO_LARGE")
             returned = response.result.get("range", "").replace("'", "")
             r_sheet, r_start, r_col, r_end, r_last = bounds(returned)
             if (r_sheet, r_start, r_col) != (sheet, start, col) or r_end > end or r_last > last:
@@ -135,7 +146,9 @@ class BrokerValues:
 
     def _write(self, operation, range_, rows, key):
         _, start, col, end, last = bounds(range_)
-        checked_rows(rows, min(50, end-start), last-col, 16384)
+        checked_rows(rows, min(50, end-start), min(20, last-col), 16384, max_cell_chars=2000)
+        if not rows or any(not row for row in rows):
+            raise ValuesUnavailable("INVALID_VALUES")
         if not key or len(key) > 200:
             raise ValuesUnavailable("INVALID_EFFECT_KEY")
         argument = "rows" if operation == "sheets.append_rows" else "values"

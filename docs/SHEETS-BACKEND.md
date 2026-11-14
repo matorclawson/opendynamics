@@ -10,8 +10,10 @@ BrokerValues delegates exactly sheets.read_range, sheets.append_rows, and
 sheets.update_range to an already-admitted HostedConnectionClient. Its
 request_factory is the existing Core HostedOperationRequest type; connection,
 spreadsheet, and expected enrollment binding are injected by the owning
-composition. Adapter tests use recording request/client types. Actual Core SDK,
-device pairing, live Broker and Google consent are not qualified by those tests.
+composition. Compatibility tests now use the actual approved Core HostedConnectionClient,
+HostedOperationRequest/Response and a synthetic authorized transport against the
+pinned Broker request schemas. Device pairing, actual Broker HTTP wire, live
+Google consent and provider operations are not qualified by those tests.
 SheetsBackend is bound to one explicit company and refuses another company's
 journal. Derive the expected enrollment binding from the admitted connection,
 not a spreadsheet name invented by the caller.
@@ -88,3 +90,40 @@ Step 3 adds the seven-tool MCP server only after this step merges. Step 4 adds
 admin Status polling and channel-port notices; this increment claims neither.
 No installed Broker, provider write, real user, or consumer acceptance is
 inferred from synthetic tests.
+
+
+## Pinned Broker contract compatibility
+
+The authoritative request models at rodriveracom/zeoconnect
+c4d9410efb757c5dec88206bbf513be57a25ce63, app/connectors/google_sheets.py,
+REQUIRE spreadsheet_id. It is the operator-selected spreadsheet from enrollment;
+the Broker kernel refuses a different resource. The caller cannot pick an
+arbitrary sheet or omit the required field. Connect corrected its earlier
+contrary wording in ans_0ae07dabc396b00e. Enrollment binding remains separate
+and comes from the admitted connection, not from a guessed spreadsheet name.
+
+tests/fixtures/broker-sheets-c4d9410e.json records the exact source SHA256 and
+schemas generated from its unchanged pure request-model prefix. No Broker,
+Google credential or enrollment module is imported. Broker implementation later
+uses Python3.14 exception syntax; its request-model prefix can be evaluated by
+the admitted Python3.12 client. Custom validators' limits are recorded separately.
+Tests exercise actual Core types and a synthetic authorized transport; they
+are compatibility evidence, not remote kernel or live consent proof.
+
+Before dispatch, writes require1..50 nonempty rows,1..20 cells per row within
+the selected A1 range, at most2000 characters per string cell and16KiB encoded
+rows. Reads remain bounded to5000 requested cells and256KiB returned values.
+The adapter's byte check occurs after the typed response is in memory: it
+bounds processing and propagation, not bytes received from the network.
+Actual receipt limits belong to the admitted transport and Broker. The
+Broker's known sheets_result_too_large failed-safe refusal maps to the stable
+BROKER_RESULT_TOO_LARGE error, never an automatic retry.
+The adapter accepts the Broker's boolean and null cell values without converting
+them to money or stock integers. Domain catalog validation still refuses invalid
+numeric fields; an Active checkbox may be boolean. Formula-prefixed strings
+remain plain data; only the Broker's fixed RAW operations are exposed.
+
+Unknown and failed-safe outcomes are returned without automatic retry. No new
+key is invented by this adapter. Existing company-journal reconciliation retains
+the original projection; a later live trial still needs the operator's installed
+Broker, actual connection/enrollment/grants and protected Sheet.
