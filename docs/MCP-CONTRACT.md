@@ -85,10 +85,13 @@ Only an absent header is then accepted; empty or unlisted present Origin values
 still refuse, as do wrong Hosts. The default is False. This switch supplies no
 caller authority and does not replace the authenticated context factory.
 
-Dependency admission correction: the existing lock was proposed and source-read,
-but operator admission is outstanding under Architect ans_05d8fc3eb12187c4.
-Do not interpret the reproducible prior test result as permission to install or
-deploy those dependencies. An alternative older-release lock is being prepared.
+Dependency admission: operator decision relayed in Architect primary
+msg-architect-arch-zeoerp-lock-b-approved-20261114 approves only lock B,
+SHA256 bc8b485512ac65812b245056716fb9b688e242ae8c2b5a60353fe0af5ac3bebe.
+It contains 45 packages with nine older third-party pins. The former A lock
+e1faf1d3 is not approved. Install and qualify B in a fresh environment; do not
+reuse A's test receipt as proof for B. Source gates still do not grant live
+provider, credential or host deployment authority.
 
 Duplicate Origin headers are always refused with HTTP403, including identical
 values and either ordering of allowed/unlisted values. They are never collapsed
