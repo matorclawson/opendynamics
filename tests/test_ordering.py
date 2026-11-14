@@ -111,6 +111,24 @@ class OrderingControls(unittest.TestCase):
         self.assertEqual(self.engine.list_products()[0]["available"], 0)
         self.assertEqual(self.engine.operation_status(context, result["operation_id"])["result"], result)
 
+    def test_private_original_lookup_recovers_without_effects_after_restart(self):
+        draft, context = self.draft()
+        payload = [{"product_id": "tea", "quantity": 1}]
+        self.engine.close()
+        self.engine = self.open_engine()
+        before = list(self.engine.db.execute("SELECT * FROM outbox"))
+        self.assertEqual(self.engine.original_operation_id(
+            context, "create_draft_order", payload), draft["operation_id"])
+        self.assertEqual(len(before), self.engine.db.execute("SELECT count(*) FROM outbox").fetchone()[0])
+        self.assertFalse(self.sheets.calls)
+        self.assertFalse(self.notifier.calls)
+        with self.assertRaisesRegex(Refused, "NOT_FOUND"):
+            self.engine.original_operation_id(context, "create_draft_order",
+                                              [{"product_id": "tea", "quantity": 2}])
+        other = self.context("create_draft_order", sender="whatsapp:+12025550102")
+        with self.assertRaisesRegex(Refused, "NOT_FOUND"):
+            self.engine.original_operation_id(other, "create_draft_order", payload)
+
     def test_false_yes_assertion_cannot_override_broker_body(self):
         draft, _ = self.draft()
         with self.assertRaisesRegex(Refused, "EXPLICIT_CONFIRMATION_REQUIRED"):

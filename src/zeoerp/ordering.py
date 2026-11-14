@@ -355,6 +355,26 @@ class Ordering:
                     "admin_notification_event": event}
         return self._mutation(context, "request_human_handoff", {"order_id": order_id, "reason": reason}, apply)
 
+    def original_operation_id(self, context, tool_name, canonical_payload):
+        """Private owner recovery seam, never registered as a model tool.
+
+        The admitted bridge supplies the original SID and the same normalized
+        domain payload used by _mutation. This lookup verifies the Broker
+        customer binding, reads only, and never queues or dispatches effects.
+        Missing or mismatched originals remain held at the transport boundary.
+        """
+        customer = self._customer(context)
+        if context.discriminator != tool_name:
+            raise Refused("CONTEXT_OPERATION_MISMATCH")
+        fingerprint = _digest([tool_name, canonical_payload])
+        with self._transaction():
+            row = self.db.execute("SELECT * FROM operations WHERE sid=?",
+                                  (context.message_sid,)).fetchone()
+            if (row is None or row["customer"] != customer
+                    or row["kind"] != tool_name or row["digest"] != fingerprint):
+                raise Refused("NOT_FOUND")
+            return json.loads(row["result"])["operation_id"]
+
     def operation_status(self, context, operation_id):
         customer = self._customer(context)
         with self._transaction():
