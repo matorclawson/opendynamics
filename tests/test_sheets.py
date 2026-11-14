@@ -228,13 +228,13 @@ class BrokerContract(unittest.TestCase):
                     raise outer.response
                 return outer.response
         self.values = BrokerValues(Client(), lambda **fields: fields,
-            connection_id="connection", spreadsheet_id="sheet", expect={"connection_revision": "1", "external_identity": "sheet"})
+            connection_id="connection", spreadsheet_id="synthetic_sheet_00000001", expect={"connection_revision": "1", "external_identity": "sheet"})
 
     def test_closed_operations_payloads_and_bound_resource_only(self):
         self.assertEqual(self.values.read_range("Products!A1:B2"), [["x", "y"]])
         request = self.requests[-1]
         self.assertEqual(request["operation_id"], "sheets.read_range")
-        self.assertEqual(request["arguments"], {"spreadsheet_id": "sheet", "range": "Products!A1:B2"})
+        self.assertEqual(request["arguments"], {"spreadsheet_id": "synthetic_sheet_00000001", "range": "Products!A1:B2"})
         self.assertEqual(request["expect"]["connection_revision"], "1")
         self.values.append_rows("Orders!A1:K400", [["order"]], key="original")
         self.assertEqual(self.requests[-1]["arguments"]["rows"], [["order"]])
