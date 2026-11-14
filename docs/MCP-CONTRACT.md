@@ -94,3 +94,9 @@ Duplicate Origin headers are always refused with HTTP403, including identical
 values and either ordering of allowed/unlisted values. They are never collapsed
 into an implicit selection. Native SDK tests exercise absent Origin through the
 full opted-in app and its SDK TransportSecuritySettings, plus duplicate refusal.
+
+order_status confirms projection only when the exact current Orders version,
+its customer row, and each referenced product inventory payload have matching
+confirmed journal evidence. A projected Orders row alone cannot release a
+caller hold while inventory or customer projection is unresolved. Missing or
+stale related evidence remains pending; this read never resends a write.

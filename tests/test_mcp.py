@@ -122,6 +122,24 @@ class NativeMCP(unittest.IsolatedAsyncioTestCase):
                          (2, "pending", "pending"))
 
     @native_fixture
+    async def test_status_keeps_hold_when_order_projected_but_inventory_is_unknown(self):
+        from zeoerp.values import WriteResult
+        draft = await self.call("create_draft_order", {"lines": [{"product_id": "tea", "quantity": 2}]}, "draft")
+        order_id = draft["data"]["order_id"]
+        original = self.service.demo.values.update_range
+        def interrupted(range_, rows, *, key):
+            if range_.startswith("Products!"):
+                return WriteResult("ambiguous")
+            return original(range_, rows, key=key)
+        self.service.demo.values.update_range = interrupted
+        result = await self.call("confirm_order", {"order_id": order_id, "draft_version": 1},
+            "confirm", approval=DraftApproval(order_id, 1))
+        self.assertEqual(result["projection"], "pending")
+        self.assertEqual(self.service.demo.values.tables["Orders"][1][2], "confirmed")
+        status = await self.call("order_status", {"order_id": order_id}, "status")
+        self.assertEqual((status["state"], status["projection"]), ("pending", "pending"))
+
+    @native_fixture
     async def test_missing_binding_host_and_origin_fail_closed(self):
         self.http.headers.pop("X-ZeoERP-Request-ID", None)
         result = await self.session.call_tool("my_orders", {})

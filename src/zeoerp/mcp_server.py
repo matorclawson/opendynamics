@@ -121,20 +121,39 @@ class ERPServer:
         return [item for item in statuses if item["entity"] in entities]
 
     def _projection_state(self, order):
-        entity = "Orders:"+order["order_id"]
-        with self.engine._transaction():
-            present = self.engine.db.execute(
-                "SELECT name FROM sqlite_master WHERE name='sheet_effects'").fetchone()
-            if not present:
-                return "pending"
-            rows = self.engine.db.execute(
-                "SELECT state,payload FROM sheet_effects WHERE entity=? ORDER BY rowid", (entity,)).fetchall()
-            if not rows or any(row["state"] != "confirmed" for row in rows):
-                return "pending"
-            # An older confirmed draft projection does not prove the current
-            # confirmed/canceled version reached the Sheet.
-            latest = json.loads(rows[-1]["payload"])
-            return "confirmed" if latest[0][9] == _digest(order) else "pending"
+        # Status is evidence for the complete related business projection, not
+        # merely the Orders row. A caller may reconcile a hold from this answer.
+        try:
+            snapshot = self.engine.export_snapshot()
+            customer = next(c for c in snapshot["customers"] if c["customer_id"] == order["customer_id"])
+            expected = {"Customers:" + customer["customer_id"]:
+                        [[customer["customer_id"], customer["channel"], customer["user_display"]]]}
+            products = {line["product_id"] for line in order["lines"]}
+            stock = {item["product_id"]: item for item in snapshot["inventory"]}
+            for product in products:
+                item = stock[product]
+                expected["Products:" + product] = [[item["reserved"], item["fulfilled"],
+                                                   item["available"], item["exception"] or ""]]
+            entity = "Orders:" + order["order_id"]
+            with self.engine._transaction():
+                present = self.engine.db.execute(
+                    "SELECT name FROM sqlite_master WHERE name='sheet_effects'").fetchone()
+                if not present:
+                    return "pending"
+                for name in (*expected, entity):
+                    rows = self.engine.db.execute(
+                        "SELECT state,payload FROM sheet_effects WHERE entity=? ORDER BY rowid", (name,)).fetchall()
+                    if not rows or any(row["state"] != "confirmed" for row in rows):
+                        return "pending"
+                    latest = json.loads(rows[-1]["payload"])
+                    if name == entity:
+                        if latest[0][9] != _digest(order):
+                            return "pending"
+                    elif latest != expected[name]:
+                        return "pending"
+            return "confirmed"
+        except Exception:
+            return "pending"
 
     async def _boundary(self, ctx, call_next):
         if ctx.method == "tools/list":
