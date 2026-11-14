@@ -14,6 +14,7 @@ import time
 from typing import Callable
 
 from .ports import InboundMessage, InboundPort, NotifierPort, Product, SheetPort, TrustedContext
+from .prompts import confirmation_prompt
 
 
 class Refused(ValueError):
@@ -133,8 +134,8 @@ class Ordering:
                 not isinstance(p, Product)
                 or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", p.product_id)
                 or p.product_id in result
-                or type(p.price_minor) is not int or p.price_minor < 0
-                or type(p.stock_total) is not int or p.stock_total < 0
+                or type(p.price_minor) is not int or not 0 <= p.price_minor <= 10 ** 12
+                or type(p.stock_total) is not int or not 0 <= p.stock_total <= 10 ** 9
                 or type(p.scale) is not int or not 0 <= p.scale <= 4
                 or not re.fullmatch(r"[A-Z]{3}", p.currency)
                 or type(p.active) is not bool
@@ -240,9 +241,14 @@ class Ordering:
                              self.clock() + 600, prompt))
             row = self._order(order_id, customer)
             projection = self._project(row)
+            try:
+                body = confirmation_prompt(order_id, 1, selected, row["currency"], row["scale"], row["total"], prompt)
+            except ValueError:
+                raise Refused("PROMPT_TOO_LONG") from None
             self._queue(prompt, "notification", {"kind": "confirmation_prompt", "audience": "customer",
                                                 "order_id": order_id, "draft_version": 1,
                                                 "recipient": message.sender,
+                                                "body": body,
                                                 "currency": row["currency"], "total_minor": row["total"],
                                                 "scale": row["scale"]}, projection)
             return self._view(row)
