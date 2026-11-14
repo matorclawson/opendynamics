@@ -117,6 +117,23 @@ class SheetsWorkflow(unittest.TestCase):
         self.assertEqual(len([call for call in self.values.calls if call[0] == "read"]), 3)
         self.assertEqual([call for call in self.values.calls if call[0] != "read"], [])
 
+    def test_cancellation_returning_to_old_available_is_a_new_intent(self):
+        draft = self.draft()
+        self.backend.sync(self.engine)
+        confirmed = self.confirm(draft)
+        self.backend.sync(self.engine)
+        self.engine.cancel_order(self.context(), draft["order_id"], confirmed["version"])
+        results = self.backend.sync(self.engine)
+        self.assertTrue(all(item["state"] == "confirmed" for item in results))
+        self.assertEqual(self.values.tables["Products"][1][7:11], [0, 0, 2, ""])
+        keys = [row["id"] for row in self.engine.db.execute(
+            "SELECT id FROM sheet_effects WHERE entity='Products:tea'")]
+        self.assertEqual(len(keys), 3)
+        self.assertEqual(len(set(keys)), 3)
+        before = len([call for call in self.values.calls if call[0] != "read"])
+        self.backend.sync(self.engine)
+        self.assertEqual(before, len([call for call in self.values.calls if call[0] != "read"]))
+
     def test_duplicate_order_id_and_tampered_row_refuse(self):
         draft = self.draft()
         self.backend.sync(self.engine)
@@ -224,6 +241,15 @@ class BrokerContract(unittest.TestCase):
         self.values.update_range("Products!H2:K2", [[1, 0, 1, ""]], key="inventory")
         self.assertEqual(self.requests[-1]["operation_id"], "sheets.update_range")
         self.assertEqual(self.requests[-1]["arguments"]["values"], [[1, 0, 1, ""]])
+
+    def test_formula_prefix_is_passed_as_raw_cell_data_not_an_input_option(self):
+        formula = "=SUM(1,2)"
+        self.values.append_rows("Customers!A1:C100", [["synthetic-id", "demo", formula]], key="literal")
+        self.assertEqual(self.requests[-1]["arguments"]["rows"][0][2], formula)
+        self.assertEqual(set(self.requests[-1]["arguments"]), {"spreadsheet_id", "range", "rows"})
+        memory = InMemoryValues(tables())
+        memory.append_rows("Customers!A1:C100", [["synthetic-id", "demo", formula]], key="literal")
+        self.assertEqual(memory.tables["Customers"][-1][2], formula)
 
     def test_unknown_write_never_retried_inside_adapter(self):
         self.response = TimeoutError("synthetic")

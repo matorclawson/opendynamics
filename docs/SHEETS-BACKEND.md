@@ -60,7 +60,9 @@ marked confirmed from an optimistic local write cache. No network write occurs
 under the journal lock.
 
 Each projection has a stable logical identity and persistent sheet_effects
-claim, committed before the external write. Unknown/inflight writes are held;
+claim, committed before the external write. A new state transition that returns
+to an earlier value (such as cancellation restoring original Available) gets a
+new chained intent key; a retry of the latest intent retains its original key. Unknown/inflight writes are held;
 they are never appended again or silently assigned a new key. After restart,
 an exact positive readback of the uniquely identified original projection can
 reconcile it. Absence does not prove no effect. A later version cannot jump

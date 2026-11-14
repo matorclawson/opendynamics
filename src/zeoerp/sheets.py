@@ -156,9 +156,15 @@ class SheetsBackend:
 
     def _effect(self, engine, entity, range_, rows, *, append, verify, semantic=None):
         logical = rows if semantic is None else semantic
-        key = "sheet_" + _digest([entity, logical])
         payload = _json(logical)
         with engine._transaction():
+            latest = engine.db.execute(
+                "SELECT id,payload FROM sheet_effects WHERE entity=? ORDER BY rowid DESC LIMIT 1",
+                (entity,)).fetchone()
+            # A legitimate transition back to an earlier cell value is a NEW
+            # intent. Retrying the same latest intent must retain its old key.
+            key = (latest["id"] if latest is not None and latest["payload"] == payload else
+                   "sheet_" + _digest([entity, logical, latest["id"] if latest else None]))
             pending = engine.db.execute(
                 "SELECT * FROM sheet_effects WHERE entity=? AND state!='confirmed'", (entity,)).fetchall()
         # A later record version cannot jump over an unresolved older write.
@@ -174,6 +180,8 @@ class SheetsBackend:
             prior = engine.db.execute("SELECT * FROM sheet_effects WHERE id=?", (key,)).fetchone()
             if prior is not None:
                 return {"entity": entity, "state": "held", "reason": "PROJECTION_REQUIRES_RECONCILIATION"}
+            if engine.db.execute("SELECT 1 FROM sheet_effects WHERE entity=? AND state!='confirmed'", (entity,)).fetchone():
+                return {"entity": entity, "state": "held", "reason": "EARLIER_PROJECTION_UNRESOLVED"}
             engine.db.execute("INSERT INTO sheet_effects VALUES(?,?,?,'inflight',NULL,NULL)",
                               (key, entity, payload))
         status, receipt = "ambiguous", None
