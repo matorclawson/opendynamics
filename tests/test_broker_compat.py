@@ -11,6 +11,7 @@ from zeo_core.integrations.hosted.client import (
     HostedConnectionClient, HostedExpectedBinding, HostedOperationRequest,
     HostedOperationResponse,
 )
+from zeo_core.contracts.connections import NormalizedError, NormalizedErrorCode
 
 from zeoerp.values import BrokerValues, ValuesUnavailable
 
@@ -75,6 +76,28 @@ class BrokerSDKCompatibility(unittest.TestCase):
     def test_single_cell_at_contract_limit_is_allowed(self):
         self.confirmed_write()
         self.values.append_rows("Customers!A1:C100", [["x" * 2000]], key="bounded")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_exact_fifty_rows_and_twenty_columns_are_accepted(self):
+        self.confirmed_write()
+        rows = [[1] * 20 for _ in range(50)]
+        self.values.update_range("Orders!A1:T50", rows, key="full-bounds")
+        self.assertEqual(self.calls[0]["arguments"]["values"], rows)
+
+    def test_exact_five_thousand_read_cells_and_smaller_quoted_extent(self):
+        self.response["result"]["range"] = "'Products'!A1:C1"
+        self.assertEqual(self.values.read_range("Products!A1:T250"), [["tea", True, None]])
+        before = len(self.calls)
+        with self.assertRaisesRegex(ValuesUnavailable, "READ_TOO_LARGE"):
+            self.values.read_range("Products!A1:T251")
+        self.assertEqual(len(self.calls), before)
+
+    def test_known_broker_result_size_refusal_has_stable_error(self):
+        self.response = {"status": "failed_safe", "execution_id": "synthetic-size-refusal",
+                         "normalized_error": NormalizedError(code=NormalizedErrorCode.REQUEST_REFUSED,
+                                                             message="sheets_result_too_large")}
+        with self.assertRaisesRegex(ValuesUnavailable, "BROKER_RESULT_TOO_LARGE"):
+            self.values.read_range("Products!A1:C1")
         self.assertEqual(len(self.calls), 1)
 
     def test_invalid_spreadsheet_refuses_before_transport(self):

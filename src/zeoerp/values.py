@@ -125,6 +125,10 @@ class BrokerValues:
             raise ValuesUnavailable("READ_TOO_LARGE")
         try:
             response = self._invoke("sheets.read_range", {"range": range_}, "read_"+uuid.uuid4().hex)
+            error = getattr(response, "normalized_error", None)
+            if (response.status == "failed_safe" and error is not None and
+                    getattr(error, "message", None) == "sheets_result_too_large"):
+                raise ValuesUnavailable("BROKER_RESULT_TOO_LARGE")
             if response.status != "confirmed" or type(response.result) is not dict:
                 raise ValuesUnavailable("READ_NOT_CONFIRMED")
             import json

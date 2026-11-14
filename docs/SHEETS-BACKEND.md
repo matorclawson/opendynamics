@@ -113,6 +113,11 @@ are compatibility evidence, not remote kernel or live consent proof.
 Before dispatch, writes require1..50 nonempty rows,1..20 cells per row within
 the selected A1 range, at most2000 characters per string cell and16KiB encoded
 rows. Reads remain bounded to5000 requested cells and256KiB returned values.
+The adapter's byte check occurs after the typed response is in memory: it
+bounds processing and propagation, not bytes received from the network.
+Actual receipt limits belong to the admitted transport and Broker. The
+Broker's known sheets_result_too_large failed-safe refusal maps to the stable
+BROKER_RESULT_TOO_LARGE error, never an automatic retry.
 The adapter accepts the Broker's boolean and null cell values without converting
 them to money or stock integers. Domain catalog validation still refuses invalid
 numeric fields; an Active checkbox may be boolean. Formula-prefixed strings
