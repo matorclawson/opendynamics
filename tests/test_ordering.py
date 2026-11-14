@@ -147,6 +147,28 @@ class OrderingControls(unittest.TestCase):
         self.assertFalse(self.sheets.calls)
         self.assertFalse(self.notifier.calls)
 
+    def test_private_bridge_recomputes_payload_and_returns_original_tuple(self):
+        import asyncio
+        from zeoerp.recovery import OriginalLookupBridge
+        draft, context = self.draft()
+        bridge = OriginalLookupBridge(self.engine, lambda sid, tool: context)
+        arguments = {"lines": [{"product_id": "tea", "quantity": 1}]}
+        async def exercise():
+            found = await bridge.lookup_original(message_sid=context.message_sid,
+                tool="create_draft_order", arguments=arguments, canonical_payload=arguments["lines"])
+            self.assertEqual((found.message_sid, found.tool, found.arguments, found.operation_id),
+                (context.message_sid, "create_draft_order", arguments, draft["operation_id"]))
+            changed = {"lines": [{"product_id": "tea", "quantity": 2}]}
+            self.assertIsNone(await bridge.lookup_original(message_sid=context.message_sid,
+                tool="create_draft_order", arguments=changed, canonical_payload=changed["lines"]))
+            with self.assertRaisesRegex(Refused, "RECOVERY_PAYLOAD_MISMATCH"):
+                await bridge.lookup_original(message_sid=context.message_sid,
+                    tool="create_draft_order", arguments=arguments, canonical_payload=changed["lines"])
+        asyncio.run(exercise())
+        self.assertEqual(self.engine.db.execute("SELECT count(*) FROM operations").fetchone()[0], 1)
+        self.assertFalse(self.sheets.calls)
+        self.assertFalse(self.notifier.calls)
+
     def test_false_yes_assertion_cannot_override_broker_body(self):
         draft, _ = self.draft()
         with self.assertRaisesRegex(Refused, "EXPLICIT_CONFIRMATION_REQUIRED"):
