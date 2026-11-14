@@ -89,3 +89,8 @@ Dependency admission correction: the existing lock was proposed and source-read,
 but operator admission is outstanding under Architect ans_05d8fc3eb12187c4.
 Do not interpret the reproducible prior test result as permission to install or
 deploy those dependencies. An alternative older-release lock is being prepared.
+
+Duplicate Origin headers are always refused with HTTP403, including identical
+values and either ordering of allowed/unlisted values. They are never collapsed
+into an implicit selection. Native SDK tests exercise absent Origin through the
+full opted-in app and its SDK TransportSecuritySettings, plus duplicate refusal.

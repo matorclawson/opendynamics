@@ -50,7 +50,10 @@ class StrictHTTPBoundary:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
-            headers = dict(scope.get("headers", []))
+            raw_headers = scope.get("headers", [])
+            if sum(name.lower() == b"origin" for name, _ in raw_headers) > 1:
+                return await JSONResponse({"error": "transport_refused"}, status_code=403)(scope, receive, send)
+            headers = dict(raw_headers)
             host = headers.get(b"host", b"").decode("latin1")
             origin = headers.get(b"origin")
             allowed_origin = (self.allow_missing_origin if origin is None else

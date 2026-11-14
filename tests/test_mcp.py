@@ -161,3 +161,31 @@ class OriginConfiguration(unittest.IsolatedAsyncioTestCase):
                 service.server.app(hosts=["erp.local"], origins=["https://erp.local"], allow_missing_origin=1)
         finally:
             service.demo.engine.close()
+
+
+class MissingOriginSDK(unittest.IsolatedAsyncioTestCase):
+    async def test_actual_sdk_app_missing_origin_opt_in_and_duplicate_refusal(self):
+        service = build_synthetic_service()
+        app = service.server.app(hosts=["erp.local"], origins=["https://erp.local"],
+                                 allow_missing_origin=True)
+        try:
+            async with app.router.lifespan_context(app):
+                async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app),
+                        base_url="http://erp.local", trust_env=False) as http:
+                    for origins in (("https://erp.local", "https://evil.local"),
+                                    ("https://evil.local", "https://erp.local"),
+                                    ("https://erp.local", "https://erp.local")):
+                        response = await http.post("/mcp", headers=[("Origin", value) for value in origins], json={})
+                        self.assertEqual(response.status_code, 403)
+                    async with streamable_http_client("http://erp.local/mcp", http_client=http,
+                                                       terminate_on_close=False) as streams:
+                        async with ClientSession(streams[0], streams[1]) as session:
+                            await session.initialize()
+                            self.assertEqual(len((await session.list_tools()).tools), 7)
+                            service.bindings.issue("no-origin-read")
+                            http.headers["X-ZeoERP-Request-ID"] = "no-origin-read"
+                            result = await session.call_tool("list_products", {})
+                            self.assertTrue(result.structured_content["data"]["ok"])
+                            self.assertNotIn("Origin", http.headers)
+        finally:
+            service.demo.engine.close()
