@@ -53,7 +53,11 @@ not inserted as customers merely for fulfilling an order.
 Orders/reservations remain authoritative in the local company journal.
 SheetsBackend.sync projects one consistent local snapshot; it is not the later
 admin Status poller. Catalog reads happen outside SQLite transactions and use
-at most a ten-second cache. No network write occurs under the journal lock.
+at most a ten-second cache. Each sync reads the three tabs once into a bounded
+request snapshot, then reads each written tab once for batch readback: at most
+six reads regardless of order count (three on an unchanged sync). No result is
+marked confirmed from an optimistic local write cache. No network write occurs
+under the journal lock.
 
 Each projection has a stable logical identity and persistent sheet_effects
 claim, committed before the external write. Unknown/inflight writes are held;

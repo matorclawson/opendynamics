@@ -4,6 +4,8 @@ The journal remains authoritative for orders/reservations. Sheet Status is an
 admin-owned column. All provider operations run outside SQLite transactions.
 """
 from collections import Counter
+from contextlib import contextmanager
+import copy
 import json
 import re
 import threading
@@ -36,18 +38,53 @@ class SheetsBackend:
         self._cached = ()
         self._product_rows = {}
         self.issues = []
+        self._sync_tables = None
+        self._readbacks = []
 
     def invalidate(self):
         with self.lock:
             self._loaded_at = None
 
-    def _table(self, name):
+    def _fetch_table(self, name):
         rows = self.values.read_range(RANGES[name])
         if not rows or rows[0] != HEADERS[name]:
             raise ValuesUnavailable("SHEET_HEADER_MISMATCH")
         if len(rows) >= (401 if name != "Customers" else 1001):
             raise ValuesUnavailable("SHEET_WINDOW_FULL")
         return rows
+
+    def _table(self, name):
+        if self._sync_tables is not None:
+            return copy.deepcopy(self._sync_tables[name])
+        return self._fetch_table(name)
+
+    @contextmanager
+    def _sync_snapshot(self):
+        try:
+            self._sync_tables = {name: self._fetch_table(name) for name in RANGES}
+            self._readbacks = []
+            yield
+        finally:
+            self._sync_tables = None
+            self._readbacks = []
+
+    def _finish_readbacks(self, engine):
+        errors = set()
+        for table in {item[0] for item in self._readbacks}:
+            try:
+                self._sync_tables[table] = self._fetch_table(table)
+            except Exception:
+                errors.add(table)
+        for table, key, verify, result in self._readbacks:
+            try:
+                confirmed = table not in errors and verify()
+            except Exception:
+                confirmed = False
+            result["state"] = "confirmed" if confirmed else "held"
+            if not confirmed:
+                result["reason"] = "READBACK_NOT_VERIFIED"
+            with engine._transaction():
+                engine.db.execute("UPDATE sheet_effects SET state=? WHERE id=?", (result["state"], key))
 
     @staticmethod
     def _integer(value, maximum):
@@ -144,13 +181,16 @@ class SheetsBackend:
             method = self.values.append_rows if append else self.values.update_range
             outcome = method(range_, rows, key=key)
             status, receipt = outcome.status, outcome.receipt
-            state = "confirmed" if status == "confirmed" and verify() else "held"
+            state = "pending_readback" if status == "confirmed" else "held"
         except Exception:
             state = "held"
         with engine._transaction():
             engine.db.execute("UPDATE sheet_effects SET state=?,provider_status=?,receipt=? WHERE id=?",
                               (state, status, receipt, key))
-        return {"entity": entity, "state": state}
+        result = {"entity": entity, "state": state}
+        if state == "pending_readback":
+            self._readbacks.append((range_.split("!")[0], key, verify, result))
+        return result
 
     def _publish_record(self, engine, table, identifier, owned):
         found = self._record(table, identifier)
@@ -179,7 +219,7 @@ class SheetsBackend:
         """Project a consistent local snapshot. Not an admin Status poller."""
         if engine.company != self.company_id:
             raise Refused("WRONG_COMPANY_BACKEND")
-        with self.lock:
+        with self.lock, self._sync_snapshot():
             self._ensure_journal(engine)
             self.invalidate()
             snapshot = engine.export_snapshot()  # Its catalog I/O precedes BEGIN.
@@ -213,6 +253,7 @@ class SheetsBackend:
                     return len(rows) >= number and self._same((rows[number-1]+[""]*11)[9:11], owned)
                 results.append(self._effect(engine, "ProductIssue:"+str(number),
                     f"Products!J{number}:K{number}", [owned], append=False, verify=verify))
+            self._finish_readbacks(engine)
             with engine._transaction():
                 unresolved = engine.db.execute("SELECT DISTINCT entity FROM sheet_effects WHERE state!='confirmed'").fetchall()
             reported = {item["entity"] for item in results}

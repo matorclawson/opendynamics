@@ -103,6 +103,20 @@ class SheetsWorkflow(unittest.TestCase):
         finally:
             other.close()
 
+    def test_sync_read_budget_does_not_grow_with_order_count(self):
+        for _ in range(20):
+            self.draft()
+        self.values.calls.clear()
+        results = self.backend.sync(self.engine)
+        reads = [call for call in self.values.calls if call[0] == "read"]
+        self.assertLessEqual(len(reads), 6)
+        self.assertTrue(all(item["state"] == "confirmed" for item in results))
+        self.assertEqual(len(self.values.tables["Orders"]), 21)
+        self.values.calls.clear()
+        self.backend.sync(self.engine)
+        self.assertEqual(len([call for call in self.values.calls if call[0] == "read"]), 3)
+        self.assertEqual([call for call in self.values.calls if call[0] != "read"], [])
+
     def test_duplicate_order_id_and_tampered_row_refuse(self):
         draft = self.draft()
         self.backend.sync(self.engine)
