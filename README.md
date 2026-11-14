@@ -1,27 +1,29 @@
 # ZEOERP
 
-Reusable ordering logic for the ITAM operator demo: catalog, drafts, explicit
-confirmation, stock reservations, cancellation, and journaled notifications.
-The customer uses WhatsApp; Google Sheets is the admin backend. Rasa Mantle
-orchestrates through MCP and can be replaced without changing the domain.
+Channel-neutral ERP logic for products, inventory, customers, and orders.
+A customer is identified by company, channel, and user ID. WhatsApp, Telegram,
+CLI, or another channel can use the same domain through an authenticated
+authority adapter; no channel or Rasa package is imported here.
 
-The current increment is a Python standard-library domain and durable SQLite
-operation/outbox journal with synthetic ports and tests. MCP transport, live
-Broker adapters, sheet setup, hosting, and real phone qualification are still
-in progress. No production or real customer acceptance is claimed.
+This first increment supplies a catalog port and in-memory catalog, a durable
+company-bound SQLite journal, customer-scoped orders, and atomic stock
+transitions. Drafts reserve nothing. Explicit approval of the current draft
+reserves stock; fulfillment consumes it, and cancellation releases it. Money
+uses integer minor units and explicit currencies. Separate currencies cannot
+be combined into one order.
 
-Drafts never reserve stock. Confirmation checks the exact draft revision and
-the first affirmative Broker-verified inbound after ERP's prompt. MessageSid
-replays return the original operation; conflicting payloads refuse. Fulfilled
-units remain consumed. Ambiguous external effects are held, never resent under
-a new key.
+The calling adapter implements AuthorityPort: it verifies identity, action
+permission, and explicit approval before returning a grant. A RequestContext
+or actor string alone is not authentication. The included test authority is
+synthetic and must not be exposed as a production authentication mechanism.
 
-`make check-domain` runs the current synthetic domain controls on the admitted
-source-test venue. `make verify` includes that increment; the final MCP/SDK and
-Broker contract qualification must be added and pass before the complete
-ordering workflow is submitted. Tests never call live providers.
+Step 1 is domain only. After it merges, step 2 supplies the Google Sheets
+backend behind ports; step 3 supplies seven MCP tools; step 4 supplies the
+admin Status poller and notices through a channel port. No provider access,
+host deployment, payments, or real customer acceptance is claimed here.
 
-The demo seed is in `examples/demo_seed.json`. It has no phone numbers or keys.
-Full operator phone numbers belong only in the admitted private journal and
-ZEOconnect custody, never in Sheets, source, logs, or `.env` files. Only masked
-views may appear in the demo or recording. No payments or card data are in scope.
+Run the full synthetic suite with make verify on the authorized execution
+route. Tests never call providers. The old unaccepted WhatsApp-specific
+journal format is refused instead of silently reinterpreted; a real migration
+needs its own accepted data contract. The preserved itam-ordering-v1 branch
+retains that prototype and its original commits.

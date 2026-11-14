@@ -1,1 +1,1 @@
-"""ERP ordering domain; provider custody and orchestration are external ports."""
+"""Reusable, channel-neutral ERP ordering domain."""
