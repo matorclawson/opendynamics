@@ -100,3 +100,9 @@ its customer row, and each referenced product inventory payload have matching
 confirmed journal evidence. A projected Orders row alone cannot release a
 caller hold while inventory or customer projection is unresolved. Missing or
 stale related evidence remains pending; this read never resends a write.
+
+Liveness limit: product evidence is compared with current global stock across
+all orders. A different order changing a shared product can therefore keep
+this order status pending until the next successful sync confirms the current
+inventory payload. This conservative pending state does not mean this order
+was rolled back or authorize another mutation; the reconciler owns the next sync.
