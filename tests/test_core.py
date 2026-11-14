@@ -19,7 +19,7 @@ class TestAuthority:
             "wa": AccessGrant("demo", CustomerIdentity("whatsapp", "123")),
             "tg": AccessGrant("demo", CustomerIdentity("telegram", "123")),
             "other": AccessGrant("demo", CustomerIdentity("telegram", "456")),
-            "admin": AccessGrant("demo", CustomerIdentity("operator", "admin")),
+            "admin": AccessGrant("demo", CustomerIdentity("operator", "admin"), role="admin"),
         }
 
     def authorize(self, context, action):
@@ -185,5 +185,6 @@ class CoreWorkflow(unittest.TestCase):
         path = str(Path(self.tmp.name) / "legacy.sqlite")
         with sqlite3.connect(path) as db:
             db.execute("CREATE TABLE orders(id TEXT)")
+        db.close()
         with self.assertRaisesRegex(Refused, "LEGACY_STORE_REQUIRES_EXPLICIT_MIGRATION"):
             Ordering("demo", self.catalog, self.authority, path)
