@@ -117,6 +117,23 @@ class SheetsWorkflow(unittest.TestCase):
         self.assertEqual(len([call for call in self.values.calls if call[0] == "read"]), 3)
         self.assertEqual([call for call in self.values.calls if call[0] != "read"], [])
 
+    def test_cancellation_returning_to_old_available_is_a_new_intent(self):
+        draft = self.draft()
+        self.backend.sync(self.engine)
+        confirmed = self.confirm(draft)
+        self.backend.sync(self.engine)
+        self.engine.cancel_order(self.context(), draft["order_id"], confirmed["version"])
+        results = self.backend.sync(self.engine)
+        self.assertTrue(all(item["state"] == "confirmed" for item in results))
+        self.assertEqual(self.values.tables["Products"][1][7:11], [0, 0, 2, ""])
+        keys = [row["id"] for row in self.engine.db.execute(
+            "SELECT id FROM sheet_effects WHERE entity='Products:tea'")]
+        self.assertEqual(len(keys), 3)
+        self.assertEqual(len(set(keys)), 3)
+        before = len([call for call in self.values.calls if call[0] != "read"])
+        self.backend.sync(self.engine)
+        self.assertEqual(before, len([call for call in self.values.calls if call[0] != "read"]))
+
     def test_duplicate_order_id_and_tampered_row_refuse(self):
         draft = self.draft()
         self.backend.sync(self.engine)
