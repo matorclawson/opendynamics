@@ -18,6 +18,15 @@ class RecoveryMapping(unittest.TestCase):
             self.assertEqual(normalize_mutation(tool, arguments),
                              (arguments, {"order_id": arguments["order_id"], "version": 3}))
 
+    def test_frozen_consumer_golden_cases(self):
+        import json
+        from pathlib import Path
+        fixture = Path(__file__).resolve().parents[1] / "examples" / "recovery_golden.json"
+        for case in json.loads(fixture.read_text())["cases"]:
+            with self.subTest(tool=case["tool"]):
+                self.assertEqual(normalize_mutation(case["tool"], case["wire_arguments"]),
+                                 (case["normalized_arguments"], case["domain_payload"]))
+
     def test_handoff_defaults_and_closed_inputs(self):
         self.assertEqual(normalize_mutation("request_human_handoff", {}),
                          ({"reason": "customer_request"}, {"order_id": None, "reason": "customer_request"}))
