@@ -129,6 +129,24 @@ class OrderingControls(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "NOT_FOUND"):
             self.engine.original_operation_id(other, "create_draft_order", payload)
 
+    def test_unsorted_draft_recovery_matches_semantic_original(self):
+        self.sheets.catalog += (Product("mug", "Mug", "USD", 1200, 2, 3),)
+        context = self.context("create_draft_order")
+        incoming = [{"product_id": "tea", "quantity": 1},
+                    {"product_id": "mug", "quantity": 1}]
+        result = self.engine.create_draft_order(context, incoming)
+        normalized = sorted(incoming, key=lambda line: line["product_id"])
+        self.assertEqual(self.engine.original_operation_id(
+            context, "create_draft_order", normalized), result["operation_id"])
+        self.assertEqual(self.engine.create_draft_order(context, list(reversed(incoming))), result)
+        with self.assertRaisesRegex(Refused, "NOT_FOUND"):
+            self.engine.original_operation_id(context, "create_draft_order",
+                                              [{"product_id": "mug", "quantity": 2},
+                                               {"product_id": "tea", "quantity": 1}])
+        self.assertEqual(self.engine.db.execute("SELECT count(*) FROM operations").fetchone()[0], 1)
+        self.assertFalse(self.sheets.calls)
+        self.assertFalse(self.notifier.calls)
+
     def test_false_yes_assertion_cannot_override_broker_body(self):
         draft, _ = self.draft()
         with self.assertRaisesRegex(Refused, "EXPLICIT_CONFIRMATION_REQUIRED"):
