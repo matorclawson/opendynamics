@@ -39,6 +39,7 @@ class AccessGrant:
     company_id: str
     customer: CustomerIdentity
     approval: DraftApproval | None = None
+    role: str = "customer"
 
 
 class AuthorityPort(Protocol):

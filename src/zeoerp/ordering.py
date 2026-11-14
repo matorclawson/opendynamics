@@ -33,6 +33,8 @@ class Ordering:
                  database: str = ":memory:", *, clock=time.time):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", company_id):
             raise Refused("INVALID_COMPANY")
+        if getattr(catalog, "company_id", company_id) != company_id:
+            raise Refused("WRONG_COMPANY_CATALOG")
         self.company, self.catalog, self.authority, self.clock = company_id, catalog, authority, clock
         self.lock = threading.RLock()
         self.db = sqlite3.connect(database, isolation_level=None, check_same_thread=False)
@@ -55,14 +57,16 @@ class Ordering:
                 action TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL,
                 PRIMARY KEY(channel,request_id));
         """)
-        with self._transaction():
-            # An older unaccepted prototype has different semantics; never
-            # silently migrate or reinterpret a used journal.
-            rows = self.db.execute("SELECT company,version FROM core_metadata").fetchall()
-            if not rows:
-                self.db.execute("INSERT INTO core_metadata VALUES(?,1)", (company_id,))
-            elif len(rows) != 1 or (rows[0]["company"], rows[0]["version"]) != (company_id, 1):
-                raise Refused("WRONG_COMPANY_OR_SCHEMA")
+        try:
+            with self._transaction():
+                rows = self.db.execute("SELECT company,version FROM core_metadata").fetchall()
+                if not rows:
+                    self.db.execute("INSERT INTO core_metadata VALUES(?,1)", (company_id,))
+                elif len(rows) != 1 or (rows[0]["company"], rows[0]["version"]) != (company_id, 1):
+                    raise Refused("WRONG_COMPANY_OR_SCHEMA")
+        except BaseException:
+            self.db.close()
+            raise
 
     def close(self):
         with self.lock:
@@ -92,6 +96,10 @@ class Ordering:
                 or not 1 <= len(grant.customer.user_id) <= 256
                 or any(ord(c) < 32 for c in grant.customer.user_id)):
             raise Refused("INVALID_AUTHORITY_GRANT")
+        if grant.role not in ("customer", "admin"):
+            raise Refused("INVALID_AUTHORITY_GRANT")
+        if action == "fulfill_order" and grant.role != "admin":
+            raise Refused("ADMIN_GRANT_REQUIRED")
         customer = "cus_" + _digest([self.company, grant.customer.channel, grant.customer.user_id])[:24]
         return customer, grant
 
@@ -109,13 +117,24 @@ class Ordering:
             result[p.product_id] = p
         return result
 
+    def _stock(self, product):
+        reserved, fulfilled = 0, 0
+        for row in self.db.execute("SELECT state,lines FROM core_orders WHERE state IN ('confirmed','fulfilled')"):
+            count = sum(x["quantity"] for x in json.loads(row["lines"]) if x["product_id"] == product.product_id)
+            if row["state"] == "confirmed":
+                reserved += count
+            else:
+                fulfilled += count
+        deficit = product.stock_total < reserved + fulfilled
+        return {"capacity_total": product.stock_total, "reserved": reserved, "fulfilled": fulfilled,
+                "available": max(0, product.stock_total - reserved - fulfilled),
+                "exception": "INVENTORY_BELOW_COMMITTED_STOCK" if deficit else None}
+
     def _available(self, product):
-        used = 0
-        for row in self.db.execute("SELECT lines FROM core_orders WHERE state IN ('confirmed','fulfilled')"):
-            used += sum(x["quantity"] for x in json.loads(row["lines"]) if x["product_id"] == product.product_id)
-        if used > product.stock_total:
-            raise Refused("INVENTORY_BELOW_COMMITTED_STOCK")
-        return product.stock_total - used
+        stock = self._stock(product)
+        if stock["exception"]:
+            raise Refused(stock["exception"])
+        return stock["available"]
 
     @staticmethod
     def _lines(lines):
@@ -131,16 +150,17 @@ class Ordering:
         return sorted((dict(line) for line in lines), key=lambda line: line["product_id"])
 
     def list_products(self):
+        catalog = self._products()  # Never perform catalog network I/O under the journal lock.
         with self._transaction():
             return [{"product_id": p.product_id, "name": p.name, "currency": p.currency,
                      "price_minor": p.price_minor, "scale": p.scale,
-                     "stock_total": p.stock_total, "available": self._available(p)}
-                    for p in self._products().values() if p.active]
+                     "stock_total": p.stock_total, **self._stock(p)}
+                    for p in catalog.values() if p.active]
 
     def check_stock(self, lines):
         lines = self._lines(lines)
+        catalog = self._products()
         with self._transaction():
-            catalog = self._products()
             result = []
             for line in lines:
                 product = catalog.get(line["product_id"])
@@ -174,8 +194,9 @@ class Ordering:
                 if old["customer"] != customer or old["action"] != action or old["digest"] != digest:
                     raise Refused("CONFLICTING_REPLAY")
                 return json.loads(old["result"])
-            self.db.execute("INSERT OR IGNORE INTO customers VALUES(?,?,?)",
-                            (customer, channel, grant.customer.user_id))
+            if grant.role == "customer":
+                self.db.execute("INSERT OR IGNORE INTO customers VALUES(?,?,?)",
+                                (customer, channel, grant.customer.user_id))
             result = apply(customer, grant)
             result["operation_id"] = "op_" + _digest([self.company, channel, context.request_id])[:24]
             self.db.execute("INSERT INTO core_operations VALUES(?,?,?,?,?,?)",
@@ -184,8 +205,8 @@ class Ordering:
 
     def create_draft_order(self, context, lines):
         lines = self._lines(lines)
+        catalog = self._products()
         def apply(customer, grant):
-            catalog = self._products()
             selected = []
             for line in lines:
                 p = catalog.get(line["product_id"])
@@ -204,6 +225,7 @@ class Ordering:
         return self._mutation(context, "create_draft_order", lines, apply)
 
     def confirm_order(self, context, order_id, draft_version):
+        catalog = self._products()
         def apply(customer, grant):
             row = self._order(order_id, customer)
             if type(draft_version) is not int or row["version"] != draft_version or row["state"] != "draft":
@@ -213,7 +235,6 @@ class Ordering:
                 raise Refused("EXPLICIT_APPROVAL_REQUIRED")
             if self.clock() >= row["expires"]:
                 raise Refused("DRAFT_EXPIRED")
-            catalog = self._products()
             for line in json.loads(row["lines"]):
                 p = catalog.get(line["product_id"])
                 if (p is None or not p.active or (p.price_minor, p.currency, p.scale)
@@ -261,3 +282,16 @@ class Ordering:
         with self._transaction():
             return [self._view(row) for row in self.db.execute(
                 "SELECT * FROM core_orders WHERE customer=? ORDER BY id", (customer,))]
+
+
+    def export_snapshot(self):
+        """Internal projection snapshot; never a customer MCP operation."""
+        catalog = self._products()
+        with self._transaction():
+            return {
+                "orders": [self._view(row) for row in self.db.execute("SELECT * FROM core_orders ORDER BY id")],
+                "customers": [{"customer_id": row["id"], "channel": row["channel"],
+                               "user_display": "***" + row["user_id"][-4:]}
+                              for row in self.db.execute("SELECT * FROM customers ORDER BY id")],
+                "inventory": [{"product_id": p.product_id, **self._stock(p)} for p in catalog.values()],
+            }

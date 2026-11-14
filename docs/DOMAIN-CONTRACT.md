@@ -1,12 +1,12 @@
 # Ordering domain contract
 
-This is step 1 of the ERP core-first delivery. It contains no MCP server,
-Google Sheets implementation, channel adapter, notifier, or status poller.
+This describes the channel-neutral domain delivered in step 1. Step 2 composes
+it with the value-port Sheets backend documented in SHEETS-BACKEND.md. There is
+still no MCP server, channel adapter, notifier, or status poller.
 
 CatalogPort supplies Product records: ID, name, explicit currency, integer
 minor-unit price, currency scale, total capacity, and active flag. The included
-InMemoryCatalog is usable for synthetic compositions. The next merged
-increment supplies the Sheets implementation.
+InMemoryCatalog is usable for synthetic compositions. The SheetsBackend implementation in step 2 supplies that port.
 
 AuthorityPort resolves an authenticated principal and action permission.
 RequestContext contains company_id, request_id, and principal_ref; none of
@@ -29,7 +29,8 @@ Mixed-currency orders refuse; integer totals are never floating-point sums.
 
 The seven customer operations are list_products, check_stock,
 create_draft_order, confirm_order, order_status, cancel_order, and my_orders.
-fulfill_order is an authority-protected admin domain operation, not an eighth
+fulfill_order requires both action authorization and an explicit admin-role
+grant in the domain; it is not an eighth
 customer MCP tool. The later Sheet status poller invokes an approved admin
 operation; customer contexts cannot gain that permission by naming the method.
 

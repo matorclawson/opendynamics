@@ -17,9 +17,12 @@ permission, and explicit approval before returning a grant. A RequestContext
 or actor string alone is not authentication. The included test authority is
 synthetic and must not be exposed as a production authentication mechanism.
 
-Step 1 is domain only. After it merges, step 2 supplies the Google Sheets
-backend behind ports; step 3 supplies seven MCP tools; step 4 supplies the
-admin Status poller and notices through a channel port. No provider access,
+Step 2 adds a Sheets backend behind a plain value port, an in-memory fake,
+and a custody-Broker adapter. Products/Inventory, Orders, and Customers are
+projected with explicit capacity/availability semantics and durable uncertain
+write holds. See docs/SHEETS-BACKEND.md and the synthetic examples/sheets_demo.py.
+After this step merges, step 3 adds seven MCP tools; step 4 adds the admin
+Status poller and notices through a channel port. No live provider access,
 host deployment, payments, or real customer acceptance is claimed here.
 
 Run the full synthetic suite with make verify on the authorized execution
