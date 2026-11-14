@@ -56,3 +56,10 @@ operations and cannot select USER_ENTERED. A regression passes a literal
 '=SUM(1,2)' unchanged as cell data through the adapter and in-memory port.
 That test and static source read do not prove an installed provider version:
 the actual Broker release must retain RAW before live text is projected.
+
+After OPERATION_UNAVAILABLE or a lost response, check order_status through the
+authorized caller before repeating a mutation. If the original order ID or
+outcome is unknown, use the owning control/recovery path and leave it unresolved
+until evidence is available; do not create a new mutation to discover its effect.
+Drafts reserve no stock. Exact request replay uses the authenticated context
+request_id, not a model-provided idempotency key; a new request is a new intent.
