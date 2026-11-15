@@ -120,16 +120,21 @@ class ShippingNoticePoller:
         """
         if engine.company != self.backend.company_id:
             raise Refused("WRONG_COMPANY_BACKEND")
-        _, grant = engine._grant(admin_context, "fulfill_order")
+        admin_customer, grant = engine._grant(admin_context, "fulfill_order")
         if grant.role != "admin":
             raise Refused("ADMIN_REQUIRED")
         rows = self.backend._fetch_table("Orders")
         counts = Counter(str(row[0]) for row in rows[1:] if row)
         results = []
         for raw in rows[1:]:
-            if not raw or len(raw) != 11 or str(raw[10]).strip().lower() != "shipped":
+            if not raw:
                 continue
             identifier = str(raw[0])
+            if len(raw) != 11:
+                results.append({"order_id": identifier, "state": "held", "reason": "MALFORMED_ORDER_ROW"})
+                continue
+            if str(raw[10]).strip().lower() != "shipped":
+                continue
             if counts[identifier] != 1:
                 results.append({"order_id": identifier, "state": "held", "reason": "DUPLICATE_BUSINESS_ID"})
                 continue
@@ -164,6 +169,15 @@ class ShippingNoticePoller:
                     results.append({"order_id": identifier, "state": "held", "reason": "INVALID_RECIPIENT"})
                     continue
                 engine.db.execute("UPDATE core_orders SET state='fulfilled',version=version+1 WHERE id=?", (identifier,))
+                # Same action/payload/result envelope as fulfill_order, in this
+                # transaction so fulfillment evidence and claim cannot diverge.
+                fulfilled = engine._view(engine.db.execute(
+                    "SELECT * FROM core_orders WHERE id=?", (identifier,)).fetchone())
+                fulfilled["operation_id"] = "op_" + _digest([engine.company, grant.customer.channel, key])[:24]
+                engine.db.execute("INSERT INTO core_operations VALUES(?,?,?,?,?,?)",
+                    (grant.customer.channel, key, admin_customer, "fulfill_order",
+                     _digest(["fulfill_order", {"order_id": identifier, "version": row["version"]}]),
+                     _json(fulfilled)))
                 engine.db.execute("INSERT INTO shipping_notices VALUES(?,?,'held',NULL)", (key, identifier))
             # A crash from this point onward leaves a durable held claim.
             try:

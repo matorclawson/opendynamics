@@ -9,13 +9,14 @@ requires an independently authenticated admin context authorized for
 `fulfill_order`; a string claiming to be an admin is not authority.
 
 The entire ERP-owned A:J row must match the current confirmed order and its
-projection digest. Duplicate IDs, changed customers, stale versions, unconfirmed
+projection digest. Malformed rows report a held reason instead of disappearing. Duplicate IDs, changed customers, stale versions, unconfirmed
 orders, unknown customers and channel mismatches refuse dispatch. Routing comes
 only from the authenticated customer journal, never the editable/masked sheet.
 The channel is an explicit `NoticeRoute` configuration value, not hard coded.
 
 The poller atomically marks the physically shipped order fulfilled and records a
-company/order/shipped claim in SQLite, then invokes the channel outside the
+company/order/shipped claim and the normal fulfillment core_operations evidence
+in SQLite, then invokes the channel outside the
 transaction. The existing projection sync can subsequently update the sheet's
 ERP-owned fields and stock while preserving Status. Notice success is not
 required to record the admin's physical fulfillment.

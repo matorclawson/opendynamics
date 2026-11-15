@@ -156,6 +156,20 @@ class StatusNotices(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.calls[0]["arguments"]["chat_id"], 15550000001)
 
+    def test_fulfillment_operation_and_notice_claim_commit_together(self):
+        self.poller.poll(self.engine, self.admin)
+        operation = self.engine.db.execute("SELECT * FROM core_operations WHERE action='fulfill_order'").fetchone()
+        self.assertEqual(operation["request_id"], self.calls[0]["idempotency_key"])
+        self.assertEqual(json.loads(operation["result"])["state"], "fulfilled")
+        self.poller.poll(self.engine, self.admin)
+        self.assertEqual(self.engine.db.execute(
+            "SELECT COUNT(*) FROM core_operations WHERE action='fulfill_order'").fetchone()[0], 1)
+
+    def test_malformed_row_reports_hold_and_does_not_send(self):
+        self.values.tables["Orders"][1].pop()
+        self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["reason"], "MALFORMED_ORDER_ROW")
+        self.assertEqual(self.calls, [])
+
     def test_config_refuses_invalid_or_missing_route(self):
         with self.assertRaises(ValueError):
             NoticeRoute(channel="Telegram", operation="telegram.message.send",
