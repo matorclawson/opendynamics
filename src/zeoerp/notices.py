@@ -7,7 +7,7 @@ from collections import Counter
 import re
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from .ordering import Refused, _digest, _json
 from .sheets import SheetsBackend
@@ -17,7 +17,7 @@ class Notice(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     key: str = Field(pattern=r"^shipping_[0-9a-f]{64}$")
     order_id: str = Field(pattern=r"^ord_[0-9a-f]{24}$")
-    to: str = Field(pattern=r"^whatsapp:\+[1-9][0-9]{6,14}$")
+    recipient: str = Field(min_length=1, max_length=256)
 
 
 class NoticeResult(BaseModel):
@@ -33,60 +33,69 @@ class NoticeResult(BaseModel):
         return self
 
 
+class NoticeRoute(BaseModel):
+    """Operator-bound channel and Broker payload. No route is inferred from data.
+
+    The only dynamic payload placeholder is {order_id}. Recipient comes from the
+    authenticated customer journal and must match this configured wire pattern.
+    """
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    channel: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")
+    operation: str = Field(pattern=r"^[a-z][a-z0-9_.]{1,100}$")
+    recipient_field: str = Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")
+    recipient_pattern: str = Field(min_length=1, max_length=200)
+    recipient_integer: bool = False
+    arguments: dict[str, JsonValue]
+
+    @model_validator(mode="after")
+    def bounded(self):
+        re.compile(self.recipient_pattern)
+        if self.recipient_field in self.arguments or len(_json(self.arguments).encode()) > 7000:
+            raise ValueError("INVALID_ROUTE_ARGUMENTS")
+        return self
+
+    def recipient_value(self, value):
+        if type(value) is not str or not re.fullmatch(self.recipient_pattern, value):
+            raise ValueError("INVALID_RECIPIENT")
+        if self.recipient_integer:
+            # Canonical positive private-chat ID only. Groups/opaque trackers
+            # must have a separate authorized binding; never infer one here.
+            if not re.fullmatch(r"[1-9][0-9]{0,15}", value) or int(value) > 10**15:
+                raise ValueError("INVALID_RECIPIENT")
+            return int(value)
+        return value
+
+    def payload(self, notice):
+        def render(value):
+            if isinstance(value, str):
+                return value.replace("{order_id}", notice.order_id)
+            if isinstance(value, dict):
+                return {k: render(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [render(v) for v in value]
+            return value
+        return {**render(self.arguments), self.recipient_field: self.recipient_value(notice.recipient)}
+
+
 class NoticePort(Protocol):
+    route: NoticeRoute
     def send(self, notice: Notice) -> NoticeResult: ...
 
 
-class Template(BaseModel):
-    """Explicit operator-approved sandbox template; never discovered from env.
-
-    Variables are fixed approved text, except the optional named order variable.
-    Template approval, sandbox join and allowlists remain operator prerequisites.
-    """
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    content_sid: str = Field(pattern=r"^HX[0-9a-f]{32}$")
-    variables: dict[str, str] = Field(default_factory=dict)
-    order_variable: str | None = None
-
-    @field_validator("variables")
-    @classmethod
-    def bounded(cls, value):
-        if len(value) > 10 or any(not re.fullmatch(r"[A-Za-z0-9_]{1,40}", k)
-                                  or len(v) > 200 for k, v in value.items()):
-            raise ValueError("INVALID_TEMPLATE_VARIABLES")
-        return value
-
-    @field_validator("order_variable")
-    @classmethod
-    def variable_name(cls, value):
-        if value is not None and not re.fullmatch(r"[A-Za-z0-9_]{1,40}", value):
-            raise ValueError("INVALID_TEMPLATE_VARIABLE")
-        return value
-
-
-class BrokerWhatsAppNotices:
-    """Actual HostedConnectionClient request shape; template-only in all windows."""
-    def __init__(self, client, request_factory, *, connection_id, expect, template: Template):
-        if not connection_id or expect is None or not isinstance(template, Template):
+class BrokerNotices:
+    """Channel-neutral HostedConnectionClient adapter with an explicit route."""
+    def __init__(self, client, request_factory, *, connection_id, expect, route: NoticeRoute):
+        if not connection_id or expect is None or not isinstance(route, NoticeRoute):
             raise ValueError("BOUND_NOTICE_CONNECTION_REQUIRED")
         self.client, self.request_factory = client, request_factory
         self.connection_id, self.expect = connection_id, expect
-        # Copy mutable variables; callers cannot mutate the configured template.
-        self.template = Template.model_validate(template.model_dump())
-        if (self.template.order_variable is not None and
-                self.template.order_variable not in self.template.variables and
-                len(self.template.variables) == 10):
-            raise ValueError("INVALID_TEMPLATE_VARIABLES")
+        self.route = NoticeRoute.model_validate(route.model_dump())
 
     def send(self, notice):
         notice = Notice.model_validate(notice)
-        variables = dict(self.template.variables)
-        if self.template.order_variable is not None:
-            variables[self.template.order_variable] = notice.order_id
         request = self.request_factory(connection_id=self.connection_id,
-            operation_id="twilio.whatsapp_send_template",
-            arguments={"to": notice.to, "content_sid": self.template.content_sid,
-                       "variables": variables}, idempotency_key=notice.key, expect=self.expect)
+            operation_id=self.route.operation, arguments=self.route.payload(notice),
+            idempotency_key=notice.key, expect=self.expect)
         try:
             response = self.client.invoke(request)
             # CONFIRMED means provider acceptance, not delivery to the customer.
@@ -145,11 +154,12 @@ class ShippingNoticePoller:
                     results.append({"order_id": identifier, "state": "held", "reason": "ORDER_ROW_MISMATCH"})
                     continue
                 customer = engine.db.execute("SELECT * FROM customers WHERE id=?", (row["customer"],)).fetchone()
-                if customer is None or customer["channel"] != "whatsapp":
-                    results.append({"order_id": identifier, "state": "held", "reason": "WHATSAPP_CUSTOMER_REQUIRED"})
+                if customer is None or customer["channel"] != self.channel.route.channel:
+                    results.append({"order_id": identifier, "state": "held", "reason": "CHANNEL_BINDING_MISMATCH"})
                     continue
                 try:
-                    notice = Notice(key=key, order_id=identifier, to=customer["user_id"])
+                    self.channel.route.recipient_value(customer["user_id"])
+                    notice = Notice(key=key, order_id=identifier, recipient=customer["user_id"])
                 except ValueError:
                     results.append({"order_id": identifier, "state": "held", "reason": "INVALID_RECIPIENT"})
                     continue

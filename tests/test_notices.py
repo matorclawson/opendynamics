@@ -8,7 +8,7 @@ import unittest
 
 from zeo_core.integrations.hosted.client import (HostedConnectionClient, HostedExpectedBinding,
     HostedOperationRequest, HostedOperationResponse)
-from zeoerp.notices import BrokerWhatsAppNotices, ShippingNoticePoller, Template
+from zeoerp.notices import BrokerNotices, NoticeRoute, ShippingNoticePoller
 from zeoerp.ordering import Ordering, Refused
 from zeoerp.ports import AccessGrant, CustomerIdentity, DraftApproval, RequestContext
 from zeoerp.sheets import SheetsBackend
@@ -16,14 +16,14 @@ from zeoerp.values import InMemoryValues
 from test_sheets import tables
 
 
-CONTRACT = json.loads((Path(__file__).parent / "fixtures/broker-twilio-c4d9410e.json").read_text())
+CONTRACT = json.loads((Path(__file__).parent / "fixtures/broker-telegram-c4d9410e.json").read_text())
 
 
 class Authority:
     approval = None
     def authorize(self, context, action):
         admin = context.principal_ref == "admin"
-        return AccessGrant("demo", CustomerIdentity("whatsapp", "whatsapp:+15550000001"),
+        return AccessGrant("demo", CustomerIdentity("telegram", "15550000001"),
                            self.approval, "admin" if admin else "customer")
 
 
@@ -55,10 +55,12 @@ class StatusNotices(unittest.TestCase):
                 if isinstance(outer.response, BaseException):
                     raise outer.response
                 return HostedOperationResponse.model_validate(outer.response)
-        self.channel = BrokerWhatsAppNotices(HostedConnectionClient(transport=Transport()),
-            HostedOperationRequest, connection_id="synthetic-twilio",
+        self.channel = BrokerNotices(HostedConnectionClient(transport=Transport()),
+            HostedOperationRequest, connection_id="synthetic-telegram",
             expect=HostedExpectedBinding(connection_revision="1", external_identity="synthetic-account"),
-            template=Template(content_sid="HX" + "0" * 32, order_variable="1"))
+            route=NoticeRoute(channel="telegram", operation="telegram.message.send",
+                recipient_field="chat_id", recipient_pattern=r"[1-9][0-9]{0,14}",
+                recipient_integer=True, arguments={"text": "Your order {order_id} has shipped."}))
         self.poller = ShippingNoticePoller(self.backend, self.channel)
 
     def tearDown(self):
@@ -74,9 +76,9 @@ class StatusNotices(unittest.TestCase):
         self.poller.poll(self.engine, self.admin)
         self.assertEqual(len(self.calls), 1)
         sent = self.calls[0]
-        self.assertEqual(sent["operation_id"], "twilio.whatsapp_send_template")
-        self.assertEqual(sent["arguments"], {"to": "whatsapp:+15550000001",
-            "content_sid": "HX" + "0" * 32, "variables": {"1": self.order["order_id"]}})
+        self.assertEqual(sent["operation_id"], "telegram.message.send")
+        self.assertEqual(sent["arguments"], {"chat_id": 15550000001,
+            "text": "Your order " + self.order["order_id"] + " has shipped."})
         self.assertTrue(sent["idempotency_key"].startswith("shipping_"))
         self.assertEqual(self.engine.db.execute("SELECT state FROM core_orders").fetchone()[0], "fulfilled")
 
@@ -144,21 +146,54 @@ class StatusNotices(unittest.TestCase):
         self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["reason"], "ORDER_NOT_CONFIRMED")
         with self.engine._transaction():
             self.engine.db.execute("UPDATE core_orders SET state='confirmed'")
-            self.engine.db.execute("UPDATE customers SET channel='telegram'")
-        self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["reason"], "WHATSAPP_CUSTOMER_REQUIRED")
+            self.engine.db.execute("UPDATE customers SET channel='other'")
+        self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["reason"], "CHANNEL_BINDING_MISMATCH")
         self.assertEqual(self.calls, [])
 
     def test_sheet_reorder_keeps_same_order_and_recipient(self):
         self.values.tables["Orders"].insert(1, [])
         self.poller.poll(self.engine, self.admin)
         self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0]["arguments"]["to"], "whatsapp:+15550000001")
+        self.assertEqual(self.calls[0]["arguments"]["chat_id"], 15550000001)
 
-    def test_config_refuses_invalid_or_missing_template(self):
+    def test_config_refuses_invalid_or_missing_route(self):
         with self.assertRaises(ValueError):
-            Template(content_sid="not-approved")
+            NoticeRoute(channel="Telegram", operation="telegram.message.send",
+                        recipient_field="chat_id", recipient_pattern=".*", arguments={})
         with self.assertRaises(ValueError):
-            Template(content_sid="HX" + "0" * 32, variables={"1": "x" * 201})
+            NoticeRoute(channel="telegram", operation="telegram.message.send",
+                        recipient_field="chat_id", recipient_pattern=".*", arguments={"chat_id": 7})
+
+    def test_group_tracker_and_noncanonical_recipient_refused(self):
+        for value in ("-123456", "shop-abcdef", "+123456", "0123456", "15550000001 "):
+            with self.subTest(value=value):
+                with self.engine._transaction():
+                    self.engine.db.execute("UPDATE customers SET user_id=?", (value,))
+                self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["reason"], "INVALID_RECIPIENT")
+        self.assertEqual(self.calls, [])
+
+    def test_whatsapp_template_is_only_a_configuration_change(self):
+        schema = json.loads((Path(__file__).parent / "fixtures/broker-twilio-c4d9410e.json").read_text())["schema"]
+        route = NoticeRoute(channel="whatsapp", operation="twilio.whatsapp_send_template",
+            recipient_field="to", recipient_pattern=r"whatsapp:\+[1-9][0-9]{6,14}",
+            arguments={"content_sid": "HX" + "0" * 32, "variables": {"1": "{order_id}"}})
+        self.channel.route = route
+        # The same adapter/poller classes; only explicit operator configuration
+        # and this synthetic authenticated binding change.
+        with self.engine._transaction():
+            self.engine.db.execute("UPDATE customers SET channel='whatsapp',user_id='whatsapp:+15550000001'")
+        outer = self
+        class Transport:
+            def invoke(self, request):
+                Draft202012Validator(schema).validate(request.arguments)
+                outer.calls.append(request.model_dump(mode="json"))
+                return HostedOperationResponse.model_validate(outer.response)
+        self.channel.client = HostedConnectionClient(transport=Transport())
+        self.poller.poll(self.engine, self.admin)
+        self.poller.poll(self.engine, self.admin)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0]["operation_id"], "twilio.whatsapp_send_template")
+        self.assertEqual(self.calls[0]["arguments"]["to"], "whatsapp:+15550000001")
 
 
 if __name__ == "__main__":

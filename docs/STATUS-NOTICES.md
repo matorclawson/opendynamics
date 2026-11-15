@@ -10,15 +10,14 @@ requires an independently authenticated admin context authorized for
 
 The entire ERP-owned A:J row must match the current confirmed order and its
 projection digest. Duplicate IDs, changed customers, stale versions, unconfirmed
-orders, unknown customers and unsupported channels refuse dispatch. The phone is
-read from the authenticated customer journal, never the editable/masked sheet.
-The current adapter requires channel `whatsapp` and user_id `whatsapp:+E164`.
-Caller normalization must match this contract; no guessing or stripping occurs.
+orders, unknown customers and channel mismatches refuse dispatch. Routing comes
+only from the authenticated customer journal, never the editable/masked sheet.
+The channel is an explicit `NoticeRoute` configuration value, not hard coded.
 
 The poller atomically marks the physically shipped order fulfilled and records a
 company/order/shipped claim in SQLite, then invokes the channel outside the
 transaction. The existing projection sync can subsequently update the sheet's
-ERP-owned fields and stock while preserving Status. Customer send success is not
+ERP-owned fields and stock while preserving Status. Notice success is not
 required to record the admin's physical fulfillment.
 
 Repeated polls, status toggling, sheet reordering, process restart and concurrent
@@ -28,25 +27,32 @@ not guaranteed exactly-once delivery: a crash after claiming but before sending
 can lose the notification. An interrupted, refused, ambiguous or unreadable
 outcome remains held; it never causes a resend, new key or journal reset.
 
-## Composition
+## Current Telegram composition
 
+Architect correction `msg-architect-arch-zeoerp-telegram-not-whatsapp-20261115`
+specifies Telegram now and reports migration120000 live. That is an operator
+report, not an independently performed deployment or grant check here.
 Reuse the application's existing admitted values client, Ordering journal and
 HostedConnectionClient. No new interpreter, daemon, credentials or environment
 lookup is needed:
 
 ```python
 from zeo_core.integrations.hosted.client import HostedOperationRequest
-from zeoerp.notices import BrokerWhatsAppNotices, ShippingNoticePoller, Template
+from zeoerp.notices import BrokerNotices, NoticeRoute, ShippingNoticePoller
 
-channel = BrokerWhatsAppNotices(
+route = NoticeRoute(
+    channel="telegram",
+    operation="telegram.message.send",
+    recipient_field="chat_id",
+    recipient_pattern=r"[1-9][0-9]{0,14}",
+    recipient_integer=True,
+    arguments={"text": "Your order {order_id} has shipped."},
+)
+channel = BrokerNotices(
     hosted_client, HostedOperationRequest,
-    connection_id=admitted_twilio_connection,
-    expect=expected_twilio_binding,
-    template=Template(
-        content_sid=operator_approved_sandbox_content_sid,
-        variables=operator_approved_fixed_variables,
-        order_variable=approved_order_variable_or_none,
-    ),
+    connection_id=admitted_telegram_connection,
+    expect=expected_telegram_binding,
+    route=route,
 )
 poller = ShippingNoticePoller(sheet_backend, channel)
 result = poller.poll(engine, authenticated_admin_context)
@@ -54,42 +60,62 @@ result = poller.poll(engine, authenticated_admin_context)
 # Do not print customer/order payloads into public logs.
 ```
 
-Templates are used in **all** windows, including outside the 24-hour window.
-There is no fallback to free text or a guessed template. `order_variable` is
-optional; when configured it replaces only that approved variable with the order
-ID. Other approved variables are supplied explicitly. No text claims a template
-is a shipping template without operator approval.
+The authenticated customer identity must carry channel `telegram` and the
+canonical positive decimal **private chat ID**, not an opaque tracker ID or an
+unverified sender/user ID in a group. The configured integer route refuses
+negative group IDs, signs, leading zeros and values beyond the pinned Broker
+chat bound. The inbound adapter must establish this binding; the poller cannot
+authenticate a raw sheet number. Connection, bot/chat allowlists and operation
+caps remain owning Broker/operator controls.
+
+## Future WhatsApp configuration
+
+The identical adapter and poller can use a different explicit route; tests prove
+this without a code change:
+
+```python
+route = NoticeRoute(
+    channel="whatsapp",
+    operation="twilio.whatsapp_send_template",
+    recipient_field="to",
+    recipient_pattern=r"whatsapp:\+[1-9][0-9]{6,14}",
+    arguments={
+        "content_sid": operator_approved_sandbox_content_sid,
+        "variables": operator_approved_variables,
+    },
+)
+```
+
+Only the literal `{order_id}` placeholder is substituted in configured string
+values. A template may use it in an approved variable; do not invent template
+text or variable meanings. Templates can be used in all windows, including
+outside24hours. Sender/template, sandbox join, enrollment and allowlist/cap
+approval are separate prerequisites. Nothing falls back to guessed free text.
 
 ## Broker boundary and acceptance
 
-The adapter calls only `twilio.whatsapp_send_template` with `to`, `content_sid`
-and `variables`, the stable claim key and the expected connection binding.
-Contract source: rodriveracom/zeoconnect commit
-`c4d9410efb757c5dec88206bbf513be57a25ce63`,
-`app/connectors/twilio_whatsapp.py`, SHA256
+Source contract: rodriveracom/zeoconnect commit
+`c4d9410efb757c5dec88206bbf513be57a25ce63`. Telegram source
+`app/connectors/telegram_bot.py` SHA256
+`479dc40fa2153e78762a58bc748410a404cd1b11600b2490039f314860c8077e`;
+Twilio source `app/connectors/twilio_whatsapp.py` SHA256
 `9b0011b4c7bd1406ff9680969c4a6056469367b0b30122ebab563384effff08d`.
-The test schema extracts its two unchanged request-model class ASTs, without
-importing the connector or making provider calls. Later source uses Python 3.14
-syntax; only the model prefix is parsed by the approved Python 3.12 interpreter.
+Pinned test schemas extract the unchanged request-model class ASTs, without
+importing the connectors or making provider calls. Only their model prefix is
+parsed because later source uses Python3.14 syntax.
 
 Broker `confirmed` plus the receipt result digest records provider acceptance,
-not customer delivery. The digest identifies the provider message SID, which is
-not returned by sends. UNKNOWN is unresolved; outbound observations alone do not
-justify resending. No automatic reconciliation or retry is implemented here.
-The journal retains held claims and receipts for the owning reconciliation path.
-
-Connect's receiving reply `ans_d0afb9c39013d784` confirms the operation schema,
-kernel key semantics and no overlapping implementation. The approved sandbox
-ContentSid, sender, enrolled connection, device/operation allowlists, daily caps
-and sandbox join remain operator-owned prerequisites, **not verified live**.
-This increment neither enrolls nor starts a live sender. Missing configuration
-must be resolved through the owning Broker/operator path before composition.
+not customer delivery. UNKNOWN stays unresolved. No automatic reconciliation or
+retry is implemented here. The journal retains held claims and receipts for the
+owning reconciliation path. Changing channel, template or connection never
+creates a second shipping intent for a claimed order.
 
 The gate exercises actual Core request/response/client types with a synthetic
-transport and the pinned Broker request schema. It proves repeated polls and
+transport and the pinned Broker schemas. It proves Telegram repeated polls and
 restart send once, concurrent claims, crash-held uncertainty, safe failures,
-row tamper/duplicate refusal, admin isolation and template boundaries. It does
-not prove a live Sheet poll, Twilio send, customer delivery, enrollment or
-production scheduling. Those require separately authorized consumer acceptance.
+row tamper/duplicate refusal, admin/company isolation, invalid routing and a
+WhatsApp template using only configuration changes. It does not prove a live
+Sheet poll, provider delivery, enrollment or production scheduling. Those require
+separately authorized consumer acceptance and actual authenticated chat binding.
 PostgreSQL/Alembic adoption remains after Monday; the class SQLite path stays in
 place under the explicit increment instruction.
