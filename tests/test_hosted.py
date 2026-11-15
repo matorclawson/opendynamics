@@ -127,6 +127,52 @@ class HostedComposition(unittest.TestCase):
         with self.assertRaises(Exception):
             self.service.engine.db.execute("SELECT 1")
 
+    def test_bad_hosts_and_origins_refuse(self):
+        for update in ({"hosts": ()}, {"hosts": ("*",)}, {"origins": ()},
+                       {"origins": ("",)}, {"origins": ("https://*.local",)}):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                HostedConfig.model_validate({**self.config.model_dump(), **update})
+        self.assertFalse(Path(self.path).exists())
+
+    def test_invalid_factory_returns_held_without_import_or_database(self):
+        out = io.StringIO()
+        with patch("zeoerp.hosted.importlib.import_module") as imported, redirect_stdout(out):
+            result = main(["--factory", "not-valid:create_run"])
+        self.assertEqual(result, 2)
+        imported.assert_not_called()
+        self.assertEqual(json.loads(out.getvalue())["reason"], "HOSTED_POLL_UNAVAILABLE")
+        self.assertFalse(Path(self.path).exists())
+
+    def test_wrong_factory_return_type_returns_held(self):
+        out = io.StringIO()
+        class OwnerModule:
+            @staticmethod
+            def create_run():
+                return "not-a-hosted-run"
+        with patch("zeoerp.hosted.importlib.import_module", return_value=OwnerModule), redirect_stdout(out):
+            result = main(["--factory", "approved_owner:create_run"])
+        self.assertEqual(result, 2)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(Path(self.path).exists())
+
+    def test_projection_failure_preserves_confirmed_notice_and_cli_exits_held(self):
+        self.prepare()
+        out = io.StringIO()
+        class OwnerModule:
+            @staticmethod
+            def create_run():
+                return HostedPollRun(self.service, self.admin)
+        with patch("zeoerp.hosted.importlib.import_module", return_value=OwnerModule), \
+                patch.object(self.service.sheets, "sync", side_effect=RuntimeError("synthetic-readback")), \
+                redirect_stdout(out):
+            result = main(["--factory", "approved_owner:create_run"])
+        data = json.loads(out.getvalue())
+        self.assertEqual(result, 2)
+        self.assertEqual(data["notice_states"], ["confirmed"])
+        self.assertEqual(data["projection_states"], ["held"])
+        self.assertEqual(len([r for r in self.calls if r.operation_id == "telegram.message.send"]), 1)
+        self.assertNotIn("15550000001", out.getvalue())
+
     def test_cli_never_invents_a_default_composition(self):
         with self.assertRaises(SystemExit):
             main([])

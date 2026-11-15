@@ -27,18 +27,22 @@ A trusted Python composition module can call:
 ```python
 from zeoerp.hosted import HostedConfig, HostedPollRun, build_hosted_service
 
-service = build_hosted_service(
-    reviewed_config,
-    sheets_client=admitted_sheets_client, sheets_expect=expected_sheet_binding,
-    notice_client=admitted_notice_client, notice_expect=expected_bot_binding,
-    authority=verified_authority, context_factory=verified_context_factory,
-    notice_authority=reviewed_map_authority,
-)
-app = service.app  # The existing admitted ASGI launcher owns listener/lifespan.
+def create_service():
+    return build_hosted_service(
+        reviewed_config,
+        sheets_client=admitted_sheets_client, sheets_expect=expected_sheet_binding,
+        notice_client=admitted_notice_client, notice_expect=expected_bot_binding,
+        authority=verified_authority, context_factory=verified_context_factory,
+        notice_authority=reviewed_map_authority,
+    )
+
+# The existing admitted ASGI launcher can own its separate service/lifespan.
+# server_service = create_service()
+# app = server_service.app
 
 def create_run():
-    # A standalone one-poll factory owns a fresh service on the same journal.
-    return HostedPollRun(service, authenticated_admin_context)
+    # Each one-poll invocation opens its own service on the bound journal.
+    return HostedPollRun(create_service(), authenticated_admin_context)
 ```
 
 Do not use the same service concurrently with the standalone CLI, which closes
@@ -55,16 +59,23 @@ not proof the person received a message.
 Once an owner-reviewed local module returns `HostedPollRun`, the source entry is:
 
 ```sh
-PYTHONPATH=src /path/to/approved/python -B -m zeoerp.hosted --factory reviewed_owner_module:create_run
+PYTHONPATH=/absolute/reviewed/erp/src:/absolute/reviewed/owner /path/to/approved/python -P -B -m zeoerp.hosted --factory reviewed_owner_module:create_run
 ```
 
 This is the entry syntax, **not an assertion that such a reviewed owner module,
 configuration or installed service currently exists**. The factory name is a
-trusted launch-time code choice, never model/tool input. No default module,
+trusted launch-time code choice, never model/tool input. All source and owner
+module directories must be reviewed and trusted. Plain `-m` prepends the current
+directory to sys.path; use the shown safe-path `-P` and explicit absolute
+PYTHONPATH, or a trusted launch directory. Never launch from a downloaded-data or
+customer-controlled directory, and never inherit an unreviewed module search path. No default module,
 credential search or automatic admission is provided. An absent/invalid factory
 or failed composition returns a fixed held reason. Output contains only outcome
 and counts, without recipients, order IDs, connection bindings or payloads.
-Exit0 means the observed poll/projection rows confirmed; exit2 is held/unavailable.
+Notice and projection states are reported separately. A post-dispatch sync
+failure reports the known notice states and held projection without losing the
+notice outcome or implying a rollback. Exit0 means the observed poll/projection
+rows confirmed; exit2 is held/unavailable.
 Zero notices means no qualifying shipping action, not a customer delivery.
 Never auto-retry a command after an uncertain external outcome; reopen the
 original journal and follow the existing held/reconciliation policy.

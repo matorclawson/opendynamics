@@ -55,7 +55,12 @@ class HostedService:
         the actual admitted class route and run window. Never auto-retry it.
         """
         notices = self.notices.poll(self.engine, admin_context)
-        projection = self.sheets.sync(self.engine)
+        try:
+            projection = self.sheets.sync(self.engine)
+        except Exception:
+            # Dispatch may already have committed. Preserve that known outcome
+            # separately from the unavailable projection, never imply rollback.
+            projection = [{"state": "held", "reason": "PROJECTION_UNAVAILABLE"}]
         return {"notices": notices, "projection": projection}
 
     def close(self):
@@ -121,7 +126,9 @@ def main(argv=None):
         states = [row["state"] for rows in result.values() for row in rows]
         print(json.dumps({"state": "held" if any(s != "confirmed" for s in states) else "confirmed",
                           "notice_count": len(result["notices"]),
-                          "projection_count": len(result["projection"])}))
+                          "notice_states": [row["state"] for row in result["notices"]],
+                          "projection_count": len(result["projection"]),
+                          "projection_states": [row["state"] for row in result["projection"]]}))
         return 0 if all(s == "confirmed" for s in states) else 2
     except Exception:
         print(json.dumps({"state": "held", "reason": "HOSTED_POLL_UNAVAILABLE"}))
