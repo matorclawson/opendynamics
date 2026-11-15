@@ -1,0 +1,30 @@
+{
+  "source_commit": "c4d9410efb757c5dec88206bbf513be57a25ce63",
+  "source_path": "app/connectors/telegram_bot.py",
+  "source_sha256": "479dc40fa2153e78762a58bc748410a404cd1b11600b2490039f314860c8077e",
+  "extraction": "Unchanged _Request and MessageSendRequest class ASTs only, no connector import.",
+  "operation": "telegram.message.send",
+  "schema": {
+    "additionalProperties": false,
+    "properties": {
+      "chat_id": {
+        "maximum": 1000000000000000,
+        "minimum": -1000000000000000,
+        "title": "Chat Id",
+        "type": "integer"
+      },
+      "text": {
+        "maxLength": 4096,
+        "minLength": 1,
+        "title": "Text",
+        "type": "string"
+      }
+    },
+    "required": [
+      "chat_id",
+      "text"
+    ],
+    "title": "MessageSendRequest",
+    "type": "object"
+  }
+}
