@@ -55,7 +55,7 @@ channel = BrokerNotices(
     expect=expected_telegram_binding,
     route=route,
 )
-poller = ShippingNoticePoller(sheet_backend, channel)
+poller = ShippingNoticePoller(sheet_backend, channel, reviewed_mapping_authority)
 result = poller.poll(engine, authenticated_admin_context)
 # Repeat from the owning application's existing bounded poll schedule.
 # Do not print customer/order payloads into public logs.
@@ -120,3 +120,25 @@ Sheet poll, provider delivery, enrollment or production scheduling. Those requir
 separately authorized consumer acceptance and actual authenticated chat binding.
 PostgreSQL/Alembic adoption remains after Monday; the class SQLite path stays in
 place under the explicit increment instruction.
+
+## Class binding expiry and authority tests
+
+Architect ruling RULING-itam-telegram-customer-binding-class-fixture-2026-11-15
+authorizes a reviewed fixture map only until November17 23:59UTC. Rasa owns the
+caller and mapping file, both readers then Architect approval. Values must come
+from an actual persisted message update, not be typed. ERP does not create or
+approve that mapping. The shipped Status is approval for the notice, not a
+replacement for customer identity or exact draft confirmation.
+
+Composition must inject NoticeAuthority.authorize_notice(company_id,
+customer_id,channel,user_id,now), returning a strict NoticePermit only after the
+owner verifies an exact approved mapping. Missing/mismatched/expired permits
+refuse before claim or fulfillment. The permit is retained with the claim, and
+its expiry is checked again immediately before dispatch. Expiry after claim
+leaves it held without send. No verifier I/O occurs in a database transaction.
+The tests use an explicitly synthetic grant fixture; they are not production
+authentication or approved mapping evidence. Tests cover mismatched customer,
+expiry before claim and expiry after claim. Consumed inbound update_id replay
+refusal belongs to Rasa's sole adapter; ERP will contribute authority contract
+cases against that owning implementation, not consume updates in this outbound
+poller. No duplicate inbound authentication or update store is introduced.

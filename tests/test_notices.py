@@ -8,7 +8,7 @@ import unittest
 
 from zeo_core.integrations.hosted.client import (HostedConnectionClient, HostedExpectedBinding,
     HostedOperationRequest, HostedOperationResponse)
-from zeoerp.notices import BrokerNotices, NoticeRoute, ShippingNoticePoller
+from zeoerp.notices import BrokerNotices, NoticePermit, NoticeRoute, ShippingNoticePoller
 from zeoerp.ordering import Ordering, Refused
 from zeoerp.ports import AccessGrant, CustomerIdentity, DraftApproval, RequestContext
 from zeoerp.sheets import SheetsBackend
@@ -25,6 +25,13 @@ class Authority:
         admin = context.principal_ref == "admin"
         return AccessGrant("demo", CustomerIdentity("telegram", "15550000001"),
                            self.approval, "admin" if admin else "customer")
+
+
+class SyntheticNoticeAuthority:
+    """Synthetic grant fixture; not the production mapping verifier."""
+    def authorize_notice(self, **fields):
+        fields.pop("now")
+        return NoticePermit(**fields, valid_until=1794959940, binding_ref="synthetic-reviewed-binding")
 
 
 class StatusNotices(unittest.TestCase):
@@ -61,7 +68,8 @@ class StatusNotices(unittest.TestCase):
             route=NoticeRoute(channel="telegram", operation="telegram.message.send",
                 recipient_field="chat_id", recipient_pattern=r"[1-9][0-9]{0,14}",
                 recipient_integer=True, arguments={"text": "Your order {order_id} has shipped."}))
-        self.poller = ShippingNoticePoller(self.backend, self.channel)
+        self.notice_auth = SyntheticNoticeAuthority()
+        self.poller = ShippingNoticePoller(self.backend, self.channel, self.notice_auth)
 
     def tearDown(self):
         self.engine.close()
@@ -137,7 +145,7 @@ class StatusNotices(unittest.TestCase):
     def test_wrong_company_backend_refuses(self):
         other = SheetsBackend(self.values, company_id="other")
         with self.assertRaises(Refused):
-            ShippingNoticePoller(other, self.channel).poll(self.engine, self.admin)
+            ShippingNoticePoller(other, self.channel, self.notice_auth).poll(self.engine, self.admin)
         self.assertEqual(self.calls, [])
 
     def test_cancelled_order_and_other_channel_do_not_dispatch(self):
@@ -169,6 +177,27 @@ class StatusNotices(unittest.TestCase):
         self.values.tables["Orders"][1].pop()
         self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["reason"], "MALFORMED_ORDER_ROW")
         self.assertEqual(self.calls, [])
+
+    def test_notice_binding_mismatch_refuses_before_claim(self):
+        class WrongBinding(SyntheticNoticeAuthority):
+            def authorize_notice(self, **fields):
+                return super().authorize_notice(**fields).model_copy(update={"customer_id": "other"})
+        self.poller.authority = WrongBinding()
+        self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["reason"], "NOTICE_AUTHORITY_REQUIRED")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.engine.db.execute("SELECT state FROM core_orders").fetchone()[0], "confirmed")
+
+    def test_notice_binding_expired_refuses_before_claim(self):
+        self.engine.clock = lambda: 1794959940
+        self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["reason"], "NOTICE_AUTHORITY_REQUIRED")
+        self.assertEqual(self.calls, [])
+
+    def test_notice_expiry_after_claim_holds_without_send(self):
+        times = iter([1794959938, 1794959939, 1794959940])
+        self.engine.clock = lambda: next(times)
+        self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["state"], "held")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.engine.db.execute("SELECT state FROM shipping_notices").fetchone()[0], "held")
 
     def test_config_refuses_invalid_or_missing_route(self):
         with self.assertRaises(ValueError):

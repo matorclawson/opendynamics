@@ -77,6 +77,28 @@ class NoticeRoute(BaseModel):
         return {**render(self.arguments), self.recipient_field: self.recipient_value(notice.recipient)}
 
 
+class NoticePermit(BaseModel):
+    """Result of the owning approved-mapping verifier, never sheet input."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    company_id: str
+    customer_id: str
+    channel: str
+    user_id: str
+    valid_until: int
+    binding_ref: str = Field(min_length=1, max_length=200)
+
+
+class NoticeAuthority(Protocol):
+    def authorize_notice(self, *, company_id: str, customer_id: str, channel: str,
+                         user_id: str, now: float) -> NoticePermit:
+        """Verify the exact reviewed mapping and return its expiry, or refuse.
+
+        The caller owns mapping approval/custody. No raw update, allowlist or
+        principal selector alone establishes this authority. No send here.
+        """
+        ...
+
+
 class NoticePort(Protocol):
     route: NoticeRoute
     def send(self, notice: Notice) -> NoticeResult: ...
@@ -108,8 +130,8 @@ class BrokerNotices:
 
 
 class ShippingNoticePoller:
-    def __init__(self, backend: SheetsBackend, channel: NoticePort):
-        self.backend, self.channel = backend, channel
+    def __init__(self, backend: SheetsBackend, channel: NoticePort, authority: NoticeAuthority):
+        self.backend, self.channel, self.authority = backend, channel, authority
 
     def poll(self, engine, admin_context):
         """One bounded poll. Inject an independently authenticated admin context.
@@ -139,10 +161,31 @@ class ShippingNoticePoller:
                 results.append({"order_id": identifier, "state": "held", "reason": "DUPLICATE_BUSINESS_ID"})
                 continue
             key = "shipping_" + _digest([engine.company, identifier, "shipped"])
+            # Read candidate identity, then invoke the owning verifier outside
+            # any transaction. Recheck the identity inside the claim below.
+            with engine._transaction():
+                candidate = engine.db.execute("""SELECT c.* FROM customers c
+                    JOIN core_orders o ON o.customer=c.id WHERE o.id=?""", (identifier,)).fetchone()
+                candidate = dict(candidate) if candidate else None
+            if candidate is None:
+                results.append({"order_id": identifier, "state": "held", "reason": "CUSTOMER_BINDING_REQUIRED"})
+                continue
+            try:
+                permit = NoticePermit.model_validate(self.authority.authorize_notice(
+                    company_id=engine.company, customer_id=candidate["id"],
+                    channel=candidate["channel"], user_id=candidate["user_id"], now=engine.clock()))
+                if ((permit.company_id, permit.customer_id, permit.channel, permit.user_id) !=
+                        (engine.company, candidate["id"], candidate["channel"], candidate["user_id"])):
+                    raise ValueError("BINDING_MISMATCH")
+                if engine.clock() >= permit.valid_until:
+                    raise ValueError("BINDING_EXPIRED")
+            except Exception:
+                results.append({"order_id": identifier, "state": "held", "reason": "NOTICE_AUTHORITY_REQUIRED"})
+                continue
             with engine._transaction():
                 engine.db.execute("""CREATE TABLE IF NOT EXISTS shipping_notices(
                     id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE,
-                    state TEXT NOT NULL, receipt TEXT)""")
+                    state TEXT NOT NULL, receipt TEXT, permit TEXT NOT NULL)""")
                 prior = engine.db.execute("SELECT state FROM shipping_notices WHERE id=?", (key,)).fetchone()
                 if prior:
                     results.append({"order_id": identifier, "state": prior["state"]})
@@ -159,7 +202,9 @@ class ShippingNoticePoller:
                     results.append({"order_id": identifier, "state": "held", "reason": "ORDER_ROW_MISMATCH"})
                     continue
                 customer = engine.db.execute("SELECT * FROM customers WHERE id=?", (row["customer"],)).fetchone()
-                if customer is None or customer["channel"] != self.channel.route.channel:
+                if (customer is None or customer["channel"] != self.channel.route.channel or
+                        (customer["id"], customer["channel"], customer["user_id"]) !=
+                        (permit.customer_id, permit.channel, permit.user_id)):
                     results.append({"order_id": identifier, "state": "held", "reason": "CHANNEL_BINDING_MISMATCH"})
                     continue
                 try:
@@ -178,9 +223,12 @@ class ShippingNoticePoller:
                     (grant.customer.channel, key, admin_customer, "fulfill_order",
                      _digest(["fulfill_order", {"order_id": identifier, "version": row["version"]}]),
                      _json(fulfilled)))
-                engine.db.execute("INSERT INTO shipping_notices VALUES(?,?,'held',NULL)", (key, identifier))
+                engine.db.execute("INSERT INTO shipping_notices VALUES(?,?,'held',NULL,?)",
+                                  (key, identifier, permit.model_dump_json()))
             # A crash from this point onward leaves a durable held claim.
             try:
+                if engine.clock() >= permit.valid_until:
+                    raise ValueError("BINDING_EXPIRED_BEFORE_SEND")
                 outcome = NoticeResult.model_validate(self.channel.send(notice))
             except Exception:
                 outcome = NoticeResult(status="held")
