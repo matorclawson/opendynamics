@@ -16,6 +16,11 @@ from zeoerp.values import InMemoryValues
 from test_sheets import tables
 
 
+# Fixed synthetic time keeps permit expiry tests independent of the host date.
+NOTICE_NOW = 1794959880
+NOTICE_EXPIRES = NOTICE_NOW + 60
+
+
 CONTRACT = json.loads((Path(__file__).parent / "fixtures/broker-telegram-c4d9410e.json").read_text())
 
 
@@ -31,7 +36,7 @@ class SyntheticNoticeAuthority:
     """Synthetic grant fixture; not the production mapping verifier."""
     def authorize_notice(self, **fields):
         fields.pop("now")
-        return NoticePermit(**fields, valid_until=1794959940, binding_ref="synthetic-reviewed-binding")
+        return NoticePermit(**fields, valid_until=NOTICE_EXPIRES, binding_ref="synthetic-reviewed-binding")
 
 
 class StatusNotices(unittest.TestCase):
@@ -41,7 +46,7 @@ class StatusNotices(unittest.TestCase):
         self.values = InMemoryValues(tables())
         self.backend = SheetsBackend(self.values, company_id="demo", cache_seconds=0)
         self.auth = Authority()
-        self.engine = Ordering("demo", self.backend, self.auth, self.path)
+        self.engine = Ordering("demo", self.backend, self.auth, self.path, clock=lambda: NOTICE_NOW)
         self.admin = RequestContext("demo", "poll", "admin")
         ctx = RequestContext("demo", "draft", "customer")
         draft = self.engine.create_draft_order(ctx, [{"product_id": "tea", "quantity": 1}])
@@ -80,7 +85,7 @@ class StatusNotices(unittest.TestCase):
         self.poller.poll(self.engine, self.admin)
         self.backend.sync(self.engine)  # Changes ERP-owned fields, preserves Status.
         self.engine.close()
-        self.engine = Ordering("demo", self.backend, self.auth, self.path)
+        self.engine = Ordering("demo", self.backend, self.auth, self.path, clock=lambda: NOTICE_NOW)
         self.poller.poll(self.engine, self.admin)
         self.assertEqual(len(self.calls), 1)
         sent = self.calls[0]
@@ -91,7 +96,7 @@ class StatusNotices(unittest.TestCase):
         self.assertEqual(self.engine.db.execute("SELECT state FROM core_orders").fetchone()[0], "fulfilled")
 
     def test_concurrent_pollers_share_durable_claim(self):
-        second = Ordering("demo", self.backend, self.auth, self.path)
+        second = Ordering("demo", self.backend, self.auth, self.path, clock=lambda: NOTICE_NOW)
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 list(pool.map(lambda e: self.poller.poll(e, self.admin), [self.engine, second]))
@@ -122,7 +127,7 @@ class StatusNotices(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.poller.poll(self.engine, self.admin)
         self.engine.close()
-        self.engine = Ordering("demo", self.backend, self.auth, self.path)
+        self.engine = Ordering("demo", self.backend, self.auth, self.path, clock=lambda: NOTICE_NOW)
         self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["state"], "held")
         self.assertEqual(len(self.calls), 1)
 
@@ -188,12 +193,12 @@ class StatusNotices(unittest.TestCase):
         self.assertEqual(self.engine.db.execute("SELECT state FROM core_orders").fetchone()[0], "confirmed")
 
     def test_notice_binding_expired_refuses_before_claim(self):
-        self.engine.clock = lambda: 1794959940
+        self.engine.clock = lambda: NOTICE_EXPIRES
         self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["reason"], "NOTICE_AUTHORITY_REQUIRED")
         self.assertEqual(self.calls, [])
 
     def test_notice_expiry_after_claim_holds_without_send(self):
-        times = iter([1794959938, 1794959939, 1794959940])
+        times = iter([NOTICE_EXPIRES - 2, NOTICE_EXPIRES - 1, NOTICE_EXPIRES])
         self.engine.clock = lambda: next(times)
         self.assertEqual(self.poller.poll(self.engine, self.admin)[0]["state"], "held")
         self.assertEqual(self.calls, [])
