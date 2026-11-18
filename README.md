@@ -35,3 +35,30 @@ route. Tests never call providers. The old unaccepted WhatsApp-specific
 journal format is refused instead of silently reinterpreted; a real migration
 needs its own accepted data contract. The preserved itam-ordering-v1 branch
 retains that prototype and its original commits.
+
+## Receipt Release 1 integration draft
+
+The preserved receipt-evidence library from receipt-workflow-complete-v1 at
+73f2f3ee79284ba60855ca2f7b3cda4dfb76ce0f is added alongside commerce, with its
+existing import paths. Receipt originals, versioned review/catalogue decisions,
+frozen inventories and pending publication requests are distinct records.
+Financial storage remains PostgreSQL17 per company; commerce's class SQLite
+and demo Sheet do not become a financial database.
+
+make verify now explicitly discovers receipt library component tests as well
+as the existing commerce/SDK suite. check-receipts selects those components.
+A component PASS is not the full SOW02 A1-A8 receipt-product qualification.
+The controlled PostgreSQL entries under tests/receipt_bundle require their
+actual admitted host, roles and private synthetic object boundaries; they are
+not invoked implicitly by a unit-only command.
+
+This is a draft source integration, not a usable accountant handoff. A
+versioned structured CLI, independent protected publisher/receipt, product
+backup/restore, standard SQLAlchemy/Alembic adoption and current consumer
+acceptance remain unfinished. The five numbered SQL files are preserved
+historical source; they are not permission to initialize or migrate a target.
+See docs/receipt-workflow.md and docs/authorization-contract.md.
+
+The product does not infer entity ownership, GST/FX policy, reporting year or
+accountant import compatibility. No real data, payments, filings, deployment
+or live provider action is authorized by this draft.
