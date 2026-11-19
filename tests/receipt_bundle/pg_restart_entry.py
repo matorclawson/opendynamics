@@ -4,6 +4,7 @@ Not a product backup/restore endpoint or real identity/restore authorization.
 The owner validates the archive, restores it, starts/stops PG and supplies fixed
 FD3/4 bindings. This child exercises actual durable product APIs after restart.
 """
+from fixture_checks import require_fixture
 from datetime import date
 from pathlib import Path
 import os
@@ -53,19 +54,19 @@ def main():
             authority,context=factory(store,request,nonce,None)
             result=store.read_frozen_inventory(request,raw_context=context,authority=authority,
                 inventory_sha256=binding['retained_inventory_sha256'],timeout=budget())
-            assert result['status']=='committed'
+            require_fixture(result['status']=='committed')
             retained=canonical_json(result['result'])
             require_sha256(retained,binding['retained_inventory_sha256'])
             candidate=assemble_candidate(inventory_from_retained_bytes(retained,
                 binding['retained_inventory_sha256']),originals)
             require_sha256(candidate.manifest_bytes,binding['manifest_sha256'])
             require_sha256(candidate.package_bytes,binding['candidate_sha256'])
-            assert candidate.ready_for_independent_verification
+            require_fixture(candidate.ready_for_independent_verification)
             return retained,candidate
         before,candidate=replay('restart-read-first','restart-read-first-key')
         try:replay('intake-first','restart-consumed-nonce-probe')
         except AuthorizationRefused as error:
-            assert str(error)=='mechanical_authority_refused'
+            require_fixture(str(error)=='mechanical_authority_refused')
         else:raise AssertionError('original nonce replay after restored restart accepted')
         raw_original=b'%PDF-1.4\nSynthetic ERP receipt, not customer or tax evidence.\n'
         digest=sha256_bytes(raw_original)
@@ -80,19 +81,19 @@ def main():
         authority,context=factory(store,request,'restart-new-review',None)
         correction=store.record_review(request,raw_context=context,authority=authority,originals=originals,
             fields=fields,evidence=evidence,decision_id=review.decision_id,reason=review.reason,timeout=budget())
-        assert correction['status']=='committed' and correction['result']['review_revision']==3
+        require_fixture(correction['status']=='committed' and correction['result']['review_revision']==3)
         actual=store._execute(store._data({})+_GUARD+b"""
 SELECT concat((SELECT current_review_revision FROM zeoerp_item_heads WHERE item_id='reviewed-item-a'),':',
               (SELECT gross_minor FROM zeoerp_review_versions WHERE item_id='reviewed-item-a' AND revision=3));
 """,timeout=budget()).decode().strip()
-        assert actual=='3:1300'
+        require_fixture(actual=='3:1300')
         after,again=replay('restart-read-after-correction','restart-read-after-correction-key')
-        assert before==after and candidate.manifest_bytes==again.manifest_bytes and candidate.package_bytes==again.package_bytes
+        require_fixture(before==after and candidate.manifest_bytes==again.manifest_bytes and candidate.package_bytes==again.package_bytes)
         foreign=PsqlStore(replace(target,company_id='foreign-fixture-company'),tool,
                           nonce_lookup_budget=budget,expected_schema_version=4)
         try:foreign.authorization_nonce_seen(company_id='foreign-fixture-company',issuer='synthetic-fixture-only',nonce='x')
         except PsqlStatementError as error:
-            assert error.exit_code==3 and error.sqlstate=='P0001'
+            require_fixture(error.exit_code==3 and error.sqlstate=='P0001')
         else:raise AssertionError('wrong company header disclosed a nonce result')
         result={'status':'PASS_STOPPED_FIXTURE_REPLAY','scope':'REAL_PG_RESTART_REPLAY_NOT_PRODUCT_RESTORE_AUTHORIZATION_A4_A6',
             'synthetic_authority_only':True,'retained_inventory_sha256':binding['retained_inventory_sha256'],

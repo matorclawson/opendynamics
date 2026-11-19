@@ -5,6 +5,7 @@ and is NOT a substitute for actual Core/Runtime authentication. The independent
 controller injects its explicitly admitted synthetic authority factory, original
 namespace and shared remaining-E budget. Never reuse the schema-control DB.
 """
+from fixture_checks import require_fixture
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -49,29 +50,29 @@ SELECT concat((SELECT count(*) FROM zeoerp_original_versions),':',
 
     req = request("receipt-a", "intake-a")
     first = submit(req, "intake-first")
-    assert first["status"] == "committed" and first["retry"] is False
-    assert counts() == "1:1:1"
+    require_fixture(first["status"] == "committed" and first["retry"] is False)
+    require_fixture(counts() == "1:1:1")
     retried = submit(req, "intake-fresh-authority-retry")
-    assert retried["status"] == "committed" and retried["retry"] is True
-    assert retried["result"] == first["result"] and counts() == "1:2:2"
+    require_fixture(retried["status"] == "committed" and retried["retry"] is True)
+    require_fixture(retried["result"] == first["result"] and counts() == "1:2:2")
     try:
         submit(req, "intake-first")
     except AuthorizationRefused:
         pass
     else:
         raise AssertionError("consumed authority replay was accepted")
-    assert counts() == "1:2:2"
+    require_fixture(counts() == "1:2:2")
 
     changed = raw + b"different bytes\n"
     conflict = submit(request("receipt-a", "intake-a", changed), "changed-payload", changed)
-    assert conflict["status"] == "refused" and conflict["reason"] == "business_payload_conflict"
-    assert counts() == "1:3:3"
+    require_fixture(conflict["status"] == "refused" and conflict["reason"] == "business_payload_conflict")
+    require_fixture(counts() == "1:3:3")
     # Same bytes with another business identity are retained as a separate
     # document; later review, not content hashing, resolves economic duplicates.
     distinct = submit(request("receipt-b", "intake-b"), "same-bytes-distinct-document")
-    assert distinct["status"] == "committed" and counts() == "2:4:4"
-    assert distinct["result"]["sha256"] == first["result"]["sha256"]
-    assert distinct["result"]["document_id"] != first["result"]["document_id"]
+    require_fixture(distinct["status"] == "committed" and counts() == "2:4:4")
+    require_fixture(distinct["result"]["sha256"] == first["result"]["sha256"])
+    require_fixture(distinct["result"]["document_id"] != first["result"]["document_id"])
 
     race_req = request("receipt-race", "intake-race")
     rendezvous = Barrier(2, timeout=min(20, remaining_budget()))
@@ -79,13 +80,13 @@ SELECT concat((SELECT count(*) FROM zeoerp_original_versions),':',
         try:
             return submit(race_req, "simultaneous-unused-nonce", rendezvous=rendezvous)
         except PsqlStatementError as error:
-            assert error.exit_code == 3 and error.sqlstate == "Z2002"
+            require_fixture(error.exit_code == 3 and error.sqlstate == "Z2002")
             return {"status": "unique_claim_refused"}
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(race), pool.submit(race)]
         race_results = [future.result(timeout=remaining_budget()) for future in futures]
-    assert sorted(value["status"] for value in race_results) == ["committed", "unique_claim_refused"]
-    assert counts() == "3:5:5"
+    require_fixture(sorted(value["status"] for value in race_results) == ["committed", "unique_claim_refused"])
+    require_fixture(counts() == "3:5:5")
     return {"scope": "REAL_PG_INTAKE_AND_UNIQUE_NONCE_ONLY_NOT_A1_A8",
         "cases": ["original_and_attributable_submission", "fresh_authority_stable_retry",
                   "consumed_authority_refusal", "changed_payload_refusal",
@@ -126,15 +127,15 @@ def run_review_cas_cases(store, *, originals, authority_factory, remaining_budge
             timeout=remaining_budget())
 
     first = review(0, initial, "review-first", "review-initial", "review-initial-nonce")
-    assert first["status"] == "committed" and first["result"]["review_revision"] == 1
+    require_fixture(first["status"] == "committed" and first["result"]["review_revision"] == 1)
     rendezvous = Barrier(2, timeout=min(20, remaining_budget()))
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(review, 1, corrected, "review-race-"+str(n),
             "review-race-key-"+str(n), "review-race-nonce-"+str(n), rendezvous) for n in (1, 2)]
         replies = [future.result(timeout=remaining_budget()) for future in futures]
-    assert sorted(value["status"] for value in replies) == ["committed", "refused"]
+    require_fixture(sorted(value["status"] for value in replies) == ["committed", "refused"])
     refused = next(value for value in replies if value["status"] == "refused")
-    assert refused["reason"] == "stale_review_version"
+    require_fixture(refused["reason"] == "stale_review_version")
     observed = store._execute(store._data({}) + _GUARD + b"""
 SELECT concat((SELECT current_review_revision FROM zeoerp_item_heads WHERE item_id='reviewed-item-a'),':',
               (SELECT count(*) FROM zeoerp_review_versions WHERE item_id='reviewed-item-a'),':',
@@ -143,25 +144,25 @@ SELECT concat((SELECT current_review_revision FROM zeoerp_item_heads WHERE item_
               (SELECT count(*) FROM zeoerp_audit_attempts
                WHERE action='review.record' AND outcome='refused' AND reason_ref='stale_review_version'));
 """, timeout=remaining_budget()).decode().strip()
-    assert observed == "2:2:2:1"
+    require_fixture(observed == "2:2:2:1")
     # The unique decision constraint is a REAL statement failure, not a mocked
     # stderr response. Its transaction must roll back the head and retain a
     # separate failed nonce/outcome/audit without repeating the review.
     try:
         review(2, corrected, "review-first", "review-constraint-failure", "review-failed-nonce")
     except PsqlStatementError as error:
-        assert error.exit_code == 3 and error.sqlstate == "23505"
-        assert error.durable_outcome == "FAILED_OR_MATCHING_PRIOR_OUTCOME_RETAINED"
+        require_fixture(error.exit_code == 3 and error.sqlstate == "23505")
+        require_fixture(error.durable_outcome == "FAILED_OR_MATCHING_PRIOR_OUTCOME_RETAINED")
     else:
         raise AssertionError("duplicate decision statement did not fail")
     retained_failure = review(2, corrected, "review-first", "review-constraint-failure", "review-failed-fresh-retry")
-    assert retained_failure["status"] == "failed" and retained_failure["retry"] is True
+    require_fixture(retained_failure["status"] == "failed" and retained_failure["retry"] is True)
     observed_failure = store._execute(store._data({}) + _GUARD + b"""
 SELECT concat((SELECT current_review_revision FROM zeoerp_item_heads WHERE item_id='reviewed-item-a'),':',
               (SELECT count(*) FROM zeoerp_review_versions WHERE item_id='reviewed-item-a'),':',
               (SELECT count(*) FROM zeoerp_effect_outcomes WHERE nonce='review-failed-nonce' AND outcome='failed'));
 """, timeout=remaining_budget()).decode().strip()
-    assert observed_failure == "2:2:1"
+    require_fixture(observed_failure == "2:2:1")
     return {"scope": "REAL_PG_REVIEW_CAS_HISTORY_ONLY_NOT_A1_A8", "retained": observed,
             "real_statement_failure_retained": observed_failure,
             "cases": ["authorized_initial_review", "concurrent_expected_version_one_winner",
@@ -190,24 +191,24 @@ def run_catalogue_cases(store, *, catalogue_schema, authority_factory, remaining
                                       disposition=record, timeout=remaining_budget())
 
     suspected = catalogue(0, "catalogue-suspected", "catalogue-nonce-suspected", DuplicateState.SUSPECTED)
-    assert suspected["status"] == "refused" and suspected["reason"] == "catalogue_verification_unresolved"
+    require_fixture(suspected["status"] == "refused" and suspected["reason"] == "catalogue_verification_unresolved")
     initial = catalogue(0, "catalogue-initial", "catalogue-nonce-initial")
-    assert initial["status"] == "committed" and initial["result"]["catalogue_revision"] == 1
+    require_fixture(initial["status"] == "committed" and initial["result"]["catalogue_revision"] == 1)
     old_review = catalogue(0, "catalogue-old-review", "catalogue-nonce-old", review_revision=1)
-    assert old_review["status"] == "refused" and old_review["reason"] == "catalogue_review_not_current"
+    require_fixture(old_review["status"] == "refused" and old_review["reason"] == "catalogue_review_not_current")
     rendezvous = Barrier(2, timeout=min(20, remaining_budget()))
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(catalogue, 1, "catalogue-race-"+str(n), "catalogue-race-nonce-"+str(n),
                                DuplicateState.DISTINCT_ITEM, rendezvous) for n in (1, 2)]
         replies = [future.result(timeout=remaining_budget()) for future in futures]
-    assert sorted(value["status"] for value in replies) == ["committed", "refused"]
-    assert next(value for value in replies if value["status"] == "refused")["reason"] == "stale_catalogue_version"
+    require_fixture(sorted(value["status"] for value in replies) == ["committed", "refused"])
+    require_fixture(next(value for value in replies if value["status"] == "refused")["reason"] == "stale_catalogue_version")
     observed = store._execute(store._data({}) + _GUARD + b"""
 SELECT concat((SELECT current_revision FROM zeoerp_catalogue_heads WHERE item_id='reviewed-item-a'),':',
               (SELECT count(*) FROM zeoerp_catalogue_decisions WHERE item_id='reviewed-item-a'),':',
               (SELECT count(DISTINCT review_revision) FROM zeoerp_catalogue_decisions WHERE item_id='reviewed-item-a'));
 """, timeout=remaining_budget()).decode().strip()
-    assert observed == "2:2:1"
+    require_fixture(observed == "2:2:1")
     return {"scope": "REAL_PG_CATALOGUE_VERSION_CASES_ONLY_NOT_A1_A8", "retained": observed,
             "cases": ["suspected_duplicate_cannot_verify", "exact_review_verified",
                       "old_review_refused", "concurrent_catalogue_one_winner"]}
@@ -247,22 +248,22 @@ def run_resolution_cases(store, *, authority_factory, remaining_budget):
             reason=payload["reason"], evidence_ref=payload["evidence_ref"], timeout=remaining_budget())
 
     first = resolve(0, "still_ambiguous", "initial")
-    assert first["status"] == "committed"
+    require_fixture(first["status"] == "committed")
     stale = resolve(0, "still_ambiguous", "stale")
-    assert stale["status"] == "refused" and stale["reason"] == "stale_resolution_version"
+    require_fixture(stale["status"] == "refused" and stale["reason"] == "stale_resolution_version")
     false_commit = resolve(1, "resolved_committed", "no-retained-result")
-    assert false_commit["status"] == "refused"
-    assert false_commit["reason"] == "committed_resolution_requires_retained_business_result"
+    require_fixture(false_commit["status"] == "refused")
+    require_fixture(false_commit["reason"] == "committed_resolution_requires_retained_business_result")
     terminal = resolve(1, "resolved_failed", "failed")
-    assert terminal["status"] == "committed"
+    require_fixture(terminal["status"] == "committed")
     again = resolve(2, "still_ambiguous", "after-terminal")
-    assert again["status"] == "refused" and again["reason"] == "resolution_chain_already_terminal"
+    require_fixture(again["status"] == "refused" and again["reason"] == "resolution_chain_already_terminal")
     observed = store._execute(store._data({}) + _GUARD + b"""
 SELECT concat((SELECT count(*) FROM zeoerp_effect_resolutions WHERE nonce='uncertain-fixture-nonce'),':',
               (SELECT outcome FROM zeoerp_effect_outcomes WHERE nonce='uncertain-fixture-nonce'),':',
               (SELECT count(*) FROM zeoerp_effect_claims WHERE nonce='uncertain-fixture-nonce'));
 """, timeout=remaining_budget()).decode().strip()
-    assert observed == "2:ambiguous:1"
+    require_fixture(observed == "2:ambiguous:1")
     return {"scope": "REAL_PG_SEEDED_HOLD_RESOLUTION_ONLY_NOT_INTERRUPTION_A6",
         "retained": observed, "cases": ["versioned_append", "stale_refusal",
         "no_fabricated_commit_result", "terminal_chain_refusal", "original_claim_outcome_preserved"]}
@@ -298,7 +299,7 @@ def run_snapshot_case(store, *, snapshot_schema, originals, authority_factory,
         result = store.record_review(req, raw_context=raw, authority=auth, originals=originals,
             fields=record.fields, evidence=record.evidence, decision_id=record.decision_id,
             reason=record.reason, timeout=remaining_budget())
-        assert result["status"] == "committed"
+        require_fixture(result["status"] == "committed")
         catalogue = CatalogueRecord(record.item, "exclude-catalogue-"+document, "preflight", "preflight",
             CatalogueState.EXCLUDED, DuplicateState.NOT_ASSESSED, record.reason)
         payload = {"item_id": record.item.item_id, "review_revision": 1,
@@ -309,7 +310,7 @@ def run_snapshot_case(store, *, snapshot_schema, originals, authority_factory,
         auth, raw = authority_factory(store, req, "exclude-catalogue-nonce-"+document, None)
         result = store.record_catalogue(req, raw_context=raw, authority=auth,
                                        disposition=catalogue, timeout=remaining_budget())
-        assert result["status"] == "committed"
+        require_fixture(result["status"] == "committed")
 
     identity = canonical_json({"company_id": company, "name": "Synthetic ERP fixture company"})
     payload = {"snapshot_id": "accountant-fixture-snapshot", "company_identity_sha256": sha256_bytes(identity),
@@ -322,7 +323,7 @@ def run_snapshot_case(store, *, snapshot_schema, originals, authority_factory,
     frozen = store.freeze_inventory(req, raw_context=raw, authority=auth, company_identity_json=identity,
         period_start=date(2026, 10, 1), period_end=date(2026, 11, 1), product_version=payload["product_version"],
         artifact_sha256=artifact_sha256, timeout=remaining_budget())
-    assert frozen["status"] == "committed"
+    require_fixture(frozen["status"] == "committed")
     retained_sha = frozen["result"]["inventory_sha256"]
 
     def read(nonce, key):
@@ -331,18 +332,18 @@ def run_snapshot_case(store, *, snapshot_schema, originals, authority_factory,
         auth, raw = authority_factory(store, req, nonce, None)
         result = store.read_frozen_inventory(req, raw_context=raw, authority=auth,
                                             inventory_sha256=retained_sha, timeout=remaining_budget())
-        assert result["status"] == "committed"
+        require_fixture(result["status"] == "committed")
         record = canonical_json(result["result"])
-        assert sha256_bytes(record) == retained_sha
+        require_fixture(sha256_bytes(record) == retained_sha)
         return record
     retained = read("read-fixture-nonce", "read-fixture-key")
     inventory = inventory_from_retained_bytes(retained, retained_sha)
     candidate = assemble_candidate(inventory, originals)
-    assert candidate.ready_for_independent_verification and not candidate.unresolved
-    assert len(load_inventory(candidate.inventory_bytes)["included"]) == 1
+    require_fixture(candidate.ready_for_independent_verification and not candidate.unresolved)
+    require_fixture(len(load_inventory(candidate.inventory_bytes)["included"]) == 1)
     again = assemble_candidate(inventory_from_retained_bytes(
         read("read-fixture-fresh-nonce", "read-fixture-fresh-key"), retained_sha), originals)
-    assert candidate.manifest_bytes == again.manifest_bytes and candidate.inventory_bytes == again.inventory_bytes
+    require_fixture(candidate.manifest_bytes == again.manifest_bytes and candidate.inventory_bytes == again.inventory_bytes)
     return {"scope": "REAL_PG_FROZEN_INVENTORY_PRIVATE_CANDIDATE_NOT_PUBLICATION_RESTART_A4_A6",
         "snapshot_inventory_sha256": retained_sha, "manifest_sha256": candidate.manifest_sha256,
         "candidate_sha256": candidate.package_sha256, "candidate_bytes": len(candidate.package_bytes),
@@ -379,7 +380,7 @@ def run_resolution_digest_cases(store, *, authority_factory, remaining_budget):
         return attempt, operation
     attempt_b, operation = seed(raw_b, "changed-B-ambiguous-nonce")
     attempt_a, same_operation = seed(raw_a, "matching-A-ambiguous-nonce")
-    assert operation == same_operation and attempt_a.request_digest != attempt_b.request_digest
+    require_fixture(operation == same_operation and attempt_a.request_digest != attempt_b.request_digest)
 
     def resolve(target, disposition, suffix):
         payload = {"target_issuer": target.issuer, "target_nonce": target.nonce,
@@ -394,12 +395,12 @@ def run_resolution_digest_cases(store, *, authority_factory, remaining_budget):
             disposition=disposition, reason=payload["reason"], evidence_ref=payload["evidence_ref"],
             timeout=remaining_budget())
     false_commit = resolve(attempt_b, "resolved_committed", "B-false-commit")
-    assert false_commit["status"] == "refused"
-    assert false_commit["reason"] == "committed_resolution_requires_retained_business_result"
+    require_fixture(false_commit["status"] == "refused")
+    require_fixture(false_commit["reason"] == "committed_resolution_requires_retained_business_result")
     no_effect = resolve(attempt_b, "resolved_failed", "B-failed")
-    assert no_effect["status"] == "committed" and no_effect["result"]["target_request_digest"] == attempt_b.request_digest
+    require_fixture(no_effect["status"] == "committed" and no_effect["result"]["target_request_digest"] == attempt_b.request_digest)
     matching = resolve(attempt_a, "resolved_committed", "A-matching-commit")
-    assert matching["status"] == "committed" and matching["result"]["target_request_digest"] == attempt_a.request_digest
+    require_fixture(matching["status"] == "committed" and matching["result"]["target_request_digest"] == attempt_a.request_digest)
     # Inspect actual data, not only operation return labels. A's original and
     # immutable business result survive; no B original was accepted.
     raw = store._execute(store._data({"expected_a": sha256_bytes(raw_a), "forbidden_b": sha256_bytes(raw_b)})+_GUARD+b"""
@@ -410,5 +411,5 @@ SELECT concat((SELECT count(*) FROM zeoerp_original_versions o,zeoerp_input inpu
               (SELECT disposition FROM zeoerp_effect_resolutions WHERE nonce='changed-B-ambiguous-nonce'),':',
               (SELECT disposition FROM zeoerp_effect_resolutions WHERE nonce='matching-A-ambiguous-nonce'));
 """, timeout=remaining_budget()).decode().strip()
-    assert raw == "1:0:resolved_failed:resolved_committed"
+    require_fixture(raw == "1:0:resolved_failed:resolved_committed")
     return {"scope": "REAL_PG_EXACT_DIGEST_RESOLUTION_REGRESSION_NOT_TRANSPORT_A6", "retained": raw}

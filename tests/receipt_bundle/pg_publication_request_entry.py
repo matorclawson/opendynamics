@@ -2,6 +2,7 @@
 
 No publisher output, protected receipt, production authority or full A6 claim.
 """
+from fixture_checks import require_fixture
 from dataclasses import replace
 from pathlib import Path
 import time
@@ -48,41 +49,41 @@ def main():
             authority,context=factory(request,nonce)
             return store.request_publication(request,raw_context=context,authority=authority,proposal=value,timeout=budget())
         first=submit(proposal,'pub-stable-key','pub-request-first')
-        assert first['status']=='committed' and first['retry'] is False
-        assert first['result']['stage']=='requested' and first['result']['complete'] is False
+        require_fixture(first['status']=='committed' and first['retry'] is False)
+        require_fixture(first['result']['stage']=='requested' and first['result']['complete'] is False)
         retried=submit(proposal,'pub-stable-key','pub-request-fresh-retry')
-        assert retried['retry'] is True and retried['result']==first['result']
+        require_fixture(retried['retry'] is True and retried['result']==first['result'])
         try:submit(proposal,'pub-stable-key','pub-request-first')
         except AuthorizationRefused:pass
         else:raise AssertionError('consumed publication nonce accepted')
         conflict=submit(replace(proposal,package_sha256='b'*64),'pub-stable-key','pub-changed-package')
-        assert conflict['status']=='refused' and conflict['reason']=='business_payload_conflict'
+        require_fixture(conflict['status']=='refused' and conflict['reason']=='business_payload_conflict')
         second=submit(replace(proposal,publication_id='second-request'),'pub-new-key','pub-duplicate-snapshot')
-        assert second['status']=='refused' and second['reason']=='publication_identity_already_requested'
+        require_fixture(second['status']=='refused' and second['reason']=='publication_identity_already_requested')
         mismatch=submit(replace(proposal,publication_id='wrong-binding',source_record_sha256='c'*64),
                         'pub-wrong-binding-key','pub-wrong-binding-nonce')
-        assert mismatch['status']=='refused' and mismatch['reason']=='publication_snapshot_binding_mismatch'
+        require_fixture(mismatch['status']=='refused' and mismatch['reason']=='publication_snapshot_binding_mismatch')
         wrongartifact=submit(replace(proposal,publication_id='wrong-artifact',artifact_sha256='d'*64),
                              'pub-wrong-artifact-key','pub-wrong-artifact-nonce')
-        assert wrongartifact['status']=='refused' and wrongartifact['reason']=='publication_snapshot_binding_mismatch'
+        require_fixture(wrongartifact['status']=='refused' and wrongartifact['reason']=='publication_snapshot_binding_mismatch')
         # Simulated process restart: fresh store object, no application cache.
         store=PsqlStore(target,tool,nonce_lookup_budget=budget,expected_schema_version=5)
         request=BusinessRequest(target.company_id,'bundle.publication.read',proposal.publication_id,1,
                                 'pub-fresh-read',canonical_json({'publication_revision':1}))
         authority,context=factory(request,'pub-read-first')
         read=store.read_publication_request(request,raw_context=context,authority=authority,timeout=budget())
-        assert read['status']=='committed' and read['result']['stage']=='requested'
-        assert read['result']['complete'] is False and read['result']['verification']=='pending_independent_publisher'
-        assert read['result']['principal_ref']=='fixture-caller' and read['result']['authority_ref']=='auth-pub-request-first'
-        assert read['result']['package_sha256']==proposal.package_sha256
+        require_fixture(read['status']=='committed' and read['result']['stage']=='requested')
+        require_fixture(read['result']['complete'] is False and read['result']['verification']=='pending_independent_publisher')
+        require_fixture(read['result']['principal_ref']=='fixture-caller' and read['result']['authority_ref']=='auth-pub-request-first')
+        require_fixture(read['result']['package_sha256']==proposal.package_sha256)
         for statement in [b'TRUNCATE TABLE zeoerp_publication_requests;',
                           b"UPDATE zeoerp_publication_requests SET stage='published_frozen';",
                           b'DELETE FROM zeoerp_publication_requests;']:
             try:store._execute(store._data({})+_GUARD+statement,timeout=budget())
-            except PsqlStatementError as error:assert error.exit_code==3 and error.sqlstate=='Z1001'
+            except PsqlStatementError as error:require_fixture(error.exit_code==3 and error.sqlstate=='Z1001')
             else:raise AssertionError('immutable request was changed')
         state=store._execute(store._data({})+_GUARD+b"SELECT count(*)::text || ':' || min(stage) FROM zeoerp_publication_requests;",timeout=budget()).decode().strip()
-        assert state=='1:requested'
+        require_fixture(state=='1:requested')
         result={'status':'PASS_PUBLICATION_REQUEST_FIXTURE','scope':'REQUESTED_ONLY_NOT_PUBLISHED_RECEIPT_A4_A6',
             'state':state,'complete':False,'cases':['atomic_request','fresh_authority_retry','nonce_replay_refusal',
             'changed_payload_refusal','one_request_per_snapshot','source_record_mismatch_refusal',

@@ -5,6 +5,7 @@ independent ENG controller supplies the already-admitted company store, exact
 migration bytes and remaining-E budget. Use a dedicated schema-control database;
 this function leaves immutable fixture history and does not drop/reset anything.
 """
+from fixture_checks import require_fixture
 from zeoerp.persistence import PsqlStatementError, PsqlStore, SCHEMA_SHA256, _GUARD, _copy_payload
 
 
@@ -29,14 +30,14 @@ def run_new_disposable_schema_cases(store: PsqlStore, migration_bytes: bytes, re
 
     def expect_text(script, expected):
         actual = execute(script).decode("utf-8").strip()
-        assert actual == expected, ("actual PG state differs", actual, expected)
+        require_fixture(actual == expected, lambda: ("actual PG state differs", actual, expected))
 
     def expect_refusal(script, states):
         try:
             execute(script)
         except PsqlStatementError as error:
-            assert error.exit_code == 3 and error.sqlstate in states, (
-                "not the intended PostgreSQL constraint refusal", error.exit_code, error.sqlstate)
+            require_fixture(error.exit_code == 3 and error.sqlstate in states, lambda: (
+                "not the intended PostgreSQL constraint refusal", error.exit_code, error.sqlstate))
             return error.sqlstate
         raise AssertionError("forbidden PostgreSQL transaction committed")
 
@@ -85,7 +86,7 @@ SELECT concat((SELECT current_review_revision FROM zeoerp_item_heads), ':',
 
     def review_sql(revision):
         # Revision is an internal fixture constant, not an external parameter.
-        assert revision in (2, 3)
+        require_fixture(revision in (2, 3))
         return ("""
 INSERT INTO zeoerp_review_versions
     (company_id,item_id,revision,previous_revision,decision_id,principal_ref,authority_ref,

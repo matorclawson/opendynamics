@@ -125,6 +125,20 @@ class AuthorizationBoundaryScenarios(unittest.TestCase):
             with self.assertRaises(AuthorizationRefused):
                 self.adapter.authorize(self.request, b"synthetic")
 
+    def test_controller_rejects_overlap_between_callers_and_review_approvers(self):
+        with self.assertRaisesRegex(ValueError, "must be disjoint"):
+            replace(self.rule, review_approvers=self.rule.review_approvers | self.rule.callers)
+
+    def test_current_policy_cannot_self_approve_any_review_action(self):
+        actions = ("review.record", "catalogue.record", "effect.resolve")
+        self.rule = replace(self.rule, operations=frozenset(actions))
+        self.adapter = self.make_adapter()
+        self.policy = replace(self.policy, approving_principal_id=self.policy.caller_id)
+        for action in actions:
+            with self.subTest(action=action), self.assertRaisesRegex(
+                    AuthorizationRefused, "^self_approval_refused$"):
+                self.adapter.authorize(replace(self.request, operation=action), b"synthetic")
+
     def test_policy_is_rechecked_and_prior_allowed_attempt_is_not_a_cache(self):
         self.adapter.authorize(self.request, b"synthetic")
         self.policy = replace(self.policy, allowed=False)

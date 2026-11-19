@@ -72,6 +72,8 @@ class CompanyAuthority:
                 raise ValueError("explicit immutable controller policy sets required")
             for value in values:
                 require_id(value)
+        if self.callers & self.review_approvers:
+            raise ValueError("callers and review approvers must be disjoint")
 
 
 @dataclass(frozen=True)
@@ -198,6 +200,8 @@ class AuthorizationAdapter:
             if type(policy.approving_principal_id) is not str:
                 raise AuthorizationRefused("approver_binding_invalid")
             if request.operation in ("review.record", "catalogue.record", "effect.resolve"):
+                if policy.approving_principal_id == policy.caller_id:
+                    raise AuthorizationRefused("self_approval_refused")
                 if policy.approving_principal_id not in rule.review_approvers:
                     raise AuthorizationRefused("review_approver_not_admitted")
             finished = self._clock()

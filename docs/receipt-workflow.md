@@ -93,8 +93,9 @@ These are scoped synthetic component results. They do not establish actual Core
 identity, host/UID isolation, protected publication, an authorized product restore,
 full A1–A8 qualification, merge, installation or Dreamhuggers acceptance. The
 versioned structured CLI, durable later publication stages, protected receipt
-integration and product backup/restore remain unfinished. Use the current ENG-UK
-route for tests; no customer records or secrets are fixtures.
+integration and product backup/restore remain unfinished. The ENG-UK fixture
+results above are historical; use only the currently admitted Linux route. No
+customer records or secrets are fixtures.
 
 ## Integration-draft execution note, November18,2026
 
@@ -105,3 +106,14 @@ PostgreSQL fixture, issuer/role profile, protected publisher or target migration
 Obtain those exact existing owner contracts before the controlled PG entries.
 No product tests, builds or installs run on the Mac mini, and private GitHub CI
 is not a qualifying route. This draft supplies no new execution authority.
+
+## Controlled PG fixture pins are historical
+
+The controlled entries do not qualify this integration head. In particular,
+verify_retained_candidate.py retains historical source head1ae64f5a;
+expected_pg_snapshot04.py retains historical artifact282358f5; and
+pg_publication_request_entry.py retains historical inventory22fd8934 and
+expectations e3b2ba31. Keep those immutable fixtures as history. A future PG
+qualification needs an independently reviewed binding to its actual source,
+artifact, oracle, target roles and admitted run; neither updated code nor the
+source/component gate supplies that binding. No historical pin is replaced here.
