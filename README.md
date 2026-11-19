@@ -26,9 +26,11 @@ make setup installs the approved hash lock into Python3.12.13 .venv.
 make verify includes actual in-process SDK client/server roundtrips.
 PYTHONPATH=src .venv/bin/python -B examples/mcp_demo.py demonstrates all seven
 tools with the in-memory ERP/Sheets composition and explicit synthetic approval.
-The later admin Status poller and channel notices are not implemented here.
-Live authentication, provider, host, and real customer acceptance remain
-separate qualification.
+The hosted composition includes the admin Status poller and channel-neutral
+shipping notices, exercised with synthetic transport in the component suite.
+It requires an independently authenticated admin context, an approved notice
+authority and explicit channel bindings. Live authentication, provider and
+host admission, and real customer acceptance remain separate qualification.
 
 Run the full synthetic suite with make verify on the authorized execution
 route. Tests never call providers. The old unaccepted WhatsApp-specific
