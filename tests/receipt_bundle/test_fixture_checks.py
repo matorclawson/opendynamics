@@ -39,10 +39,12 @@ class FixtureCheckScenarios(unittest.TestCase):
                                 return b"999"
                             if b"TRUNCATE TABLE" in script:
                                 raise PsqlStatementError(3, "a" * 64, "23505")
-                            if b"SELECT count" in script:
-                                return str(len(_TABLES)).encode()
+                            # The snapshot query contains nested SELECT counts;
+                            # recognize its outer projection before table counts.
                             if b"SELECT concat" in script:
                                 return b"1:1:1"
+                            if b"SELECT count" in script:
+                                return str(len(_TABLES)).encode()
                             return b""
                     try:
                         run_new_disposable_schema_cases(FalseStateStore(), b"synthetic", lambda: 1)
