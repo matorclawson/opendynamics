@@ -2,6 +2,8 @@
 import contextlib
 import importlib.util
 import io
+import os
+import stat
 from pathlib import Path
 import subprocess
 import tempfile
@@ -91,6 +93,45 @@ class HelperTests(unittest.TestCase):
             self.assertNotIn("Traceback", output.getvalue())
             self.assertEqual(parent.read_text(), "runner policy")
             self.assertTrue(parent.is_file())
+
+    def test_unreadable_existing_hook_returns_fix_without_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hook = Path(directory) / "pre-push"
+            hook.write_text("#!/bin/sh\nexit 7\n")
+            output = io.StringIO()
+            with patch.object(dev, "hook_installed", side_effect=PermissionError("denied")), \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(dev.hooks(), 1)
+            self.assertIn("FIX pre-push", output.getvalue())
+            self.assertNotIn("Traceback", output.getvalue())
+            self.assertEqual(hook.read_text(), "#!/bin/sh\nexit 7\n")
+
+    def test_clean_preserves_fifo_and_all_other_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            build = root / ".build"
+            build.mkdir()
+            fifo = build / "special.pyc"
+            os.mkfifo(fifo)
+            cache = build / "cache.pyc"
+            cache.write_bytes(b"synthetic cache")
+            with patch.object(dev, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(dev.clean(), 1)
+            self.assertTrue(stat.S_ISFIFO(fifo.lstat().st_mode))
+            self.assertEqual(cache.read_bytes(), b"synthetic cache")
+
+    def test_clean_removes_only_regular_generated_cache_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = root / ".build" / "pycache" / "cache.pyc"
+            cache.parent.mkdir(parents=True)
+            cache.write_bytes(b"synthetic cache")
+            preserved = root / "evidence.pdf"
+            preserved.write_bytes(b"preserve")
+            with patch.object(dev, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(dev.clean(), 0)
+            self.assertFalse((root / ".build").exists())
+            self.assertEqual(preserved.read_bytes(), b"preserve")
 
     def test_clean_refuses_unknown_content_and_symlinks(self):
         with tempfile.TemporaryDirectory() as directory:

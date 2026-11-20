@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tabnanny
@@ -37,24 +38,24 @@ def hook_installed() -> bool:
 
 
 def hooks() -> int:
-    if hook_installed():
-        print("PASS main-push guard already installed")
-        return 0
-    path = hook_path()
-    if path.exists() or path.is_symlink():
-        print("FIX pre-push: existing hook preserved; ask its owner to compose the guard, do not bypass it")
-        return 1
-    if path.parent.exists() and not path.parent.is_dir():
-        print("FIX pre-push: configured hook parent is not a directory; preserve runner policy and ask its owner")
-        return 1
     try:
+        if hook_installed():
+            print("PASS main-push guard already installed")
+            return 0
+        path = hook_path()
+        if path.exists() or path.is_symlink():
+            print("FIX pre-push: existing hook preserved; ask its owner to compose the guard, do not bypass it")
+            return 1
+        if path.parent.exists() and not path.parent.is_dir():
+            print("FIX pre-push: configured hook parent is not a directory; preserve runner policy and ask its owner")
+            return 1
         path.parent.mkdir(parents=True, exist_ok=True)
         # Exclusive create never overwrites a hook installed by a concurrent actor.
         with path.open("xb") as target:
             target.write((ROOT / "scripts/pre-push").read_bytes())
         path.chmod(0o755)
-    except OSError:
-        print("FIX pre-push: hook installation unavailable; preserve current files and ask the hook owner")
+    except (OSError, subprocess.SubprocessError):
+        print("FIX pre-push: hook inspection or installation unavailable; preserve current files and ask the hook owner")
         return 1
     print("PASS installed lightweight main-push guard; no gate or config change")
     return 0
@@ -149,15 +150,32 @@ def format_check() -> int:
 
 def clean() -> int:
     path = ROOT / ".build"
-    if path.is_symlink():
-        print("REFUSED .build is a symlink; no target followed")
-        return 1
-    if path.exists():
-        for item in path.rglob("*"):
-            if item.is_symlink() or (item.is_file() and item.suffix != ".pyc"):
-                print("REFUSED unexpected .build content; preserve and inspect it")
-                return 1
+
+    def unreadable(error: OSError) -> None:
+        raise error
+
+    try:
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            print("PASS no generated .build present")
+            return 0
+        if not stat.S_ISDIR(mode):
+            print("REFUSED .build is not a real directory; no target followed")
+            return 1
+        # Inspect every entry before deleting anything; no symlink traversal or
+        # silent omission of unreadable directories/special filesystem nodes.
+        for directory, dirs, files in os.walk(path, followlinks=False, onerror=unreadable):
+            for name in dirs + files:
+                item = Path(directory) / name
+                mode = item.lstat().st_mode
+                if not (stat.S_ISDIR(mode) or (stat.S_ISREG(mode) and item.suffix == ".pyc")):
+                    print("REFUSED unexpected .build content; preserve and inspect it")
+                    return 1
         shutil.rmtree(path)
+    except OSError:
+        print("FIX .build cleanup unavailable; inspect and preserve remaining content")
+        return 1
     print("PASS generated .build removed; no evidence, databases or venvs touched")
     return 0
 
