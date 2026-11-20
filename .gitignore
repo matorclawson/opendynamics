@@ -7,3 +7,7 @@ __pycache__/
 *.sqlite-shm
 .env
 .env.*
+
+.build/
+.mypy_cache/
+.ruff_cache/
