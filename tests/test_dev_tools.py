@@ -45,6 +45,8 @@ class HelperTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             subprocess.run(["git", "init", "-q", str(root)], check=True)
+            # Never inherit a build host's shared core.hooksPath in a test.
+            subprocess.run(["git", "-C", str(root), "config", "core.hooksPath", ".git/hooks"], check=True)
             (root / "scripts").mkdir()
             (root / "scripts/pre-push").write_bytes((ROOT / "scripts/pre-push").read_bytes())
             with patch.object(dev, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
