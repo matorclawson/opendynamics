@@ -76,6 +76,22 @@ class HelperTests(unittest.TestCase):
                 self.assertEqual(dev.hooks(), 1)
                 self.assertEqual(target.read_text(), "do not overwrite")
 
+    def test_non_directory_hook_parent_refuses_without_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            parent = root / "disabled-hooks"
+            parent.write_text("runner policy")
+            subprocess.run(["git", "-C", str(root), "config", "core.hooksPath", str(parent)], check=True)
+            output = io.StringIO()
+            with patch.object(dev, "ROOT", root), contextlib.redirect_stdout(output):
+                self.assertFalse(dev.hook_installed())
+                self.assertEqual(dev.hooks(), 1)
+            self.assertIn("FIX pre-push", output.getvalue())
+            self.assertNotIn("Traceback", output.getvalue())
+            self.assertEqual(parent.read_text(), "runner policy")
+            self.assertTrue(parent.is_file())
+
     def test_clean_refuses_unknown_content_and_symlinks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

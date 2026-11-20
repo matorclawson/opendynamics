@@ -13,7 +13,7 @@ from zeoerp.hosted import HostedConfig, HostedPollRun, build_hosted_service, mai
 from zeoerp.notices import NoticeRoute
 from zeoerp.ports import DraftApproval, RequestContext
 from zeoerp.values import InMemoryValues
-from test_notices import Authority, SyntheticNoticeAuthority
+from test_notices import Authority, SyntheticNoticeAuthority, NOTICE_NOW
 from test_sheets import tables
 
 
@@ -73,7 +73,10 @@ class HostedComposition(unittest.TestCase):
             context_factory=lambda ctx, name: RequestContext("demo", "bound", "customer"),
             notice_authority=self.permit)
         args.update(changes)
-        return build_hosted_service(self.config, **args)
+        service = build_hosted_service(self.config, **args)
+        # Fixture permits and the order journal share one synthetic clock.
+        service.engine.clock = lambda: NOTICE_NOW
+        return service
 
     def prepare(self):
         self.service = self.build()

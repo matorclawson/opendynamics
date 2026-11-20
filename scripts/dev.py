@@ -44,11 +44,18 @@ def hooks() -> int:
     if path.exists() or path.is_symlink():
         print("FIX pre-push: existing hook preserved; ask its owner to compose the guard, do not bypass it")
         return 1
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Exclusive create never overwrites a hook installed by a concurrent actor.
-    with path.open("xb") as target:
-        target.write((ROOT / "scripts/pre-push").read_bytes())
-    path.chmod(0o755)
+    if path.parent.exists() and not path.parent.is_dir():
+        print("FIX pre-push: configured hook parent is not a directory; preserve runner policy and ask its owner")
+        return 1
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Exclusive create never overwrites a hook installed by a concurrent actor.
+        with path.open("xb") as target:
+            target.write((ROOT / "scripts/pre-push").read_bytes())
+        path.chmod(0o755)
+    except OSError:
+        print("FIX pre-push: hook installation unavailable; preserve current files and ask the hook owner")
+        return 1
     print("PASS installed lightweight main-push guard; no gate or config change")
     return 0
 
