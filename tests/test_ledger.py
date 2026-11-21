@@ -198,6 +198,7 @@ class LedgerTests(unittest.TestCase):
             ("UPDATE company SET base_currency = 'USD' WHERE id = 'sample'", ()),
             ("UPDATE account SET type = 'income' WHERE company_id = 'sample' AND id = 'cash'", ()),
             ("DELETE FROM account WHERE company_id = 'sample' AND id = 'cash'", ()),
+            ("UPDATE account SET archived_at = 'invalid' WHERE company_id = 'sample' AND id = 'cash'", ()),
             ("INSERT OR REPLACE INTO company SELECT * FROM company WHERE id = 'sample'", ()),
             ("INSERT OR REPLACE INTO journal_entry SELECT * FROM journal_entry", ()),
             ("INSERT INTO journal_line VALUES ('sample', ?, 3, 'cash', 'SGD', 2, 'debit', 1, 1)", (saved.id,)),
