@@ -8,6 +8,7 @@ from uuid import uuid4
 from pydantic import Field, model_validator
 from sqlalchemy.exc import IntegrityError
 
+from .expense_balance import check_new_credit
 from .expense_pdf import MAX_DOCUMENT_BYTES, Extraction, extract, media_type
 from .models import AccountingDate, Currency, EntryRequest, Identifier, JournalEntry, Label, LedgerModel
 from .models import MAX_MINOR, MinorAmount, Scale
@@ -300,14 +301,5 @@ def _credit_reference(connection, company: str, review: Review) -> str:
         review.currency, review.scale, review.expense_account, review.counter_account,
     ) or review.accounting_date < prior.accounting_date:
         raise BooksError("The credit must match the invoice accounts and currency and cannot predate it")
-    if _one(connection, "SELECT id FROM journal_entry WHERE company_id = ? AND reverses_id = ?", company, prior.id):
-        raise BooksError("The original invoice was reversed")
-    credited = connection.exec_driver_sql("""
-        SELECT line.amount
-        FROM expense_posting AS posting
-        JOIN journal_line AS line ON line.company_id = posting.company_id AND line.entry_id = posting.entry_id
-        WHERE posting.company_id = ? AND posting.original_document_id = ? AND line.number = 1
-    """, (company, original["document_id"])).scalars()
-    if sum(credited) + review.total > prior.lines[0].amount:
-        raise BooksError("Credit notes cannot exceed the original invoice amount")
+    check_new_credit(connection, company, original["document_id"], review.total, review.accounting_date)
     return original["document_id"]

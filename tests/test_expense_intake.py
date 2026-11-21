@@ -106,6 +106,43 @@ class ExpenseTests(unittest.TestCase):
         export = list(csv.DictReader(io.StringIO(expense_csv(report))))
         self.assertEqual(sum(int(row["expense_base_minor"]) for row in export), 0)
 
+    def test_effective_credit_limits_across_reversal_chains(self):
+        identifier = self.add("01")
+        invoice = self.book.confirm("sample", identifier, *self.review(identifier))
+        credit = self.add("06")
+        credited = self.book.confirm("sample", credit, *self.review(
+            credit, kind="credit", invoice_number="SYN-C100", original_invoice="SYN-100",
+        ))
+
+        def reverse(entry, key, day=6):
+            return self.ledger.reverse("sample", ReversalRequest(
+                request_key=key, original_id=entry.id, accounting_date=date(2026, 11, day),
+                description="Synthetic correction",
+            ))
+
+        with self.assertRaisesRegex(BooksError, "active credit notes"):
+            reverse(invoice, "invoice-with-credit")
+        undo_credit = reverse(credited, "credit-reversal")
+
+        source = next(FIXTURES.glob("06-*")).read_bytes()
+        replacement, _ = self.book.import_document("sample", "replacement.pdf", source + b"\n% synthetic copy\n")
+        replaced = self.book.confirm("sample", replacement, *self.review(
+            replacement, kind="credit", invoice_number="SYN-C101", original_invoice="SYN-100",
+            accounting_date=date(2026, 11, 7),
+        ))
+        with self.assertRaisesRegex(BooksError, "effective invoice balance"):
+            reverse(undo_credit, "over-limit-reactivation", day=8)
+        reverse(replaced, "replacement-credit-reversal", day=8)
+        undo_invoice = reverse(invoice, "invoice-reversal", day=9)
+        with self.assertRaisesRegex(BooksError, "effective invoice balance"):
+            reverse(undo_credit, "credit-with-reversed-invoice", day=10)
+        reverse(undo_invoice, "invoice-reinstated", day=10)
+        reverse(undo_credit, "credit-reinstated", day=11)
+        with self.assertRaisesRegex(BooksError, "active credit notes"):
+            reverse(reverse(undo_invoice, "invoice-reinstated", day=10), "reinstated-invoice-reversal", day=12)
+        report = expense_report(self.book, "sample", START, END)
+        self.assertEqual(list(report["base"].values()), [0])
+
     def test_uncertain_and_invalid_input_retains_original(self):
         for prefix, state in (("04", "suggested"), ("05", "suggested"), ("07", "manual"), ("08", "error"), ("09", "manual")):
             with self.subTest(prefix=prefix):

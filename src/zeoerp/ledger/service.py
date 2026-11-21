@@ -10,6 +10,7 @@ from uuid import uuid4
 from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 
+from .expense_balance import check_expense_reversal
 from .models import (
     Account, AccountDraft, AccountLedger, AccountMovement, AccountTotal, Company, EntryRequest,
     JournalEntry, JournalLine, ReversalRequest, Side, TrialBalance,
@@ -189,6 +190,7 @@ class Ledger:
                 entries.c.company_id == company_id, entries.c.reverses_id == request.original_id,
             )) is not None:
                 raise PostingConflict("Original entry already has a reversal")
+            check_expense_reversal(connection, company_id, request.original_id, request.accounting_date)
             journal_lines = tuple(
                 line.model_copy(update={"side": line.side.opposite()}) for line in _entry(connection, original).lines
             )
