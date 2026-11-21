@@ -180,6 +180,8 @@ class Ledger:
             )).mappings().first()
             if original is None:
                 raise BooksError("Unknown original entry in this company")
+            if request.accounting_date < date.fromisoformat(original["accounting_date"]):
+                raise BooksError("A reversal cannot predate its original")
             if connection.scalar(select(entries.c.id).where(
                 entries.c.company_id == company_id, entries.c.reverses_id == request.original_id,
             )) is not None:

@@ -24,7 +24,18 @@ def upgrade() -> None:
             code TEXT NOT NULL CHECK (length(trim(code)) BETWEEN 1 AND 500),
             name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 500),
             type TEXT NOT NULL CHECK (type IN ('asset', 'liability', 'equity', 'income', 'expense')),
-            archived_at TEXT CHECK (archived_at IS NULL OR julianday(archived_at) IS NOT NULL),
+            archived_at TEXT CHECK (archived_at IS NULL OR (
+                archived_at GLOB (
+                    '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T' ||
+                    '[0-9][0-9]:[0-9][0-9]:[0-9][0-9].' ||
+                    '[0-9][0-9][0-9][0-9][0-9][0-9]+00:00'
+                )
+                AND substr(archived_at, 1, 4) <> '0000'
+                AND date(substr(archived_at, 1, 10), '+0 days') IS substr(archived_at, 1, 10)
+                AND substr(archived_at, 12, 2) BETWEEN '00' AND '23'
+                AND substr(archived_at, 15, 2) BETWEEN '00' AND '59'
+                AND substr(archived_at, 18, 2) BETWEEN '00' AND '59'
+            )),
             PRIMARY KEY (company_id, id),
             UNIQUE (company_id, code)
         ) STRICT
@@ -185,6 +196,11 @@ def _validate_posting() -> None:
                 )
             ) THEN RAISE(ABORT, 'journal account or money unit is invalid') END;
             {''.join(balance_checks)}
+            SELECT CASE WHEN EXISTS (
+                SELECT 1 FROM journal_entry AS original
+                WHERE original.company_id = NEW.company_id AND original.id = NEW.reverses_id
+                    AND original.accounting_date > NEW.accounting_date
+            ) THEN RAISE(ABORT, 'reversal cannot predate its original') END;
             SELECT CASE WHEN NEW.reverses_id IS NOT NULL AND (
                 NOT EXISTS (
                     SELECT 1 FROM journal_entry AS original
