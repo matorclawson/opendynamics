@@ -35,3 +35,7 @@ route. Tests never call providers. The old unaccepted WhatsApp-specific
 journal format is refused instead of silently reinterpreted; a real migration
 needs its own accepted data contract. The preserved itam-ordering-v1 branch
 retains that prototype and its original commits.
+
+## Local accounting ledger
+
+Use the [ledger CLI](docs/LEDGER.md) to manage company accounts, post and reverse journals, and export dated reports from a dedicated SQLite books file.
