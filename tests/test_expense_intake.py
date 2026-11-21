@@ -229,7 +229,7 @@ class ExpenseTests(unittest.TestCase):
             ledger.trial_balance("prior", END)
         ledger.initialize()
         self.assertEqual(ledger.trial_balance("prior", END).company.name, "Prior company")
-        self.assertEqual(ExpenseBook(ledger.store).list("prior"), [])
+        self.assertEqual(ExpenseBook(ledger.store).list_documents("prior"), [])
 
     def test_accountant_snapshot_and_reversal_report(self):
         identifier = self.add("01")

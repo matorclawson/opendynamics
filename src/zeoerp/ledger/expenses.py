@@ -191,7 +191,7 @@ class ExpenseBook:
             row = _document(connection, company, document, include_content=True)
             return row["media_type"], row["content"]
 
-    def list(self, company: str) -> list[dict]:
+    def list_documents(self, company: str) -> list[dict]:
         with self.store.transaction() as connection:
             _company(connection, company)
             return self._list_on(connection, company)
