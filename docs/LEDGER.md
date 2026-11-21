@@ -44,3 +44,5 @@ Trial balance shows cumulative base debits and credits through the inclusive dat
 ## Runtime additions
 
 The existing Python 3.12 runtime pins stay in place. The locked ledger additions are [SQLAlchemy 2.1.9](https://pypi.org/project/SQLAlchemy/2.1.9/) and [Alembic 1.20.1](https://pypi.org/project/alembic/1.20.1/), both MIT, plus [Mako 1.4.3](https://pypi.org/project/Mako/1.4.3/) (MIT) and [MarkupSafe 3.0.4](https://pypi.org/project/MarkupSafe/3.0.4/) (BSD-3-Clause). Alembic depends on Mako, which depends on MarkupSafe. Both SQLAlchemy and Alembic use the existing `typing-extensions==4.16.0`. Greenlet belongs to SQLAlchemy's optional async extra, and the ledger uses the synchronous SQLite driver. The lock lists SHA-256 hashes for the published universal or Python 3.12 wheels for these additions.
+
+The expense workspace extends this books schema. See [local expense intake](EXPENSE-INTAKE.md) for setup and reviewed posting, and the [accountant handoff](ACCOUNTANT-HANDOFF.md) for private exports.

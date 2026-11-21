@@ -12,8 +12,17 @@ from sqlalchemy import column, create_engine, event, table
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool
 
-REVISION = "0001_books"
+REVISION = "0002_expenses"
+LEDGER_REVISION = "0001_books"
 TABLE_NAMES = {"alembic_version", "company", "account", "journal_entry", "journal_line"}
+
+EXPENSE_TABLES = {
+    "expense_document", "expense_source", "expense_extraction", "expense_review",
+    "expense_posting", "expense_dismissal",
+}
+EXPENSE_TRIGGERS = {
+    f"{table}_{action}" for table in EXPENSE_TABLES for action in ("update", "delete")
+} | {"expense_posting_validate", "expense_dismissal_validate"}
 
 companies = table("company", *(column(name) for name in ("id", "name", "base_currency", "base_scale")))
 accounts = table(
@@ -51,6 +60,7 @@ class LedgerStore:
             connection = sqlite3.connect(uri, uri=True, timeout=10)
             connection.isolation_level = None
             connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA recursive_triggers = ON")
             return connection
 
         engine = create_engine("sqlite://", creator=connect, poolclass=NullPool)
@@ -63,7 +73,7 @@ class LedgerStore:
         return engine
 
     def initialize(self) -> None:
-        """Apply the first Alembic revision only to an empty, selected books file."""
+        """Initialize or explicitly upgrade the selected books file."""
         try:
             descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
@@ -72,9 +82,11 @@ class LedgerStore:
             os.close(descriptor)
         with self._transaction(write=True) as connection:
             if self._objects(connection):
-                self._check_revision(connection)
-                return
-            if any(connection.exec_driver_sql(f"PRAGMA {name}").scalar_one()
+                if self._schema_matches(connection, REVISION):
+                    return
+                if not self._schema_matches(connection, LEDGER_REVISION):
+                    raise BooksError("Unrecognized books schema. Select an initialized ledger file.")
+            elif any(connection.exec_driver_sql(f"PRAGMA {name}").scalar_one()
                    for name in ("application_id", "user_version")):
                 raise BooksError("The selected file belongs to another application")
             config = Config()
@@ -89,7 +101,7 @@ class LedgerStore:
             "SELECT type, name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'"
         ).tuples())
 
-    def _check_revision(self, connection: Connection) -> None:
+    def _schema_matches(self, connection: Connection, revision: str) -> bool:
         objects = self._objects(connection)
         tables = {name for kind, name in objects if kind == "table"}
         expected_triggers = {
@@ -97,10 +109,23 @@ class LedgerStore:
             "account_code_collision", "journal_entry_update", "journal_entry_delete",
             "journal_line_update", "journal_line_delete", "journal_line_before_post", "journal_entry_post",
         }
-        if (tables != TABLE_NAMES or
-                {name for kind, name in objects if kind == "trigger"} != expected_triggers or
-                connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalars().all() != [REVISION]):
-            raise BooksError("Unrecognized books schema. Select an initialized ledger file.")
+        expected_tables = TABLE_NAMES
+        if revision == REVISION:
+            expected_tables = expected_tables | EXPENSE_TABLES
+            expected_triggers = expected_triggers | EXPENSE_TRIGGERS
+        return (
+            tables == expected_tables
+            and {name for kind, name in objects if kind == "trigger"} == expected_triggers
+            and connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalars().all()
+            == [revision]
+        )
+
+    def _check_revision(self, connection: Connection) -> None:
+        if self._schema_matches(connection, REVISION):
+            return
+        if self._schema_matches(connection, LEDGER_REVISION):
+            raise BooksError("Run init to upgrade this ledger to the expense schema.")
+        raise BooksError("Unrecognized books schema. Select an initialized ledger file.")
 
     @contextmanager
     def _transaction(self, *, write: bool) -> Iterator[Connection]:

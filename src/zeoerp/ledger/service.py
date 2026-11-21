@@ -110,6 +110,20 @@ def _balanced_lines(company: Company, request: EntryRequest) -> tuple[JournalLin
     return tuple(journal_lines)
 
 
+def post_in_transaction(connection, company_id: str, request: EntryRequest) -> JournalEntry:
+    """Post using a caller-owned, already locked books transaction."""
+    digest = _digest("post", request)
+    if previous := _retry(connection, company_id, request.request_key, digest):
+        return previous
+    company = _company(connection, company_id)
+    journal_lines = _balanced_lines(company, request)
+    return _insert_entry(connection, {
+        **request.model_dump(mode="json", exclude={"lines"}),
+        "company_id": company.id, "payload_digest": digest, "reverses_id": None,
+        "base_currency": company.base_currency, "base_scale": company.base_scale,
+    }, journal_lines)
+
+
 class Ledger:
     def __init__(self, path: str | Path):
         self.store = LedgerStore(path)
@@ -155,18 +169,9 @@ class Ledger:
             return current
 
     def post(self, company_id: str, request: EntryRequest) -> JournalEntry:
-        digest = _digest("post", request)
         try:
             with self.store.transaction(write=True) as connection:
-                if previous := _retry(connection, company_id, request.request_key, digest):
-                    return previous
-                company = _company(connection, company_id)
-                journal_lines = _balanced_lines(company, request)
-                return _insert_entry(connection, {
-                    **request.model_dump(mode="json", exclude={"lines"}),
-                    "company_id": company.id, "payload_digest": digest, "reverses_id": None,
-                    "base_currency": company.base_currency, "base_scale": company.base_scale,
-                }, journal_lines)
+                return post_in_transaction(connection, company_id, request)
         except IntegrityError as error:
             raise BooksError(str(error.orig)) from error
 
@@ -195,23 +200,7 @@ class Ledger:
 
     def trial_balance(self, company_id: str, through: date) -> TrialBalance:
         with self.store.transaction() as connection:
-            company = _company(connection, company_id)
-            totals = defaultdict(int)
-            for _, line in _activity(connection, company_id, through):
-                totals[line.account_id, line.side] += line.base_amount
-            report = []
-            rows = connection.execute(select(accounts).where(
-                accounts.c.company_id == company_id,
-            ).order_by(accounts.c.code)).mappings()
-            for row in rows:
-                account = Account.model_validate(dict(row))
-                debit = totals[account.id, Side.DEBIT]
-                credit = totals[account.id, Side.CREDIT]
-                report.append(AccountTotal(account=account, debit_base=debit, credit_base=credit, balance_base=debit - credit))
-            return TrialBalance(
-                company=company, through=through, accounts=tuple(report),
-                debit_base=sum(row.debit_base for row in report), credit_base=sum(row.credit_base for row in report),
-            )
+            return trial_balance_on(connection, company_id, through)
 
     def account_ledger(self, company_id: str, account_id: str, through: date) -> AccountLedger:
         with self.store.transaction() as connection:
@@ -223,6 +212,26 @@ class Ledger:
                 running += line.base_amount if line.side == Side.DEBIT else -line.base_amount
                 movements.append(AccountMovement(**header, line=line, running_base=running))
             return AccountLedger(company=company, account=account, through=through, movements=tuple(movements))
+
+
+def trial_balance_on(connection, company_id: str, through: date) -> TrialBalance:
+    company = _company(connection, company_id)
+    totals = defaultdict(int)
+    for _, line in _activity(connection, company_id, through):
+        totals[line.account_id, line.side] += line.base_amount
+    report = []
+    rows = connection.execute(select(accounts).where(
+        accounts.c.company_id == company_id,
+    ).order_by(accounts.c.code)).mappings()
+    for row in rows:
+        account = Account.model_validate(dict(row))
+        debit = totals[account.id, Side.DEBIT]
+        credit = totals[account.id, Side.CREDIT]
+        report.append(AccountTotal(account=account, debit_base=debit, credit_base=credit, balance_base=debit - credit))
+    return TrialBalance(
+        company=company, through=through, accounts=tuple(report),
+        debit_base=sum(row.debit_base for row in report), credit_base=sum(row.credit_base for row in report),
+    )
 
 
 def _activity(connection, company_id: str, through: date, account_id: str | None = None):
