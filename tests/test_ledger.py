@@ -9,7 +9,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -91,6 +91,8 @@ class LedgerTests(unittest.TestCase):
         renamed = self.book.rename_account("sample", "expense", "Revised expenses")
         self.assertEqual(renamed.name, "Revised expenses")
         archived = self.book.archive_account("sample", "expense")
+        self.assertIsNotNone(archived.archived_at)
+        self.assertEqual(archived.archived_at.utcoffset(), timedelta(0))
         self.assertEqual(self.book.archive_account("sample", "expense"), archived)
         with self.assertRaises(BooksError):
             self.book.post("sample", request.model_copy(update={"request_key": "another"}))
@@ -199,6 +201,8 @@ class LedgerTests(unittest.TestCase):
             ("UPDATE account SET type = 'income' WHERE company_id = 'sample' AND id = 'cash'", ()),
             ("DELETE FROM account WHERE company_id = 'sample' AND id = 'cash'", ()),
             ("UPDATE account SET archived_at = 'invalid' WHERE company_id = 'sample' AND id = 'cash'", ()),
+            ("UPDATE account SET archived_at = '12:30:00' WHERE company_id = 'sample' AND id = 'cash'", ()),
+            ("UPDATE account SET archived_at = '2026-02-30T12:30:00.000000+00:00' WHERE id = 'cash'", ()),
             ("INSERT OR REPLACE INTO company SELECT * FROM company WHERE id = 'sample'", ()),
             ("INSERT OR REPLACE INTO journal_entry SELECT * FROM journal_entry", ()),
             ("INSERT INTO journal_line VALUES ('sample', ?, 3, 'cash', 'SGD', 2, 'debit', 1, 1)", (saved.id,)),
@@ -239,6 +243,36 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(connection.exec_driver_sql("SELECT count(*) FROM journal_line").scalar_one(), 2)
         next_entry = self.book.post("sample", EntryRequest(**posting("next")))
         self.assertEqual(next_entry.sequence, 2)
+
+    def test_reversals_cannot_predate_original_at_either_boundary(self):
+        original = self.book.post("sample", EntryRequest(**posting(day=LATE)))
+        request = ReversalRequest(
+            original_id=original.id, request_key="reversal", accounting_date=EARLY, description="Early reversal",
+        )
+        with self.assertRaisesRegex(BooksError, "cannot predate"):
+            self.book.reverse("sample", request)
+        with self.assertRaisesRegex(IntegrityError, "cannot predate"):
+            with self.book.store.transaction(write=True) as connection:
+                connection.exec_driver_sql("""
+                    INSERT INTO journal_line
+                    SELECT company_id, 'early', number, account_id, currency, scale,
+                           CASE side WHEN 'debit' THEN 'credit' ELSE 'debit' END, amount, base_amount
+                    FROM journal_line WHERE entry_id = ?
+                """, (original.id,))
+                connection.exec_driver_sql("""
+                    INSERT INTO journal_entry
+                    SELECT company_id, 'early', 'early', payload_digest, ?, description,
+                           posted_at, 2, id, currency, scale, base_currency, base_scale, valuation_note
+                    FROM journal_entry WHERE id = ?
+                """, (EARLY.isoformat(), original.id))
+        self.assertEqual(self.book.trial_balance("sample", EARLY).debit_base, 0)
+        self.assertEqual(self.book.account_ledger("sample", "cash", EARLY).movements, ())
+        saved = self.book.reverse("sample", request.model_copy(update={"accounting_date": LATE}))
+        self.assertEqual(saved.sequence, 2)
+        self.assertEqual(
+            [event.running_base for event in self.book.account_ledger("sample", "cash", LATE).movements],
+            [500, 0],
+        )
 
     def test_independent_csv_totals_and_dated_order(self):
         self.book.post("sample", EntryRequest(**posting(day=LATE, description="+A, café\nsecond line")))
