@@ -8,9 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from http.client import HTTPConnection
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlencode, urlsplit
 from zipfile import ZipFile
 
+from alembic import command
+from alembic.config import Config
 from pypdf import PdfWriter
 
 from zeoerp.ledger import BooksError, Ledger
@@ -153,6 +156,43 @@ class ExpenseTests(unittest.TestCase):
             ids = {task.result(timeout=25).id for task in tasks}
         self.assertEqual(len(ids), 1)
         self.assertEqual(self.ledger.trial_balance("sample", END).debit_base, 1500)
+
+    def test_failed_link_rolls_back_the_inserted_journal(self):
+        identifier = self.add("01")
+        confirmation = self.review(identifier)
+        original = ExpenseBook._post_review
+
+        def fail_link(connection, company, document, version, review):
+            original(connection, company, document, version, review)
+            connection.exec_driver_sql(
+                "INSERT INTO expense_dismissal VALUES (?, 'missing', 'synthetic failure', '2026-11-21')",
+                (company,),
+            )
+
+        with patch.object(ExpenseBook, "_post_review", side_effect=fail_link):
+            with self.assertRaisesRegex(BooksError, "FOREIGN KEY"):
+                self.book.confirm("sample", identifier, *confirmation)
+        self.assertEqual(self.ledger.trial_balance("sample", END).debit_base, 0)
+        self.assertIsNone(self.book.inspect("sample", identifier)["entry_id"])
+        self.assertEqual(self.book.confirm("sample", identifier, *confirmation).sequence, 1)
+
+    def test_explicit_ledger_upgrade_preserves_company(self):
+        from zeoerp.ledger import store
+
+        path = self.path.with_name("v1.sqlite")
+        path.touch()
+        ledger = Ledger(path)
+        config = Config()
+        config.set_main_option("script_location", str(Path(store.__file__).with_name("migrations")))
+        with ledger.store._transaction(write=True) as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config, "0001_books")
+            connection.exec_driver_sql("INSERT INTO company VALUES ('prior', 'Prior company', 'SGD', 2)")
+        with self.assertRaisesRegex(BooksError, "Run init"):
+            ledger.trial_balance("prior", END)
+        ledger.initialize()
+        self.assertEqual(ledger.trial_balance("prior", END).company.name, "Prior company")
+        self.assertEqual(ExpenseBook(ledger.store).list("prior"), [])
 
     def test_accountant_snapshot_and_reversal_report(self):
         identifier = self.add("01")
