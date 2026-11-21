@@ -24,7 +24,7 @@ def upgrade() -> None:
             code TEXT NOT NULL CHECK (length(trim(code)) BETWEEN 1 AND 500),
             name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 500),
             type TEXT NOT NULL CHECK (type IN ('asset', 'liability', 'equity', 'income', 'expense')),
-            archived_at TEXT CHECK (julianday(archived_at) IS NOT NULL),
+            archived_at TEXT CHECK (archived_at IS NULL OR julianday(archived_at) IS NOT NULL),
             PRIMARY KEY (company_id, id),
             UNIQUE (company_id, code)
         ) STRICT
