@@ -127,7 +127,7 @@ class Workspace:
             '<button>Save and read</button><p id="upload-status" role="status"></p></form>'
             '<p class="muted">Up to 8 MiB. You review the details before any journal posts.</p>'
         )
-        documents = self.expenses.list(self.company)
+        documents = self.expenses.list_documents(self.company)
         rows = (
             (_document_link(row), h(row["state"].title()), h(row["extraction"].state.title()), h(row["received_at"][:10]))
             for row in documents
