@@ -35,3 +35,10 @@ route. Tests never call providers. The old unaccepted WhatsApp-specific
 journal format is refused instead of silently reinterpreted; a real migration
 needs its own accepted data contract. The preserved itam-ordering-v1 branch
 retains that prototype and its original commits.
+
+## Developer entry points
+
+Start with `make help`, then `make help-all` for the complete target list.
+`make doctor` checks prerequisites without changing files or loading `.env`.
+See [the development guide](docs/DEVELOPMENT.md) for the pinned toolchain,
+full gate, lightweight main-push guard, synthetic demo and release boundaries.

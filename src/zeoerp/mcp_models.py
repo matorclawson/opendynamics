@@ -117,6 +117,16 @@ INPUTS = {"list_products": Empty, "check_stock": Lines, "create_draft_order": Li
 DATA = {"list_products": list[CatalogProduct], "check_stock": list[Stock],
         "create_draft_order": Order, "confirm_order": Order, "order_status": Order,
         "cancel_order": Order, "my_orders": list[Order]}
+# Specialize generic types explicitly; runtime loop variables are not static types.
+OUTPUT_DATA = {
+    "list_products": BusinessResult[list[CatalogProduct]] | Refusal,
+    "check_stock": BusinessResult[list[Stock]] | Refusal,
+    "create_draft_order": BusinessResult[Order] | Refusal,
+    "confirm_order": BusinessResult[Order] | Refusal,
+    "order_status": BusinessResult[Order] | Refusal,
+    "cancel_order": BusinessResult[Order] | Refusal,
+    "my_orders": BusinessResult[list[Order]] | Refusal,
+}
 OUTPUTS = {name: create_model(name+"_Output", __base__=Closed,
-           success=(Literal[True], True), data=(BusinessResult[data] | Refusal, ...))
-           for name, data in DATA.items()}
+           success=(Literal[True], True), data=(result, ...))
+           for name, result in OUTPUT_DATA.items()}
