@@ -44,8 +44,8 @@ The preserved receipt-evidence library from receipt-workflow-complete-v1 at
 73f2f3ee79284ba60855ca2f7b3cda4dfb76ce0f is added alongside commerce, with its
 existing import paths. Receipt originals, versioned review/catalogue decisions,
 frozen inventories and pending publication requests are distinct records.
-Financial storage remains PostgreSQL17 per company; commerce's class SQLite
-and demo Sheet do not become a financial database.
+Receipt persistence uses PostgreSQL 17 per company. The local accounting ledger
+described below uses its own SQLite books file.
 
 make verify now explicitly discovers receipt library component tests as well
 as the existing commerce/SDK suite. check-receipts selects those components.
@@ -64,6 +64,14 @@ See docs/receipt-workflow.md and docs/authorization-contract.md.
 The product does not infer entity ownership, GST/FX policy, reporting year or
 accountant import compatibility. No real data, payments, filings, deployment
 or live provider action is authorized by this integration.
+
+## Local accounting ledger
+
+Use the [ledger CLI](docs/LEDGER.md) to manage company accounts, post and reverse journals, and export dated reports from a dedicated SQLite books file.
+
+The [local expense workspace](docs/EXPENSE-INTAKE.md) provides reviewed PDF and image intake, a ledger and reports, and a private [accountant handoff](docs/ACCOUNTANT-HANDOFF.md).
+
+On Ubuntu ARM64, install the reviewed archive with `sudo make install-linux LINUX_ARTIFACT=path/to/archive LINUX_SHA256=sha256`. See [Linux ARM64 installation](docs/INSTALL-LINUX-ARM64.md).
 
 ## Developer entry points
 

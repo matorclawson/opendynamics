@@ -9,6 +9,15 @@ import unittest
 
 
 class NoDotenv(unittest.TestCase):
+    def test_expense_module_imports_without_shadowing_builtin_list(self):
+        source = str(Path(__file__).resolve().parents[1] / "src")
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", "import zeoerp.ledger.expenses"],
+            env={**os.environ, "PYTHONPATH": source},
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_fresh_import_refuses_any_dotenv_read(self):
         source = str(Path(__file__).resolve().parents[1] / "src")
         worker = r'''

@@ -1,0 +1,27 @@
+[Unit]
+Description=Zeoerp local accounting workspace
+After=network.target
+ConditionPathExists=/var/lib/zeoerp/books.sqlite
+
+[Service]
+Type=simple
+User=zeoerp
+Group=zeoerp
+WorkingDirectory=/var/lib/zeoerp
+StateDirectory=zeoerp
+StateDirectoryMode=0700
+EnvironmentFile=/etc/zeoerp/workspace.env
+ExecStart=/opt/zeoerp/current/python/bin/python3 -I -B -m zeoerp.ledger.workspace --books /var/lib/zeoerp/books.sqlite --company ${ZEOERP_COMPANY_ID} --port ${ZEOERP_PORT}
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

@@ -75,3 +75,28 @@ clean: ## Remove only generated .build; preserve venvs, databases and evidence
 .PHONY: check-receipts
 check-receipts: ## Receipt library component tests
 	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests/receipt_bundle -p 'test_*.py' -v
+
+LINUX_ARTIFACT ?= dist/zeoerp-linux-arm64.tar.gz
+LINUX_SHA256 ?=
+export ZEOERP_LINUX_ARTIFACT = $(LINUX_ARTIFACT)
+export ZEOERP_LINUX_SHA256 = $(LINUX_SHA256)
+
+.PHONY: build-linux-arm64 install-linux uninstall-linux smoke-linux-arm64
+build-linux-arm64:
+	bash scripts/linux/build-arm64.sh
+
+install-linux:
+	bash scripts/linux/manage-arm64.sh install
+
+uninstall-linux:
+	bash scripts/linux/manage-arm64.sh uninstall
+
+smoke-linux-arm64:
+	bash scripts/linux/smoke-arm64.sh
+
+DISPOSABLE_ARM_SMOKE ?=
+export ZEOERP_DISPOSABLE_ARM_SMOKE = $(DISPOSABLE_ARM_SMOKE)
+
+.PHONY: smoke-systemd-linux-arm64
+smoke-systemd-linux-arm64:
+	bash scripts/linux/smoke-systemd-arm64.sh
