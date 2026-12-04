@@ -38,7 +38,7 @@ journal format is refused instead of silently reinterpreted; a real migration
 needs its own accepted data contract. The preserved itam-ordering-v1 branch
 retains that prototype and its original commits.
 
-## Receipt Release 1 integration draft
+## Receipt library integration
 
 The preserved receipt-evidence library from receipt-workflow-complete-v1 at
 73f2f3ee79284ba60855ca2f7b3cda4dfb76ce0f is added alongside commerce, with its
@@ -54,7 +54,7 @@ The controlled PostgreSQL entries under tests/receipt_bundle require their
 actual admitted host, roles and private synthetic object boundaries; they are
 not invoked implicitly by a unit-only command.
 
-This is a draft source integration, not a usable accountant handoff. A
+This integration provides receipt components. A
 versioned structured CLI, independent protected publisher/receipt, product
 backup/restore, standard SQLAlchemy/Alembic adoption and current consumer
 acceptance remain unfinished. The five numbered SQL files are preserved
@@ -63,4 +63,11 @@ See docs/receipt-workflow.md and docs/authorization-contract.md.
 
 The product does not infer entity ownership, GST/FX policy, reporting year or
 accountant import compatibility. No real data, payments, filings, deployment
-or live provider action is authorized by this draft.
+or live provider action is authorized by this integration.
+
+## Developer entry points
+
+Start with `make help`, then `make help-all` for the complete target list.
+`make doctor` checks prerequisites without changing files or loading `.env`.
+See [the development guide](docs/DEVELOPMENT.md) for the pinned toolchain,
+full gate, lightweight main-push guard, synthetic demo and release boundaries.

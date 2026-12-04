@@ -1,0 +1,10 @@
+#!/bin/sh
+# zeoerp-main-push-guard-v1: lightweight only; no build, network or gate.
+set -eu
+while read -r local_ref local_sha remote_ref remote_sha; do
+    if [ "$remote_ref" = refs/heads/main ]; then
+        printf '%s\n' 'REFUSED: pushes to main (including deletion) require the authorized merger.' 'Push a work branch and open a PR.' >&2
+        exit 1
+    fi
+done
+exit 0
