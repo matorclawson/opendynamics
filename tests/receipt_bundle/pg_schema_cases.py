@@ -36,9 +36,10 @@ def run_new_disposable_schema_cases(store: PsqlStore, migration_bytes: bytes, re
         try:
             execute(script)
         except PsqlStatementError as error:
-            require_fixture(error.exit_code == 3 and error.sqlstate in states, lambda: (
-                "not the intended PostgreSQL constraint refusal", error.exit_code, error.sqlstate))
-            return error.sqlstate
+            exit_code, sqlstate = error.exit_code, error.sqlstate
+            require_fixture(exit_code == 3 and sqlstate in states, lambda: (
+                "not the intended PostgreSQL constraint refusal", exit_code, sqlstate))
+            return sqlstate
         raise AssertionError("forbidden PostgreSQL transaction committed")
 
     # Fixed source identifiers only; no SQL identifier comes from the request.
