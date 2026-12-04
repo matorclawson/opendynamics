@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlalchemy.exc import SQLAlchemyError
 
 from .exports import write_account_ledger, write_trial_balance
-from .models import AccountDraft, AccountType, Company, EntryRequest, ReversalRequest
+from .models import AccountDraft, AccountType, Company, EntryRequest, LedgerModel, ReversalRequest
 from .service import Ledger
 
 
@@ -63,6 +63,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run(args: argparse.Namespace, ledger: Ledger) -> None:
+    result: LedgerModel
     match args.command:
         case "init":
             ledger.initialize()
@@ -88,17 +89,19 @@ def _run(args: argparse.Namespace, ledger: Ledger) -> None:
                 accounting_date=args.accounting_date, description=args.description,
             ))
         case "trial-balance":
-            result = ledger.trial_balance(args.company, args.through)
+            trial = ledger.trial_balance(args.company, args.through)
+            result = trial
             if args.format == "csv":
                 output = io.StringIO(newline="")
-                write_trial_balance(result, output)
+                write_trial_balance(trial, output)
                 sys.stdout.buffer.write(output.getvalue().encode("utf-8"))
                 return
         case "account-ledger":
-            result = ledger.account_ledger(args.company, args.account, args.through)
+            account_report = ledger.account_ledger(args.company, args.account, args.through)
+            result = account_report
             if args.format == "csv":
                 output = io.StringIO(newline="")
-                write_account_ledger(result, output)
+                write_account_ledger(account_report, output)
                 sys.stdout.buffer.write(output.getvalue().encode("utf-8"))
                 return
     print(result.model_dump_json(indent=2))

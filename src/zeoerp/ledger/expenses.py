@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .expense_balance import check_new_credit
 from .expense_pdf import MAX_DOCUMENT_BYTES, Extraction, extract, media_type
-from .models import AccountingDate, Currency, EntryRequest, Identifier, JournalEntry, Label, LedgerModel
+from .models import AccountingDate, Currency, EntryRequest, Identifier, JournalEntry, Label, LedgerModel, LineDraft, Side
 from .models import MAX_MINOR, MinorAmount, Scale
 from .service import _account, _company, _entry, _now, post_in_transaction
 from .store import BooksError, LedgerStore
@@ -278,14 +278,15 @@ class ExpenseBook:
         if _one(connection, "SELECT id FROM journal_entry WHERE company_id = ? AND request_key = ?", company, key):
             raise BooksError("A journal already uses this expense request key")
         debit, credit_account = (counter.id, expense.id) if credit else (expense.id, counter.id)
-        common = dict(currency=review.currency, scale=review.scale, amount=review.total, base_amount=review.base_total)
         request = EntryRequest(
             request_key=key, accounting_date=review.accounting_date,
             description=f"{'Credit' if credit else 'Expense'} {review.invoice_number[:200]} — {review.vendor[:200]} (review {version})",
             currency=review.currency, scale=review.scale, valuation_note=review.valuation_note,
             lines=(
-                {"account_id": debit, "side": "debit", **common},
-                {"account_id": credit_account, "side": "credit", **common},
+                LineDraft(account_id=debit, side=Side.DEBIT, currency=review.currency, scale=review.scale,
+                          amount=review.total, base_amount=review.base_total),
+                LineDraft(account_id=credit_account, side=Side.CREDIT, currency=review.currency, scale=review.scale,
+                          amount=review.total, base_amount=review.base_total),
             ),
         )
         return post_in_transaction(connection, company, request), reference

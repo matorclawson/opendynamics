@@ -10,6 +10,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 from pathlib import Path
+from typing import cast
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 from pydantic import TypeAdapter
@@ -25,8 +26,8 @@ from .store import BooksError
 
 HOST = "127.0.0.1"
 FORM_LIMIT = 262_144
-LABEL = TypeAdapter(Label)
-DATE = TypeAdapter(AccountingDate)
+LABEL: TypeAdapter[str] = TypeAdapter(Label)
+DATE: TypeAdapter[date] = TypeAdapter(AccountingDate)
 TYPE_LABELS = {kind.value: kind.value.title() for kind in AccountType}
 NAV = {"/": "Expenses", "/ledger": "Ledger", "/reports": "Reports", "/accountant": "Accountant handoff"}
 
@@ -349,16 +350,16 @@ class Workspace:
                         raise BooksError("Each reviewed line must contain description, quantity, and net")
                     description, quantity, net = parts
                     lines.append(ReviewedLine(description=description, quantity=quantity or None, net=minor(net, scale)))
-            review = Review(
-                extraction_version=int(form["extraction"]), kind=form["kind"], vendor=form["vendor"],
-                invoice_number=form["invoice_number"], accounting_date=form["date"],
-                currency=form["currency"], scale=scale, net=minor(form.get("net", ""), scale),
-                tax=minor(form.get("tax", ""), scale), total=minor(form.get("total", ""), scale),
-                lines=tuple(lines), expense_account=form["expense_account"], counter_account=form["counter_account"],
-                original_invoice=form.get("original_invoice") or None,
-                base_total=minor(form.get("base_total", ""), options.base_scale),
-                valuation_note=form.get("valuation_note") or None, review_note=form.get("review_note") or None,
-            )
+            review = Review.model_validate({
+                "extraction_version": int(form["extraction"]), "kind": form["kind"], "vendor": form["vendor"],
+                "invoice_number": form["invoice_number"], "accounting_date": form["date"],
+                "currency": form["currency"], "scale": scale, "net": minor(form.get("net", ""), scale),
+                "tax": minor(form.get("tax", ""), scale), "total": minor(form.get("total", ""), scale),
+                "lines": tuple(lines), "expense_account": form["expense_account"], "counter_account": form["counter_account"],
+                "original_invoice": form.get("original_invoice") or None,
+                "base_total": minor(form.get("base_total", ""), options.base_scale),
+                "valuation_note": form.get("valuation_note") or None, "review_note": form.get("review_note") or None,
+            })
             self.expenses.save_review(self.company, identifier, int(form["previous"]), review)
         elif action == "confirm":
             self.expenses.confirm(self.company, identifier, int(form["version"]), form["digest"])
@@ -367,9 +368,9 @@ class Workspace:
         elif action == "dismiss":
             self.expenses.dismiss(self.company, identifier, LABEL.validate_python(form["reason"]))
         elif action == "account":
-            self.ledger.create_account(self.company, AccountDraft(
-                id=identifier, code=form["code"], name=form["name"], type=form["type"],
-            ))
+            self.ledger.create_account(self.company, AccountDraft.model_validate({
+                "id": identifier, "code": form["code"], "name": form["name"], "type": form["type"],
+            }))
         elif action == "archive":
             self.ledger.archive_account(self.company, form["account"])
         elif action == "rename":
@@ -379,7 +380,7 @@ class Workspace:
         elif action == "reverse":
             self.ledger.reverse(self.company, ReversalRequest(
                 original_id=form["original"], request_key=form["key"],
-                accounting_date=form["date"], description=form["description"],
+                accounting_date=DATE.validate_python(form["date"]), description=form["description"],
             ))
         else:
             raise BooksError("Unknown workspace action")
@@ -436,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, content, media, **{"Content-Disposition": f'attachment; filename="{filename}"'})
 
     def _host(self) -> str:
-        return f"{HOST}:{self.server.server_port}"
+        return f"{HOST}:{cast(ThreadingHTTPServer, self.server).server_port}"
 
     def _validate_host(self):
         if self.headers.get_all("Host", []) != [self._host()]:

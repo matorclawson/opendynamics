@@ -90,8 +90,8 @@ def _balanced_lines(company: Company, request: EntryRequest) -> tuple[JournalLin
         raise BooksError("Base-currency entries use the company scale and require no valuation note")
     if not same_currency and request.valuation_note is None:
         raise BooksError("Foreign-currency entries require a valuation note")
-    totals = defaultdict(int)
-    base_totals = defaultdict(int)
+    totals: defaultdict[Side, int] = defaultdict(int)
+    base_totals: defaultdict[Side, int] = defaultdict(int)
     journal_lines = []
     for number, draft in enumerate(request.lines, start=1):
         if (draft.currency, draft.scale) != (request.currency, request.scale):
@@ -220,7 +220,7 @@ class Ledger:
 
 def trial_balance_on(connection, company_id: str, through: date) -> TrialBalance:
     company = _company(connection, company_id)
-    totals = defaultdict(int)
+    totals: defaultdict[tuple[str, Side], int] = defaultdict(int)
     for _, line in _activity(connection, company_id, through):
         totals[line.account_id, line.side] += line.base_amount
     report = []

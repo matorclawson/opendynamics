@@ -73,8 +73,8 @@ def expense_report(book: ExpenseBook, company: str, start: date, end: date) -> d
         selected = _company(connection, company)
         rows = _positions_on(connection, company, start, end)
         unresolved = [row for row in book._list_on(connection, company) if row["state"] in ("pending", "duplicate")]
-    totals = defaultdict(int)
-    originals = defaultdict(int)
+    totals: defaultdict[tuple[str, str, str, str], int] = defaultdict(int)
+    originals: defaultdict[tuple[str, str, str, str, str, int], int] = defaultdict(int)
     for row in rows:
         key = (row["account_id"], row["category"], row["vendor"], row["accounting_date"][:7])
         totals[key] += row["base_amount"]
