@@ -43,3 +43,10 @@ Use the [ledger CLI](docs/LEDGER.md) to manage company accounts, post and revers
 The [local expense workspace](docs/EXPENSE-INTAKE.md) provides reviewed PDF and image intake, a ledger and reports, and a private [accountant handoff](docs/ACCOUNTANT-HANDOFF.md).
 
 On Ubuntu ARM64, install the reviewed archive with `sudo make install-linux LINUX_ARTIFACT=path/to/archive LINUX_SHA256=sha256`. See [Linux ARM64 installation](docs/INSTALL-LINUX-ARM64.md).
+
+## Developer entry points
+
+Start with `make help`, then `make help-all` for the complete target list.
+`make doctor` checks prerequisites without changing files or loading `.env`.
+See [the development guide](docs/DEVELOPMENT.md) for the pinned toolchain,
+full gate, lightweight main-push guard, synthetic demo and release boundaries.

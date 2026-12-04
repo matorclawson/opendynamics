@@ -10,6 +10,7 @@ import json
 import re
 import threading
 import time
+from typing import Callable, TypedDict
 
 from .ordering import Refused, _digest, _json
 from .ports import Product
@@ -25,6 +26,12 @@ RANGES = {"Products": "Products!A1:K401", "Orders": "Orders!A1:K401",
 HEADERS = {"Products": PRODUCTS, "Orders": ORDERS, "Customers": CUSTOMERS}
 
 
+class ProductIssue(TypedDict):
+    row: int
+    product_id: str
+    code: str
+
+
 class SheetsBackend:
     def __init__(self, values: ValuesPort, *, company_id, clock=time.monotonic, cache_seconds=10):
         if not 0 <= cache_seconds <= 10:
@@ -36,10 +43,10 @@ class SheetsBackend:
         self.lock = threading.RLock()
         self._loaded_at = None
         self._cached = ()
-        self._product_rows = {}
-        self.issues = []
+        self._product_rows: dict[str, tuple[int, list[str | int | float]]] = {}
+        self.issues: list[ProductIssue] = []
         self._sync_tables = None
-        self._readbacks = []
+        self._readbacks: list[tuple[str, str, Callable[[], bool], dict[str, str]]] = []
 
     def invalidate(self):
         with self.lock:
