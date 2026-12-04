@@ -162,12 +162,13 @@ class BlobStore:
                 os.close(fd)
             if identity is not None:
                 self._check_directory()
+                published_info: os.stat_result | None
                 try:
-                    info = os.stat(name, dir_fd=n.directory_fd, follow_symlinks=False)
+                    published_info = os.stat(name, dir_fd=n.directory_fd, follow_symlinks=False)
                 except FileNotFoundError:
-                    info = None
-                if info is not None:
-                    if (info.st_dev, info.st_ino) != identity:
+                    published_info = None
+                if published_info is not None:
+                    if (published_info.st_dev, published_info.st_ino) != identity:
                         raise StorageOutcomeUnknown("owned temporary original identity changed; retained")
                     try:
                         os.unlink(name, dir_fd=n.directory_fd)

@@ -12,12 +12,13 @@ from datetime import date
 import csv
 import io
 import re
+from typing import Any, cast
 import zipfile
 
 from .catalogue import CatalogueRecord, CatalogueState, DuplicateState, inclusion_blockers
-from .documents import DocumentKind, OriginalRef, require_id
+from .documents import DocumentKind, ItemRef, OriginalRef, require_id
 from .media import BlobRef, BlobStore
-from .money import sum_by_currency
+from .money import Money, sum_by_currency
 from .review import ReviewRecord
 from .serialization import canonical_json, load_canonical_json, sha256_bytes
 
@@ -176,9 +177,9 @@ def assemble_candidate(snapshot: SnapshotInventory, originals: BlobStore) -> Can
     if any(item not in reviews for item in catalogues):
         raise BundleRefused("catalogue_outside_review_inventory")
     used = set()
-    inventory = {name: [] for name in ("included", "supporting", "excluded", "unresolved",
+    inventory: dict[str, list[dict[str, object]]] = {name: [] for name in ("included", "supporting", "excluded", "unresolved",
                                      "suspected_duplicates", "out_of_period", "unreviewed_originals")}
-    blockers = []
+    blockers: list[str] = []
     included = {}
     for review in sorted(snapshot.reviews, key=lambda v: (v.item.item_id, v.item.revision)):
         for link in review.evidence:
@@ -187,7 +188,7 @@ def assemble_candidate(snapshot: SnapshotInventory, originals: BlobStore) -> Can
                 raise BundleRefused("evidence_outside_exact_original_inventory")
             used.add(identity)
         version = catalogues.get(review.item)
-        row = {"review": _review(review), "catalogue": None if version is None else _catalogue(version)}
+        row: dict[str, object] = {"review": _review(review), "catalogue": None if version is None else _catalogue(version)}
         decision = None if version is None else version.record
         if decision is not None and decision.duplicate_state is DuplicateState.SUSPECTED:
             inventory["suspected_duplicates"].append(row)
@@ -199,8 +200,10 @@ def assemble_candidate(snapshot: SnapshotInventory, originals: BlobStore) -> Can
         if issued is not None and not snapshot.period_start <= issued < snapshot.period_end:
             inventory["out_of_period"].append(row)
             continue
+        credit_target = review.fields.credit_for
+        credited_review = None if credit_target is None else reviews.get(credit_target)
         reasons = (("catalogue_missing",) if decision is None else
-                   inclusion_blockers(review, decision, reviews.get(review.fields.credit_for)))
+                   inclusion_blockers(review, decision, credited_review))
         if reasons:
             row["blockers"] = list(reasons)
             inventory["unresolved"].append(row)
@@ -221,9 +224,7 @@ def assemble_candidate(snapshot: SnapshotInventory, originals: BlobStore) -> Can
             inventory["unreviewed_originals"].append(_original(original))
             blockers.append(original.document_id+":unreviewed_original_period_unknown")
     inventory["included"] = list(included.values())
-    amounts = [reviews[item].fields.gross for item in included]
-    totals = sum_by_currency(amounts)
-    files = {}
+    files: dict[str, bytes] = {}
     byte_total = 0
     for original in sorted(snapshot.originals, key=lambda v: (v.document_id, v.version)):
         path = "originals/"+original.sha256+".bin"
@@ -249,12 +250,17 @@ def assemble_candidate(snapshot: SnapshotInventory, originals: BlobStore) -> Can
         # generated exact decimals, including legitimate signed credits.
         return "'"+value if value.lstrip().startswith(("=", "+", "-", "@")) or any(
             char in value for char in "\t\r\n") else value
+    amounts: list[Money] = []
     for item in included:
         fields = reviews[item].fields
+        issued, gross = fields.issue_date, fields.gross
+        if issued is None or gross is None:
+            raise BundleRefused("included_review_missing_date_or_gross")
+        amounts.append(gross)
         writer.writerow([safe_text(item.item_id), item.revision, fields.kind.value,
-            fields.issue_date.isoformat(), fields.gross.as_text(),
+            issued.isoformat(), gross.as_text(),
             "" if fields.net is None else fields.net.as_text(),
-            "" if fields.tax is None else fields.tax.as_text(), fields.gross.currency])
+            "" if fields.tax is None else fields.tax.as_text(), gross.currency])
     files["reviewed.csv"] = sheet.getvalue().encode("utf-8")
     files["scope.json"] = canonical_json({"company": load_canonical_json(snapshot.company_identity_json),
         "snapshot_id": snapshot.snapshot_id, "period": {"start": snapshot.period_start.isoformat(),
@@ -262,7 +268,7 @@ def assemble_candidate(snapshot: SnapshotInventory, originals: BlobStore) -> Can
         "format_version": FORMAT_VERSION, "product_version": snapshot.product_version,
         "artifact_sha256": snapshot.artifact_sha256, "schema_version": snapshot.schema_version,
         "state": "private_candidate_not_published"})
-    files["totals.json"] = canonical_json({"per_currency": totals,
+    files["totals.json"] = canonical_json({"per_currency": sum_by_currency(amounts),
         "basis": "signed gross of distinct included business-item review versions, once each; no FX",
         "included_item_versions": [_item(v) for v in included]})
     files["completeness.json"] = canonical_json({"ready_for_independent_verification": not blockers,
@@ -303,13 +309,15 @@ def inventory_from_retained_bytes(stored: bytes, expected_sha256: str) -> Snapsh
     no caller and does not issue publication authority.
     """
     from .catalogue import CatalogueState, DuplicateState
-    from .documents import ItemRef, ReviewedFields
-    from .money import Money
+    from .documents import ReviewedFields
     from .review import EvidenceLink, EvidenceRole
     from .serialization import require_sha256
     require_sha256(stored, expected_sha256)
-    value = load_canonical_json(stored)
+    decoded = load_canonical_json(stored)
     try:
+        if not isinstance(decoded, dict):
+            raise ValueError
+        value = cast(dict[str, Any], decoded)
         if (value["record_format"] != "zeoerp-frozen-records/v1" or value["timezone"] != "UTC"
                 or value["selection_rule"] != "issue_date_half_open"):
             raise ValueError

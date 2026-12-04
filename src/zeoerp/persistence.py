@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import subprocess
 from types import MappingProxyType
+from typing import NoReturn
 
 from .authorization import AuthorizationAdapter, AuthorizedAttempt, BusinessRequest
 from .documents import ItemRef, OriginalRef, ReviewedFields, require_id
@@ -36,6 +37,8 @@ class TransactionOutcomeUnknown(PersistenceError):
 
 
 class PsqlStatementError(PersistenceError):
+    durable_outcome: str
+
     def __init__(self, exit_code: int, stderr_sha256: str, sqlstate: str | None):
         self.exit_code, self.stderr_sha256, self.sqlstate = exit_code, stderr_sha256, sqlstate
         super().__init__(f"psql transaction refused: exit={exit_code}, sqlstate={sqlstate}, stderr_sha256={stderr_sha256}")
@@ -677,7 +680,7 @@ INSERT INTO zeoerp_schema_history (version,source_sha256)
             self._retain_failure(data, error)
             raise
 
-    def _retain_unknown(self, data: bytes):
+    def _retain_unknown(self, data: bytes) -> NoReturn:
         """Audit-only hold using remaining original E, never business replay."""
         held = False
         if self._nonce_lookup_budget is not None:

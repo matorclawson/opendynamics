@@ -103,7 +103,7 @@ class ReviewedFields:
         present = [v for v in (self.gross, self.net, self.tax) if v is not None]
         if len({(v.currency, v.scale, v.policy_version) for v in present}) > 1:
             raise DocumentError("one document cannot mix currencies, scales or money policies")
-        if all(v is not None for v in (self.gross, self.net, self.tax)):
+        if self.gross is not None and self.net is not None and self.tax is not None:
             validate_tax_split(net=self.net, tax=self.tax, gross=self.gross)
         if self.credit_for is not None:
             if not isinstance(self.credit_for, ItemRef) or self.kind is not DocumentKind.CREDIT_NOTE:

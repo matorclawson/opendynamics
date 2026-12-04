@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
-from typing import Protocol
+from typing import Protocol, cast
 
 from .documents import require_id
 from .serialization import canonical_json, load_canonical_json, sha256_bytes
@@ -22,8 +22,8 @@ class AuthorizationRefused(RuntimeError):
 
 def _id(value: object) -> str:
     result = getattr(value, "value", None)
-    require_id(result)
-    return result
+    require_id(cast(str, result))
+    return cast(str, result)
 
 
 @dataclass(frozen=True)
@@ -113,6 +113,28 @@ class AuthorizedAttempt:
     runtime_binding_ref: str
 
 
+class _DecodedContext(Protocol):
+    issuer: str
+    nonce: str
+    issued_at: datetime
+    expires_at: datetime
+    idempotency_key: object
+    authorization_id: object
+    approval_refs: tuple[str, ...]
+    attempt_id: object
+    runtime_binding_id: object
+
+
+class _VerifiedBinding(Protocol):
+    organization_id: object
+    connection_id: object
+    connector_revision: object
+    operation_id: object
+    request_digest: str
+    checked_at: datetime
+    authorization_id: object
+
+
 class ExactVerifier(Protocol):
     def verify(self, **kwargs: object) -> object: ...
 
@@ -166,7 +188,7 @@ class AuthorizationAdapter:
             now = self._clock()
             if not isinstance(now, datetime) or now.utcoffset() is None:
                 raise AuthorizationRefused("server_clock_unavailable")
-            auth = self._decode(raw_context)
+            auth = cast(_DecodedContext, self._decode(raw_context))
             issuer, nonce = auth.issuer, auth.nonce
             require_id(issuer)
             require_id(nonce)
@@ -183,6 +205,7 @@ class AuthorizationAdapter:
                 seen_nonces=_ScopedNonceLookup(self._ledger, rule, issuer))
             if getattr(verdict, "authorized", None) is not True:
                 raise AuthorizationRefused("mechanical_authority_refused")
+            verdict = cast(_VerifiedBinding, verdict)
             if (verdict.organization_id != rule.organization_id or
                     verdict.connection_id != rule.connection_id or
                     verdict.connector_revision != rule.connector_revision or
