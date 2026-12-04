@@ -36,6 +36,14 @@ journal format is refused instead of silently reinterpreted; a real migration
 needs its own accepted data contract. The preserved itam-ordering-v1 branch
 retains that prototype and its original commits.
 
+## Local accounting ledger
+
+Use the [ledger CLI](docs/LEDGER.md) to manage company accounts, post and reverse journals, and export dated reports from a dedicated SQLite books file.
+
+The [local expense workspace](docs/EXPENSE-INTAKE.md) provides reviewed PDF and image intake, a ledger and reports, and a private [accountant handoff](docs/ACCOUNTANT-HANDOFF.md).
+
+On Ubuntu ARM64, install the reviewed archive with `sudo make install-linux LINUX_ARTIFACT=path/to/archive LINUX_SHA256=sha256`. See [Linux ARM64 installation](docs/INSTALL-LINUX-ARM64.md).
+
 ## Developer entry points
 
 Start with `make help`, then `make help-all` for the complete target list.
