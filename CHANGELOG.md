@@ -30,6 +30,7 @@ SQLite commerce journal, a spreadsheet projection adapter, and seven MCP tools.
 
 ## Unreleased
 
+- Add versioned receipt money conformance cases and run them in repository verification.
 - Integrate the preserved receipt evidence library and include its component suite in verification.
 - Add local per-company SQLite books with a chart of accounts, balanced immutable journal posting, exact reversals, dated reports, and CSV exports.
 - Add a local expense workspace for document import, owner-reviewed posting, linked expense reporting, and private accountant export.

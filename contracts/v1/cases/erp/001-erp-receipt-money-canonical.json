@@ -1,0 +1,105 @@
+{
+  "contract": "v1",
+  "covers": [
+    "erp_money_parse"
+  ],
+  "summary": "Declared scales, exact minor units, negative zero, and canonical UTF-8.",
+  "steps": [
+    {
+      "op": "erp_money_parse",
+      "amount": "1",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "expect": {
+        "canonical": "{\"amount\":\"1.00\",\"currency\":\"EUR\",\"minor_units\":\"100\",\"policy_version\":\"fixture-café-v1\",\"scale\":2}\n"
+      }
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1.0",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "expect": {
+        "canonical": "{\"amount\":\"1.00\",\"currency\":\"EUR\",\"minor_units\":\"100\",\"policy_version\":\"fixture-café-v1\",\"scale\":2}\n"
+      }
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "-0.00",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "expect": {
+        "canonical": "{\"amount\":\"0.00\",\"currency\":\"EUR\",\"minor_units\":\"0\",\"policy_version\":\"fixture-café-v1\",\"scale\":2}\n"
+      }
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "9007199254740993.01",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "expect": {
+        "canonical": "{\"amount\":\"9007199254740993.01\",\"currency\":\"EUR\",\"minor_units\":\"900719925474099301\",\"policy_version\":\"fixture-café-v1\",\"scale\":2}\n"
+      }
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "-1.025",
+      "currency": "KWD",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "expect": {
+        "canonical": "{\"amount\":\"-1.025\",\"currency\":\"KWD\",\"minor_units\":\"-1025\",\"policy_version\":\"fixture-café-v1\",\"scale\":3}\n"
+      }
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "99999999999999999999999999999999999999",
+      "currency": "JPY",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "expect": {
+        "canonical": "{\"amount\":\"99999999999999999999999999999999999999\",\"currency\":\"JPY\",\"minor_units\":\"99999999999999999999999999999999999999\",\"policy_version\":\"fixture-café-v1\",\"scale\":0}\n"
+      }
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "0.000001",
+      "currency": "XTS",
+      "scales": {
+        "XTS": 6
+      },
+      "policy_version": "fixture-café-v1",
+      "expect": {
+        "canonical": "{\"amount\":\"0.000001\",\"currency\":\"XTS\",\"minor_units\":\"1\",\"policy_version\":\"fixture-café-v1\",\"scale\":6}\n"
+      }
+    }
+  ]
+}

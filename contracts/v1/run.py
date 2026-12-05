@@ -1,0 +1,100 @@
+"""Run versioned receipt-money cases against JSON-lines drivers."""
+
+import argparse
+import itertools
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parent
+TIMEOUT_SECONDS = 60
+
+
+def run_segment(command, steps):
+    requests = [
+        {key: value for key, value in step.items() if key not in ("expect", "error")}
+        for step in steps
+    ]
+    data = "".join(json.dumps(request) + "\n" for request in requests)
+    result = subprocess.run(
+        command, input=data, capture_output=True, encoding="utf-8",
+        check=True, timeout=TIMEOUT_SECONDS,
+    )
+    replies = result.stdout.splitlines()
+    if len(replies) != len(steps):
+        raise ValueError(f"expected {len(steps)} replies, got {len(replies)}")
+    for number, (step, line) in enumerate(zip(steps, replies, strict=True), 1):
+        reply = json.loads(line)
+        if not isinstance(reply, dict):
+            raise ValueError(f"step {number} ({step['op']}): reply must be an object")
+        if "error" in step:
+            passed = reply.get("ok") is False and reply.get("error") == step["error"]
+        else:
+            passed = reply.get("ok") is True and reply.get("result") == step["expect"]
+        if not passed:
+            raise ValueError(f"step {number} ({step['op']}): unexpected reply {reply!r}")
+
+
+def run_case(case, writer, reader):
+    first, second = [], []
+    steps = first
+    for step in case["steps"]:
+        if step == {"switch": True}:
+            if steps is second or not first:
+                raise ValueError("a switch must follow requests and occur once")
+            steps = second
+        else:
+            steps.append(step)
+    if not steps:
+        raise ValueError("a case must end with a request")
+    run_segment(writer, first)
+    if second:
+        run_segment(reader, second)
+
+
+def engine(value):
+    name, separator, command = value.partition("=")
+    argv = shlex.split(command)
+    if not separator or not name or not argv:
+        raise argparse.ArgumentTypeError("an engine must be NAME=COMMAND")
+    return name, argv
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", action="append", type=engine, metavar="NAME=COMMAND")
+    args = parser.parse_args()
+    entries = args.engine or [("python", [sys.executable, "-B", str(ROOT / "drivers/python.py")])]
+    engines = dict(entries)
+    if len(engines) != len(entries):
+        parser.error("engine names must be unique")
+
+    paths = sorted((ROOT / "cases").glob("*/*.json"))
+    if not paths:
+        parser.error("no contract cases found")
+    passed = failed = 0
+    for path in paths:
+        case = json.loads(path.read_text(encoding="utf-8"))
+        if case.get("contract") != "v1":
+            parser.error(f"{path.name} must declare contract v1")
+        switches = any(step == {"switch": True} for step in case["steps"])
+        pairs = itertools.product(engines, repeat=2) if switches else ((name, name) for name in engines)
+        for writer, reader in pairs:
+            label = f"{path.stem} [{writer}->{reader}]"
+            try:
+                run_case(case, engines[writer], engines[reader])
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                print(f"FAIL {label}: {error}")
+                failed += 1
+            else:
+                print(f"PASS {label}")
+                passed += 1
+    print(f"{passed} passed, {failed} failed")
+    return int(failed != 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
