@@ -100,6 +100,18 @@
       "expect": {
         "canonical": "{\"amount\":\"0.000001\",\"currency\":\"XTS\",\"minor_units\":\"1\",\"policy_version\":\"fixture-café-v1\",\"scale\":6}\n"
       }
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1.25",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2
+      },
+      "policy_version": "fixture\u2028v1",
+      "expect": {
+        "canonical": "{\"amount\":\"1.25\",\"currency\":\"EUR\",\"minor_units\":\"125\",\"policy_version\":\"fixture\u2028v1\",\"scale\":2}\n"
+      }
     }
   ]
 }

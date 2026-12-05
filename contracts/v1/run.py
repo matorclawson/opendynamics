@@ -23,7 +23,9 @@ def run_segment(command, steps):
         command, input=data, capture_output=True, encoding="utf-8",
         check=True, timeout=TIMEOUT_SECONDS,
     )
-    replies = result.stdout.splitlines()
+    replies = result.stdout.split("\n")
+    if replies.pop():
+        raise ValueError("driver replies must end with a line feed")
     if len(replies) != len(steps):
         raise ValueError(f"expected {len(steps)} replies, got {len(replies)}")
     for number, (step, line) in enumerate(zip(steps, replies, strict=True), 1):
