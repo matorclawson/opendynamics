@@ -13,6 +13,19 @@ ROOT = Path(__file__).resolve().parent
 TIMEOUT_SECONDS = 60
 
 
+def unique_fields(entries):
+    result = {}
+    for key, value in entries:
+        if key in result:
+            raise ValueError(f"duplicate JSON field {key!r}")
+        result[key] = value
+    return result
+
+
+def load_json(text):
+    return json.loads(text, object_pairs_hook=unique_fields)
+
+
 def run_segment(command, steps):
     requests = [
         {key: value for key, value in step.items() if key not in ("expect", "error")}
@@ -20,22 +33,33 @@ def run_segment(command, steps):
     ]
     data = "".join(json.dumps(request) + "\n" for request in requests)
     result = subprocess.run(
-        command, input=data, capture_output=True, encoding="utf-8",
+        command, input=data.encode("utf-8"), capture_output=True,
         check=True, timeout=TIMEOUT_SECONDS,
     )
-    replies = result.stdout.split("\n")
+    replies = result.stdout.split(b"\n")
     if replies.pop():
         raise ValueError("driver replies must end with a line feed")
     if len(replies) != len(steps):
         raise ValueError(f"expected {len(steps)} replies, got {len(replies)}")
     for number, (step, line) in enumerate(zip(steps, replies, strict=True), 1):
-        reply = json.loads(line)
+        if b"\r" in line:
+            raise ValueError(f"step {number} ({step['op']}): reply contains a raw carriage return")
+        reply = load_json(line.decode("utf-8"))
         if not isinstance(reply, dict):
             raise ValueError(f"step {number} ({step['op']}): reply must be an object")
         if "error" in step:
-            passed = reply.get("ok") is False and reply.get("error") == step["error"]
+            passed = (
+                reply.get("ok") is False
+                and reply.get("error") == step["error"]
+                and reply.keys() <= {"ok", "error", "message"}
+                and isinstance(reply.get("message", ""), str)
+            )
         else:
-            passed = reply.get("ok") is True and reply.get("result") == step["expect"]
+            passed = (
+                reply.get("ok") is True
+                and reply.keys() == {"ok", "result"}
+                and reply["result"] == step["expect"]
+            )
         if not passed:
             raise ValueError(f"step {number} ({step['op']}): unexpected reply {reply!r}")
 
@@ -79,7 +103,7 @@ def main():
         parser.error("no contract cases found")
     passed = failed = 0
     for path in paths:
-        case = json.loads(path.read_text(encoding="utf-8"))
+        case = load_json(path.read_text(encoding="utf-8"))
         if case.get("contract") != "v1":
             parser.error(f"{path.name} must declare contract v1")
         switches = any(step == {"switch": True} for step in case["steps"])

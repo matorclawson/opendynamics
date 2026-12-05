@@ -6,7 +6,8 @@ ZeoERP's existing Python money and canonical JSON modules.
 
 Cases live in `cases/<domain>/<nnn>-<slug>.json`. Each case declares `contract`
 as `v1` and lists its operations under `covers`. Drivers read one JSON object
-per line and write one reply per request in order. A step either names its
+per line and write one UTF-8 reply per request in order, ending each with a single LF.
+JSON field names must be unique. A literal carriage return in a reply is invalid. A step either names its
 complete expected result in `expect` or names an error code in `error`. Error
 messages can vary by implementation. A `{"switch": true}` step ends the first
 driver process and runs the remaining steps in the second. Receipt money is
@@ -35,5 +36,5 @@ of the same implementation.
 A valid reply has `ok: true` and a `result` object containing the exact JSON
 string in `canonical`. Canonical JSON uses sorted keys, UTF-8, compact
 separators and a final LF. The driver returns `ok: false` and `error: "invalid"`
-for a rejected request. Tests use fictional values and require no database,
+for a rejected request. Errors may include a string `message`. Each reply carries either a result or an error. Tests use fictional values and require no database,
 network access or credentials.
