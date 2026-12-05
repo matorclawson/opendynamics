@@ -42,3 +42,12 @@ class ReceiptContractRunnerTests(unittest.TestCase):
         reply = b'{"ok":true,"error":"invalid","result":{}}\n'
         with self.assertRaisesRegex(ValueError, "unexpected reply"):
             self.run_reply(reply, {"op": "fixture", "expect": {}})
+
+    def test_fixture_requires_one_assertion_before_invoking_the_driver(self):
+        command = ["/nonexistent-contract-driver"]
+        for step in (
+            {"op": "fixture"},
+            {"op": "fixture", "expect": {}, "error": "invalid"},
+        ):
+            with self.subTest(step=step), self.assertRaisesRegex(ValueError, "exactly one"):
+                RUNNER.run_segment(command, [step])

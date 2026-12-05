@@ -27,6 +27,9 @@ def load_json(text):
 
 
 def run_segment(command, steps):
+    for number, step in enumerate(steps, 1):
+        if ("expect" in step) == ("error" in step):
+            raise ValueError(f"step {number} ({step['op']}): specify exactly one of expect or error")
     requests = [
         {key: value for key, value in step.items() if key not in ("expect", "error")}
         for step in steps
