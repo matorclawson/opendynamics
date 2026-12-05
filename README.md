@@ -26,15 +26,44 @@ make setup installs the approved hash lock into Python3.12.13 .venv.
 make verify includes actual in-process SDK client/server roundtrips.
 PYTHONPATH=src .venv/bin/python -B examples/mcp_demo.py demonstrates all seven
 tools with the in-memory ERP/Sheets composition and explicit synthetic approval.
-The later admin Status poller and channel notices are not implemented here.
-Live authentication, provider, host, and real customer acceptance remain
-separate qualification.
+The hosted composition includes the admin Status poller and channel-neutral
+shipping notices, exercised with synthetic transport in the component suite.
+It requires an independently authenticated admin context, an approved notice
+authority and explicit channel bindings. Live authentication, provider and
+host admission, and real customer acceptance remain separate qualification.
 
 Run the full synthetic suite with make verify on the authorized execution
 route. Tests never call providers. The old unaccepted WhatsApp-specific
 journal format is refused instead of silently reinterpreted; a real migration
 needs its own accepted data contract. The preserved itam-ordering-v1 branch
 retains that prototype and its original commits.
+
+## Receipt library integration
+
+The preserved receipt-evidence library from receipt-workflow-complete-v1 at
+73f2f3ee79284ba60855ca2f7b3cda4dfb76ce0f is added alongside commerce, with its
+existing import paths. Receipt originals, versioned review/catalogue decisions,
+frozen inventories and pending publication requests are distinct records.
+Receipt persistence uses PostgreSQL 17 per company. The local accounting ledger
+described below uses its own SQLite books file.
+
+make verify now explicitly discovers receipt library component tests as well
+as the existing commerce/SDK suite. check-receipts selects those components.
+A component PASS is not the full SOW02 A1-A8 receipt-product qualification.
+The controlled PostgreSQL entries under tests/receipt_bundle require their
+actual admitted host, roles and private synthetic object boundaries; they are
+not invoked implicitly by a unit-only command.
+
+This integration provides receipt components. A
+versioned structured CLI, independent protected publisher/receipt, product
+backup/restore, standard SQLAlchemy/Alembic adoption and current consumer
+acceptance remain unfinished. The five numbered SQL files are preserved
+historical source; they are not permission to initialize or migrate a target.
+See docs/receipt-workflow.md and docs/authorization-contract.md.
+
+The product does not infer entity ownership, GST/FX policy, reporting year or
+accountant import compatibility. No real data, payments, filings, deployment
+or live provider action is authorized by this integration.
 
 ## Local accounting ledger
 
