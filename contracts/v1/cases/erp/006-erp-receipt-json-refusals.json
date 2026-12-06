@@ -30,6 +30,11 @@
     },
     {
       "op": "erp_receipt_json_check",
+      "stored_hex": "7b226d65726368616e74223a226361665c7530306539227d0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
       "stored_hex": "7b2278223a2d307d0a",
       "error": "invalid"
     },
