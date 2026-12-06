@@ -1,4 +1,4 @@
-"""Run versioned receipt-money cases against JSON-lines drivers."""
+"""Run versioned ZeoERP cases against JSON-lines drivers."""
 
 import argparse
 import itertools

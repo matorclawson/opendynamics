@@ -1,11 +1,11 @@
-"""JSON-lines conformance driver for the ZeoERP receipt money module."""
+"""JSON-lines conformance driver for ZeoERP receipt primitives."""
 
 import json
 import re
 import sys
 
 from zeoerp.money import CurrencyPolicy, Money, MoneyError, sum_by_currency
-from zeoerp.serialization import canonical_json
+from zeoerp.serialization import canonical_json, load_canonical_json, sha256_bytes
 
 
 def money_value(item):
@@ -35,9 +35,22 @@ def run(request):
             if not isinstance(amounts, list):
                 raise ValueError("amounts must be an array")
             value = sum_by_currency(money_value(item) for item in amounts)
+        case "erp_receipt_json_encode":
+            return canonical_reply(canonical_json(request["value"]))
+        case "erp_receipt_json_check":
+            encoded = request["stored_hex"]
+            if not isinstance(encoded, str) or not re.fullmatch(r"(?:[0-9a-f]{2})*", encoded):
+                raise ValueError("stored_hex must use lowercase byte pairs")
+            stored = bytes.fromhex(encoded)
+            load_canonical_json(stored)
+            return canonical_reply(stored)
         case _:
             raise ValueError("unknown operation")
     return {"ok": True, "result": {"canonical": canonical_json(value).decode("utf-8")}}
+
+
+def canonical_reply(stored):
+    return {"ok": True, "result": {"canonical": stored.decode("utf-8"), "sha256": sha256_bytes(stored)}}
 
 
 def main():
@@ -45,7 +58,7 @@ def main():
         try:
             response = run(json.loads(line))
         except (KeyError, TypeError, ValueError):
-            response = {"ok": False, "error": "invalid", "message": "invalid receipt money request"}
+            response = {"ok": False, "error": "invalid", "message": "invalid receipt contract request"}
         print(json.dumps(response, ensure_ascii=False), flush=True)
 
 

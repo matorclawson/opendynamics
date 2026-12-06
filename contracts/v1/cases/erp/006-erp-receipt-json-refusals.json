@@ -1,0 +1,82 @@
+{
+  "contract": "v1",
+  "covers": [
+    "erp_receipt_json_encode",
+    "erp_receipt_json_check"
+  ],
+  "summary": "Reject noncanonical or corrupt stored bytes and fractional JSON numbers.",
+  "steps": [
+    {
+      "op": "erp_receipt_json_encode",
+      "value": {
+        "amount": 0.1
+      },
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b2278223a312c2278223a327d0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b227a223a312c2261223a327d0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b202278223a317d0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b2278223a2d307d0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b2278223a312e307d0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b2278223a3165307d0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b2278223a496e66696e6974797d0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b2278223a317d",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b2278223a317d0a0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b2278223a317d0d0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "efbbbf7b7d0a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "22ff220a",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "225c7564383030220a",
+      "error": "invalid"
+    }
+  ]
+}
