@@ -51,3 +51,16 @@ Receipt JSON accepts integer numbers and uses strings for decimal quantities.
 Verification rejects duplicate fields, a byte order mark, noncanonical
 escaping or spacing, and invalid UTF-8. The switch case hands the same
 synthetic bytes to a fresh driver process without opening a store.
+
+## Reviewed receipt fields
+
+`erp_reviewed_receipt_fields` validates a `fields` object with `kind`,
+`issue_date`, `gross`, `net`, `tax`, and `credit_for`. Dates use
+`YYYY-MM-DD`. Amounts use the same money objects as `erp_money_totals`.
+`credit_for` is an exact item reference with `company_id`, `item_id`, and
+`revision`. Missing dates, amounts, and credit references use JSON null.
+
+The result includes the normalized kind and date, decimal strings for supplied
+amounts, null for unknown amounts, and the ordered list of unresolved reasons.
+The driver checks fields only. It does not look up credit references or decide
+whether an item is ready for publication.
