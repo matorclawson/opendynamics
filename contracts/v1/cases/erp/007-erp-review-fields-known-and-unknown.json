@@ -26,7 +26,8 @@
         "gross": "12.00",
         "net": null,
         "tax": null,
-        "unresolved": []
+        "unresolved": [],
+        "credit_for": null
       }
     },
     {
@@ -60,7 +61,8 @@
         "gross": "12.00",
         "net": "10.00",
         "tax": "2.00",
-        "unresolved": []
+        "unresolved": [],
+        "credit_for": null
       }
     },
     {
@@ -82,7 +84,8 @@
         "unresolved": [
           "unknown_issue_date",
           "unknown_gross"
-        ]
+        ],
+        "credit_for": null
       }
     },
     {
@@ -108,7 +111,8 @@
         "tax": null,
         "unresolved": [
           "orphan_credit"
-        ]
+        ],
+        "credit_for": null
       }
     },
     {
@@ -122,8 +126,18 @@
           "scale": 2,
           "policy_version": "synthetic-v1"
         },
-        "net": null,
-        "tax": null,
+        "net": {
+          "minor_units": "-160",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "tax": {
+          "minor_units": "-40",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
         "credit_for": {
           "company_id": "fixture-company",
           "item_id": "fixture-invoice",
@@ -134,9 +148,14 @@
         "kind": "credit_note",
         "issue_date": "2026-10-01",
         "gross": "-2.00",
-        "net": null,
-        "tax": null,
-        "unresolved": []
+        "net": "-1.60",
+        "tax": "-0.40",
+        "unresolved": [],
+        "credit_for": {
+          "company_id": "fixture-company",
+          "item_id": "fixture-invoice",
+          "revision": 2
+        }
       }
     },
     {
@@ -162,7 +181,8 @@
         "tax": null,
         "unresolved": [
           "unsupported_document_kind"
-        ]
+        ],
+        "credit_for": null
       }
     }
   ]

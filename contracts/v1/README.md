@@ -61,6 +61,7 @@ synthetic bytes to a fresh driver process without opening a store.
 `revision`. Missing dates, amounts, and credit references use JSON null.
 
 The result includes the normalized kind and date, decimal strings for supplied
-amounts, null for unknown amounts, and the ordered list of unresolved reasons.
+amounts, null for unknown amounts, the exact credit reference, and the ordered list
+of unresolved reasons.
 The driver checks fields only. It does not look up credit references or decide
 whether an item is ready for publication.

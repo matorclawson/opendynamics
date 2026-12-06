@@ -1,5 +1,6 @@
 """JSON-lines conformance driver for ZeoERP receipt primitives."""
 
+from dataclasses import asdict
 from datetime import date
 import json
 import re
@@ -39,6 +40,7 @@ def reviewed_fields(value):
         "gross": None if fields.gross is None else fields.gross.as_text(),
         "net": None if fields.net is None else fields.net.as_text(),
         "tax": None if fields.tax is None else fields.tax.as_text(),
+        "credit_for": None if fields.credit_for is None else asdict(fields.credit_for),
         "unresolved": list(fields.unresolved_reasons()),
     }
 
