@@ -48,12 +48,12 @@ format-check: ## Check tracked whitespace and Python indentation without rewriti
 	$(BOOTSTRAP_PYTHON) -B scripts/dev.py format-check
 
 lint: ## Ruff 0.14.6 fatal syntax/control-flow/undefined-name checks
-	$(PYTHON) -B -m ruff check --select E9,F63,F7,F82 src tests examples scripts
+	$(PYTHON) -B -m ruff check --select E9,F63,F7,F82 src tests examples scripts contracts/v1
 
 typecheck: ## Mypy 1.18.2 checks typed source and developer tools without writing caches
 	PYTHONPATH=src $(PYTHON) -B -m mypy --python-version 3.12 --ignore-missing-imports --follow-imports=silent --cache-dir=/dev/null src scripts
 
-test: check-receipts ## Complete synthetic suite, including receipts and in-process SDK roundtrips
+test: check-receipts check-contracts ## Complete synthetic suite, including receipts, contracts and SDK roundtrips
 	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p 'test_*.py' -v
 
 check-domain: ## Focused domain tests; this does not replace make verify
@@ -75,6 +75,10 @@ clean: ## Remove only generated .build; preserve venvs, databases and evidence
 .PHONY: check-receipts
 check-receipts: ## Receipt library component tests
 	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests/receipt_bundle -p 'test_*.py' -v
+
+.PHONY: check-contracts
+check-contracts: ## Run the versioned ZeoERP conformance cases
+	PYTHONPATH=src $(PYTHON) -B contracts/v1/run.py
 
 LINUX_ARTIFACT ?= dist/zeoerp-linux-arm64.tar.gz
 LINUX_SHA256 ?=

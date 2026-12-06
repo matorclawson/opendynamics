@@ -1,0 +1,40 @@
+# ZeoERP conformance contracts v1
+
+Run `make check-contracts` on an admitted Linux build host. The full
+`make verify` target includes these cases. The reference driver delegates to
+ZeoERP's existing Python money and canonical JSON modules.
+
+Cases live in `cases/<domain>/<nnn>-<slug>.json`. Each case declares `contract`
+as `v1` and lists its operations under `covers`. Drivers read one JSON object
+per line and write one UTF-8 reply per request in order, ending each with a single LF.
+JSON field names must be unique. A literal carriage return in a reply is invalid. A step either names its
+complete expected result in `expect` or names an error code in `error`. Error
+messages can vary by implementation. A `{"switch": true}` step ends the first
+driver process and runs the remaining steps in the second. Receipt money is
+stateless, so the switch does not transfer a database or process state.
+
+To compare an additional driver with the reference, supply both commands:
+
+```sh
+PYTHONPATH=src .venv/bin/python -B contracts/v1/run.py \
+  --engine 'python=.venv/bin/python -B contracts/v1/drivers/python.py' \
+  --engine 'candidate=./candidate-driver'
+```
+
+The runner tests cases without a switch once per driver. It tests cases with a
+switch for every ordered pair of drivers, including switching to a new process
+of the same implementation.
+
+## Receipt money
+
+- `erp_money_parse` takes a decimal string in `amount`, a three-letter
+  `currency`, a `policy_version` and an object of declared `scales`.
+- `erp_money_totals` takes an `amounts` array. Each entry supplies
+  `minor_units` as a canonical decimal integer string, `currency`, `scale`
+  and `policy_version`.
+
+A valid reply has `ok: true` and a `result` object containing the exact JSON
+string in `canonical`. Canonical JSON uses sorted keys, UTF-8, compact
+separators and a final LF. The driver returns `ok: false` and `error: "invalid"`
+for a rejected request. Errors may include a string `message`. Each reply carries either a result or an error. Tests use fictional values and require no database,
+network access or credentials.

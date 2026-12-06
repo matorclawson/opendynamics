@@ -1,0 +1,274 @@
+{
+  "contract": "v1",
+  "covers": [
+    "erp_money_parse"
+  ],
+  "summary": "Reject implicit currency and scale, overflow, rounding, and non-decimal input.",
+  "steps": [
+    {
+      "op": "erp_money_parse",
+      "amount": "1.001",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1e2",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "+1",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": " 1",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "01.00",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": ".25",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1.",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "١.٢",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": 0.1,
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": 1,
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": true,
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": null,
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1",
+      "currency": "eur",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1",
+      "currency": "AUD",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1",
+      "currency": "EUR",
+      "scales": {},
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1",
+      "currency": "EUR",
+      "scales": {
+        "EUR": true
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 7
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2.0
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1",
+      "currency": "EUR",
+      "scales": {
+        "EUR": 2,
+        "usd": 2
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "1.0",
+      "currency": "JPY",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_parse",
+      "amount": "199999999999999999999999999999999999999",
+      "currency": "JPY",
+      "scales": {
+        "EUR": 2,
+        "JPY": 0,
+        "KWD": 3
+      },
+      "policy_version": "fixture-café-v1",
+      "error": "invalid"
+    }
+  ]
+}
