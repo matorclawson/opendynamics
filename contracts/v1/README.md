@@ -38,3 +38,16 @@ string in `canonical`. Canonical JSON uses sorted keys, UTF-8, compact
 separators and a final LF. The driver returns `ok: false` and `error: "invalid"`
 for a rejected request. Errors may include a string `message`. Each reply carries either a result or an error. Tests use fictional values and require no database,
 network access or credentials.
+
+## Receipt JSON
+
+- `erp_receipt_json_encode` takes a JSON `value` and returns the canonical
+  UTF-8 text in `canonical` and the lowercase SHA-256 of those exact bytes.
+- `erp_receipt_json_check` takes `stored_hex` as lowercase byte pairs. Hex
+  preserves arbitrary stored bytes, including invalid UTF-8. The driver
+  returns the same fields only when the supplied bytes are already canonical.
+
+Receipt JSON accepts integer numbers and uses strings for decimal quantities.
+Verification rejects duplicate fields, a byte order mark, noncanonical
+escaping or spacing, and invalid UTF-8. The switch case hands the same
+synthetic bytes to a fresh driver process without opening a store.
