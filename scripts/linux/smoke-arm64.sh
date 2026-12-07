@@ -6,7 +6,8 @@ require_arm64_linux
 artifact=${ZEOERP_LINUX_ARTIFACT:-dist/zeoerp-linux-arm64.tar.gz}
 verify_archive "$artifact" "${ZEOERP_LINUX_SHA256:-}"
 
-work=$(mktemp -d)
+require_zeo_root
+work=$(mktemp -d -p "$ZEO_ROOT/tmp" zeoerp-smoke-arm64.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -- "$work/release"
 tar -xzf "$artifact" -C "$work/release" --no-same-owner --no-same-permissions

@@ -14,10 +14,8 @@ checkout=$(git -C "$here" rev-parse --show-toplevel)
 commit=$(git -C "$checkout" rev-parse HEAD)
 timestamp=$(git -C "$checkout" show -s --format=%ct "$commit")
 output=${ZEOERP_LINUX_ARTIFACT:-"$checkout/dist/zeoerp-linux-arm64.tar.gz"}
-zeo_root=${ZEO_ROOT:-/srv/zeo}
-[[ $zeo_root == /* ]] || fail 'ZEO_ROOT must be an absolute host path'
-mkdir -p -- "$zeo_root/tmp"
-work=$(mktemp -d -p "$zeo_root/tmp" zeoerp-linux-arm64.XXXXXXXX)
+require_zeo_root
+work=$(mktemp -d -p "$ZEO_ROOT/tmp" zeoerp-linux-arm64.XXXXXXXX)
 release_tmp=''
 cleanup() {
     rm -rf -- "$work"
