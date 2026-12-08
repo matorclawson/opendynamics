@@ -65,3 +65,14 @@ amounts, null for unknown amounts, the exact credit reference, and the ordered l
 of unresolved reasons.
 The driver checks fields only. It does not look up credit references or decide
 whether an item is ready for publication.
+
+## Receipt catalogue preflight
+
+`erp_receipt_catalogue_preflight` takes a `review` object with the exact
+`item` reference, reviewed `fields`, the primary original's
+`original_company`, and a `previous` item reference or null. It also takes
+a separate `catalogue` object with its own exact `item`, `state`, and
+`duplicate_state`. The driver constructs a primary evidence link using
+synthetic identifiers and returns the domain's ordered `blockers` list.
+The case tests inclusion rules. Approval, storage, and publication require
+separate authority.

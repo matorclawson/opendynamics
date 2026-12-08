@@ -1,0 +1,278 @@
+{
+  "contract": "v1",
+  "covers": [
+    "erp_receipt_catalogue_preflight"
+  ],
+  "summary": "Require same-company evidence and an exact review revision before testing catalogue inclusion blockers.",
+  "steps": [
+    {
+      "op": "erp_receipt_catalogue_preflight",
+      "review": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "fields": {
+          "kind": "invoice",
+          "issue_date": "2026-10-01",
+          "gross": {
+            "minor_units": "1200",
+            "currency": "SGD",
+            "scale": 2,
+            "policy_version": "synthetic-v1"
+          },
+          "net": null,
+          "tax": null,
+          "credit_for": null
+        },
+        "original_company": "fixture-company",
+        "previous": null
+      },
+      "catalogue": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "state": "verified",
+        "duplicate_state": "distinct_item"
+      },
+      "expect": {
+        "blockers": []
+      }
+    },
+    {
+      "op": "erp_receipt_catalogue_preflight",
+      "review": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "fields": {
+          "kind": "invoice",
+          "issue_date": "2026-10-01",
+          "gross": {
+            "minor_units": "1200",
+            "currency": "SGD",
+            "scale": 2,
+            "policy_version": "synthetic-v1"
+          },
+          "net": null,
+          "tax": null,
+          "credit_for": null
+        },
+        "original_company": "fixture-company",
+        "previous": null
+      },
+      "catalogue": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "state": "verified",
+        "duplicate_state": "suspected"
+      },
+      "expect": {
+        "blockers": [
+          "economic_identity_unresolved_or_supporting"
+        ]
+      }
+    },
+    {
+      "op": "erp_receipt_catalogue_preflight",
+      "review": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "fields": {
+          "kind": "invoice",
+          "issue_date": "2026-10-01",
+          "gross": {
+            "minor_units": "1200",
+            "currency": "SGD",
+            "scale": 2,
+            "policy_version": "synthetic-v1"
+          },
+          "net": null,
+          "tax": null,
+          "credit_for": null
+        },
+        "original_company": "fixture-company",
+        "previous": null
+      },
+      "catalogue": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "state": "verified",
+        "duplicate_state": "same_item_supporting"
+      },
+      "expect": {
+        "blockers": [
+          "economic_identity_unresolved_or_supporting"
+        ]
+      }
+    },
+    {
+      "op": "erp_receipt_catalogue_preflight",
+      "review": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "fields": {
+          "kind": "invoice",
+          "issue_date": "2026-10-01",
+          "gross": {
+            "minor_units": "1200",
+            "currency": "SGD",
+            "scale": 2,
+            "policy_version": "synthetic-v1"
+          },
+          "net": null,
+          "tax": null,
+          "credit_for": null
+        },
+        "original_company": "fixture-company",
+        "previous": null
+      },
+      "catalogue": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "state": "unresolved",
+        "duplicate_state": "distinct_item"
+      },
+      "expect": {
+        "blockers": [
+          "catalogue_not_verified"
+        ]
+      }
+    },
+    {
+      "op": "erp_receipt_catalogue_preflight",
+      "review": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 2
+        },
+        "fields": {
+          "kind": "invoice",
+          "issue_date": "2026-10-01",
+          "gross": {
+            "minor_units": "1200",
+            "currency": "SGD",
+            "scale": 2,
+            "policy_version": "synthetic-v1"
+          },
+          "net": null,
+          "tax": null,
+          "credit_for": null
+        },
+        "original_company": "fixture-company",
+        "previous": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        }
+      },
+      "catalogue": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "state": "verified",
+        "duplicate_state": "distinct_item"
+      },
+      "error": "invalid"
+    },
+    {
+      "op": "erp_receipt_catalogue_preflight",
+      "review": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 2
+        },
+        "fields": {
+          "kind": "invoice",
+          "issue_date": "2026-10-01",
+          "gross": {
+            "minor_units": "1200",
+            "currency": "SGD",
+            "scale": 2,
+            "policy_version": "synthetic-v1"
+          },
+          "net": null,
+          "tax": null,
+          "credit_for": null
+        },
+        "original_company": "fixture-company",
+        "previous": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        }
+      },
+      "catalogue": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 2
+        },
+        "state": "verified",
+        "duplicate_state": "distinct_item"
+      },
+      "expect": {
+        "blockers": []
+      }
+    },
+    {
+      "op": "erp_receipt_catalogue_preflight",
+      "review": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "fields": {
+          "kind": "invoice",
+          "issue_date": "2026-10-01",
+          "gross": {
+            "minor_units": "1200",
+            "currency": "SGD",
+            "scale": 2,
+            "policy_version": "synthetic-v1"
+          },
+          "net": null,
+          "tax": null,
+          "credit_for": null
+        },
+        "original_company": "fixture-other-company",
+        "previous": null
+      },
+      "catalogue": {
+        "item": {
+          "company_id": "fixture-company",
+          "item_id": "invoice",
+          "revision": 1
+        },
+        "state": "verified",
+        "duplicate_state": "distinct_item"
+      },
+      "error": "invalid"
+    }
+  ]
+}

@@ -6,8 +6,10 @@ import json
 import re
 import sys
 
-from zeoerp.documents import DocumentKind, ItemRef, ReviewedFields
+from zeoerp.catalogue import CatalogueRecord, CatalogueState, DuplicateState, inclusion_blockers
+from zeoerp.documents import DocumentKind, ItemRef, OriginalRef, ReviewedFields
 from zeoerp.money import CurrencyPolicy, Money, MoneyError, sum_by_currency
+from zeoerp.review import EvidenceLink, EvidenceRole, ReviewRecord
 from zeoerp.serialization import canonical_json, load_canonical_json, sha256_bytes
 
 
@@ -18,7 +20,7 @@ def money_value(item):
     return Money(int(units), item["currency"], item["scale"], item["policy_version"])
 
 
-def reviewed_fields(value):
+def read_reviewed_fields(value):
     raw_date = value["issue_date"]
     issue_date = None if raw_date is None else date.fromisoformat(raw_date)
     if issue_date is not None and issue_date.isoformat() != raw_date:
@@ -28,12 +30,16 @@ def reviewed_fields(value):
         for name in ("gross", "net", "tax")
     }
     credit = value["credit_for"]
-    fields = ReviewedFields(
+    return ReviewedFields(
         kind=DocumentKind(value["kind"]),
         issue_date=issue_date,
         credit_for=None if credit is None else ItemRef(**credit),
         **amounts,
     )
+
+
+def reviewed_fields(value):
+    fields = read_reviewed_fields(value)
     return {
         "kind": fields.kind.value,
         "issue_date": None if fields.issue_date is None else fields.issue_date.isoformat(),
@@ -43,6 +49,35 @@ def reviewed_fields(value):
         "credit_for": None if fields.credit_for is None else asdict(fields.credit_for),
         "unresolved": list(fields.unresolved_reasons()),
     }
+
+
+def catalogue_preflight(request):
+    raw_review = request["review"]
+    raw_catalogue = request["catalogue"]
+    original = OriginalRef(
+        raw_review["original_company"], "synthetic-original", 1, "synthetic-blob", "0" * 64, 1,
+    )
+    previous = raw_review["previous"]
+    review = ReviewRecord(
+        item=ItemRef(**raw_review["item"]),
+        fields=read_reviewed_fields(raw_review["fields"]),
+        evidence=(EvidenceLink(original, EvidenceRole.PRIMARY),),
+        decision_id="synthetic-review",
+        principal_ref="synthetic-reviewer",
+        authority_ref="synthetic-review-authority",
+        reason="synthetic review",
+        previous=None if previous is None else ItemRef(**previous),
+    )
+    catalogue = CatalogueRecord(
+        item=ItemRef(**raw_catalogue["item"]),
+        state=CatalogueState(raw_catalogue["state"]),
+        duplicate_state=DuplicateState(raw_catalogue["duplicate_state"]),
+        decision_id="synthetic-catalogue",
+        principal_ref="synthetic-cataloguer",
+        authority_ref="synthetic-catalogue-authority",
+        reason="synthetic catalogue decision",
+    )
+    return {"blockers": list(inclusion_blockers(review, catalogue))}
 
 
 def run(request):
@@ -67,6 +102,8 @@ def run(request):
             value = sum_by_currency(money_value(item) for item in amounts)
         case "erp_reviewed_receipt_fields":
             return {"ok": True, "result": reviewed_fields(request["fields"])}
+        case "erp_receipt_catalogue_preflight":
+            return {"ok": True, "result": catalogue_preflight(request)}
         case "erp_receipt_json_encode":
             return canonical_reply(canonical_json(request["value"]))
         case "erp_receipt_json_check":
