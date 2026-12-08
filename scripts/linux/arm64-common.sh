@@ -17,3 +17,10 @@ verify_archive() {
     actual=$(sha256sum < "$archive")
     [[ ${actual%% *} == "$expected" ]] || fail "SHA-256 mismatch for $archive"
 }
+
+# Host-layout SOW 03: scratch lives under $ZEO_ROOT/tmp, never the system temporary directory.
+require_zeo_root() {
+    ZEO_ROOT=${ZEO_ROOT:-/srv/zeo}
+    [[ $ZEO_ROOT == /* ]] || fail 'ZEO_ROOT must be an absolute host path'
+    mkdir -p -- "$ZEO_ROOT/tmp"
+}

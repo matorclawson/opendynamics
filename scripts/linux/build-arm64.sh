@@ -14,14 +14,16 @@ checkout=$(git -C "$here" rev-parse --show-toplevel)
 commit=$(git -C "$checkout" rev-parse HEAD)
 timestamp=$(git -C "$checkout" show -s --format=%ct "$commit")
 output=${ZEOERP_LINUX_ARTIFACT:-"$checkout/dist/zeoerp-linux-arm64.tar.gz"}
-work=$(mktemp -d)
+require_zeo_root
+work=$(mktemp -d -p "$ZEO_ROOT/tmp" zeoerp-linux-arm64.XXXXXXXX)
 release_tmp=''
 cleanup() {
     rm -rf -- "$work"
     if [[ -n $release_tmp ]]; then rm -f -- "$release_tmp"; fi
 }
 trap cleanup EXIT
-mkdir -p -- "$work/release" "$work/src" "$work/tools" "$work/home"
+mkdir -p -- "$work/release" "$work/src" "$work/tools" "$work/home" "$work/tmp"
+export TMPDIR="$work/tmp" TMP="$work/tmp" TEMP="$work/tmp"
 
 # Build from committed bytes. Git refs are optional on the detached gate checkout.
 git -C "$checkout" archive "$commit" src/zeoerp requirements.lock scripts/linux/zeoerp.service \
@@ -40,6 +42,7 @@ python="$work/release/python/bin/python3"
 site="$work/release/python/lib/python3.12/site-packages"
 "$python" -I -B -c 'import platform, sqlite3, sys; assert sys.version_info[:3] == (3,12,13); assert platform.machine() == "aarch64"; assert sqlite3.sqlite_version_info >= (3,38); print("Python", platform.python_version(), "SQLite", sqlite3.sqlite_version)'
 env -i PATH=/usr/bin:/bin HOME="$work/home" UV_CACHE_DIR="$work/cache" \
+    TMPDIR="$TMPDIR" TMP="$TMP" TEMP="$TEMP" \
     "$work/tools/uv" --no-config pip install --python "$python" --target "$site" \
     --require-hashes --only-binary :all: --link-mode=copy --default-index https://pypi.org/simple \
     -r "$work/src/requirements.lock"
