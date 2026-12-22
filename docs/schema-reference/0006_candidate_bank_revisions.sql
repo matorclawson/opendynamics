@@ -10,6 +10,7 @@ CREATE TABLE bank_transaction_revision (
     provider_created_at TEXT CHECK (provider_created_at IS NULL OR julianday(provider_created_at) IS NOT NULL),
     provider_updated_at TEXT CHECK (provider_updated_at IS NULL OR julianday(provider_updated_at) IS NOT NULL),
     observed_at TEXT NOT NULL CHECK (julianday(observed_at) IS NOT NULL),
+    leg_count INTEGER NOT NULL CHECK (leg_count BETWEEN 0 AND 10000),
     PRIMARY KEY (company_id, provider, environment, upstream_id, revision_hash)
 ) STRICT;
 
@@ -30,18 +31,26 @@ CREATE TABLE bank_leg (
     PRIMARY KEY (company_id, provider, environment, upstream_id, revision_hash, leg_id),
     FOREIGN KEY (company_id, provider, environment, upstream_id, revision_hash)
         REFERENCES bank_transaction_revision(company_id, provider, environment, upstream_id, revision_hash)
+        DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
 CREATE TRIGGER bank_revision_no_replace BEFORE INSERT ON bank_transaction_revision
 WHEN EXISTS (SELECT 1 FROM bank_transaction_revision WHERE company_id=NEW.company_id AND provider=NEW.provider
              AND environment=NEW.environment AND upstream_id=NEW.upstream_id AND revision_hash=NEW.revision_hash)
 BEGIN SELECT RAISE(ABORT, 'bank revision already exists'); END;
+CREATE TRIGGER bank_revision_seal BEFORE INSERT ON bank_transaction_revision
+WHEN NEW.leg_count <> (SELECT count(*) FROM bank_leg WHERE company_id=NEW.company_id
+    AND provider=NEW.provider AND environment=NEW.environment AND upstream_id=NEW.upstream_id
+    AND revision_hash=NEW.revision_hash)
+BEGIN SELECT RAISE(ABORT, 'bank revision leg count mismatch'); END;
 CREATE TRIGGER bank_revision_no_update BEFORE UPDATE ON bank_transaction_revision
 BEGIN SELECT RAISE(ABORT, 'bank revision is immutable'); END;
 CREATE TRIGGER bank_revision_no_delete BEFORE DELETE ON bank_transaction_revision
 BEGIN SELECT RAISE(ABORT, 'bank revision is immutable'); END;
 CREATE TRIGGER bank_leg_no_replace BEFORE INSERT ON bank_leg
-WHEN EXISTS (SELECT 1 FROM bank_leg WHERE company_id=NEW.company_id AND provider=NEW.provider
+WHEN EXISTS (SELECT 1 FROM bank_transaction_revision WHERE company_id=NEW.company_id AND provider=NEW.provider
+             AND environment=NEW.environment AND upstream_id=NEW.upstream_id AND revision_hash=NEW.revision_hash)
+    OR EXISTS (SELECT 1 FROM bank_leg WHERE company_id=NEW.company_id AND provider=NEW.provider
              AND environment=NEW.environment AND upstream_id=NEW.upstream_id
              AND revision_hash=NEW.revision_hash AND leg_id=NEW.leg_id)
 BEGIN SELECT RAISE(ABORT, 'bank leg already exists'); END;

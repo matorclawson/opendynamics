@@ -336,15 +336,15 @@ class SchemaReferenceTest(unittest.TestCase):
     def test_candidate_bank_revisions_preserve_scope_and_history(self):
         self.db.execute("PRAGMA recursive_triggers=OFF")
         self.db.executescript((SCHEMA / "0006_candidate_bank_revisions.sql").read_text())
-        revision = ("c", "revolut", "sandbox", "t1", "a" * 64, "blob/one", "completed", None, None, "2026-12-22T00:00:00Z")
+        revision = ("c", "revolut", "sandbox", "t1", "a" * 64, "blob/one", "completed", None, None, "2026-12-22T00:00:00Z", 1)
         leg = ("c", "revolut", "sandbox", "t1", "a" * 64, "leg1", "account", -(2**53 + 1), "SGD", 2, None, None, "transfer")
         with self.db:
-            self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", revision)
             self.db.execute("INSERT INTO bank_leg VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", leg)
-            self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            ("c", "revolut", "production", "t1", "a" * 64, "blob/two", "completed", None, None, "2026-12-22T00:00:00Z"))
-            self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            ("c", "revolut", "sandbox", "t1", "b" * 64, "blob/three", "completed", None, None, "2026-12-22T00:00:00Z"))
+            self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", revision)
+            self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "revolut", "production", "t1", "a" * 64, "blob/two", "completed", None, None, "2026-12-22T00:00:00Z", 0))
+            self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "revolut", "sandbox", "t1", "b" * 64, "blob/three", "completed", None, None, "2026-12-22T00:00:00Z", 0))
         for table in ("bank_transaction_revision", "bank_leg"):
             for sql in (f"INSERT OR REPLACE INTO {table} SELECT * FROM {table} LIMIT 1",
                         f"UPDATE OR REPLACE {table} SET company_id=company_id", f"DELETE FROM {table}"):
@@ -354,6 +354,14 @@ class SchemaReferenceTest(unittest.TestCase):
             with self.db:
                 self.db.execute("INSERT INTO bank_leg VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                 ("other", *leg[1:]))
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.db.execute("INSERT INTO bank_leg VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                (*leg[:5], "late", *leg[6:]))
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                ("c", "revolut", "sandbox", "missing", "c" * 64, "blob/four", "pending", None, None, "2026-12-22T00:00:00Z", 1))
         self.assertEqual(self.db.execute("SELECT amount_minor FROM bank_leg").fetchone()[0], -(2**53 + 1))
         self.assertEqual(self.db.execute("SELECT count(*) FROM bank_transaction_revision").fetchone()[0], 3)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
