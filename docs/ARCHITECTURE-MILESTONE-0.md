@@ -77,6 +77,8 @@ The documented exclusive time cursor has a completeness ambiguity when a full pa
 
 The synthetic `tools/revolut_pagination_reference.py` and its tests demonstrate the tie-boundary issue and conservatively flag every full page as potentially incomplete. This is not a connector or a whole-sync completeness proof. Its timestamp parser intentionally rejects precision beyond six fractional digits rather than truncating; the production connector must preserve the precision actually supported by the pinned provider contract.
 
+The synthetic `tools/revolut_money_reference.py` retains JSON number tokens before conversion and demonstrates exact signed-64-bit minor units, rejecting duplicate keys, exponents, excess precision and overflow. It is a reference for tests, not a production parser or evidence that Revolut never emits a rejected numeric form. Verify actual provider representations and currency policy; retain original bytes and make any unsupported form an explicit import exception rather than rounding or silently discarding it.
+
 #### Revision-aware allocation gate
 
 A new provider revision is evidence about an existing transaction, not automatically a new bank movement. Preserve its raw bytes and a sealed leg set; never infer a deletion from a partial or filtered sync. Before implementing allocation, pin the provider contract and explicitly establish whether transaction and leg identifiers remain stable across revisions. If identity cannot be established, present the revision for review and do not automatically carry forward or duplicate an allocation. Keep sandbox, production and companies separate even if their upstream identifiers coincide.
