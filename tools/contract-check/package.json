@@ -1,0 +1,8 @@
+{
+  "name": "opendynamics-contract-check",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Isolated validation of the candidate Pomar extraction contract",
+  "scripts": { "test": "node --test test.cjs" },
+  "devDependencies": { "ajv": "8.20.0" }
+}
