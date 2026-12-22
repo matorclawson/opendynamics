@@ -16,7 +16,7 @@ function validDate(value) {
 // scales: Map of policy-approved currency -> integer minor-unit scale.
 // Null page text needs visual review; it is not evidence verification.
 function validateCandidate(result, expected, scales) {
-  if (!structural(result)) return { ok: false, errors: ['structure'], needsVisual: [] };
+  if (!structural(result)) return { eligibleForReview: false, errors: ['structure'], needsVisual: [] };
   const errors = [];
   const visual = new Set();
   const seen = new Set();
@@ -45,7 +45,7 @@ function validateCandidate(result, expected, scales) {
     if (amounts.every(value => value !== null) && BigInt(amounts[0]) + BigInt(amounts[1]) !== BigInt(amounts[2])) errors.push('amount_mismatch');
   }
   if (seen.size !== expected.size) errors.push('missing_document');
-  return { ok: errors.length === 0, errors, needsVisual: [...visual] };
+  return { eligibleForReview: errors.length === 0, errors, needsVisual: [...visual] };
 }
 
 module.exports = { validateCandidate };

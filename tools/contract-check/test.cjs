@@ -55,7 +55,7 @@ const sources = () => new Map([['doc-1', { sha256: 'a'.repeat(64), pages: ['Exam
 const policy = () => new Map([['SGD', 2]]);
 
 test('semantic candidate accepts matching source, evidence, and currency policy', () => {
-  assert.deepEqual(validateCandidate(valid(), sources(), policy()), { ok: true, errors: [], needsVisual: [] });
+  assert.deepEqual(validateCandidate(valid(), sources(), policy()), { eligibleForReview: true, errors: [], needsVisual: [] });
 });
 
 const semanticFailures = [
@@ -76,7 +76,7 @@ for (const [label, mutate, code] of semanticFailures) {
     const value = valid();
     mutate(value);
     const result = validateCandidate(value, sources(), policy());
-    assert.equal(result.ok, false);
+    assert.equal(result.eligibleForReview, false);
     assert.ok(result.errors.includes(code), JSON.stringify(result));
   });
 }
@@ -84,5 +84,14 @@ for (const [label, mutate, code] of semanticFailures) {
 test('image-only page remains marked for visual review', () => {
   const expected = sources();
   expected.get('doc-1').pages = [null];
-  assert.deepEqual(validateCandidate(valid(), expected, policy()), { ok: true, errors: [], needsVisual: ['doc-1'] });
+  assert.deepEqual(validateCandidate(valid(), expected, policy()), { eligibleForReview: true, errors: [], needsVisual: ['doc-1'] });
+});
+
+test('a quote appearing on a page does not prove that it supports the extracted value', () => {
+  const value = valid();
+  value.documents[0].fields.supplier = field('Unsupported supplier');
+  const result = validateCandidate(value, sources(), policy());
+  // Deterministic matching only establishes that the quote exists; human review
+  // must still check whether it supports each proposed value.
+  assert.equal(result.eligibleForReview, true);
 });
