@@ -296,6 +296,47 @@ class SchemaReferenceTest(unittest.TestCase):
             post_reviewed(100, "expense")
         self.assertEqual(self.db.execute("SELECT entry_id FROM expense_posting").fetchone()[0], "j")
 
+    def test_candidate_expense_binding_handles_foreign_invoice_and_credit(self):
+        for migration in ("0007_candidate_latest_extraction.sql", "0008_candidate_expense_atomic_link.sql",
+                          "0009_candidate_expense_review_binding.sql"):
+            self.db.executescript((SCHEMA / migration).read_text())
+        with self.db:
+            self.db.execute("INSERT INTO account VALUES ('c','expense','300','Expense','expense',NULL)")
+            for doc, digest, kind, total, base in (("inv", "a" * 64, "invoice", 100, 120),
+                                                   ("cr", "b" * 64, "credit", 30, 36)):
+                review = {"extraction_version": 1, "kind": kind, "accounting_date": "2026-12-22",
+                          "currency": "USD", "scale": 2, "valuation_note": "rate", "total": total,
+                          "base_total": base, "expense_account": "expense", "counter_account": "cash"}
+                self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                                ("c", doc, digest, "application/pdf", b"original", "now"))
+                self.db.execute("INSERT INTO expense_extraction VALUES (?, ?, 1, '{}', 'now')", ("c", doc))
+                self.db.execute("INSERT INTO expense_review VALUES (?, ?, 1, 1, ?, 'now')",
+                                ("c", doc, json.dumps(review)))
+
+        def post(doc, entry, digest, kind, amount, base, sequence):
+            original = None if kind == "invoice" else "inv"
+            self.db.execute("INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", entry, doc, digest, 1, kind, "vendor", doc, original))
+            debit, credit = ("expense", "cash") if kind == "invoice" else ("cash", "expense")
+            self.db.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                ("c", entry, 1, debit, "USD", 2, "debit", amount, base),
+                ("c", entry, 2, credit, "USD", 2, "credit", amount, base),
+            ])
+            self.db.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", entry, entry, "c" * 64, "2026-12-22", "Entry", "2026-12-22T00:00:00Z",
+                             sequence, None, "USD", 2, "SGD", 2, "rate"))
+
+        with self.db:
+            post("inv", "invoice", "a" * 64, "invoice", 100, 120, 1)
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                post("cr", "credit", "b" * 64, "credit", 30, 37, 2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 1)
+        with self.db:
+            post("cr", "credit", "b" * 64, "credit", 30, 36, 2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM expense_posting").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_candidate_period_locks_block_posts_and_reversals(self):
         self.db.execute("PRAGMA recursive_triggers=OFF")
         self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
