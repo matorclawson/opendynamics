@@ -103,6 +103,46 @@ class SchemaReferenceTest(unittest.TestCase):
             "SELECT sha256, content FROM expense_document WHERE company_id='c' AND id='doc'"
         ).fetchone(), ("b" * 64, b"new"))
 
+    def test_candidate_rejects_expense_replacement_conflicts(self):
+        self.db.execute("PRAGMA recursive_triggers=OFF")
+        self.db.executescript((SCHEMA / "0003_candidate_expense_no_replace.sql").read_text())
+        with self.db:
+            self.post()
+            for doc, digest in (("d1", "a" * 64), ("d2", "b" * 64)):
+                self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                                ("c", doc, digest, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_source VALUES ('c','d1','s','source','now')")
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','d1',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','d1',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "d1", "a" * 64, 1, "j", "invoice", "vendor", "number", None))
+            self.db.execute("INSERT INTO expense_dismissal VALUES ('c','d2','reason','now')")
+        tables = ("expense_document", "expense_source", "expense_extraction",
+                  "expense_review", "expense_posting", "expense_dismissal")
+        for table in tables:
+            before = self.db.execute(f"SELECT * FROM {table}").fetchall()
+            with self.subTest(table=table, operation="insert"), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(f"INSERT OR REPLACE INTO {table} SELECT * FROM {table} LIMIT 1")
+            with self.subTest(table=table, operation="update"), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(f"UPDATE OR REPLACE {table} SET company_id=company_id")
+            self.assertEqual(self.db.execute(f"SELECT * FROM {table}").fetchall(), before)
+        # Non-primary unique keys must not implicitly delete an existing row.
+        conflicts = [
+            ("INSERT OR REPLACE INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+             ("c", "new", "a" * 64, "application/pdf", b"new", "later")),
+            ("INSERT OR REPLACE INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             ("c", "new", "c" * 64, 1, "j", "invoice", "other", "other", None)),
+            ("INSERT OR REPLACE INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             ("c", "new", "c" * 64, 1, "other", "invoice", "vendor", "number", None)),
+        ]
+        for sql, params in conflicts:
+            with self.subTest(params=params), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(sql, params)
+        self.assertEqual(self.db.execute("SELECT sha256,content FROM expense_document WHERE id='d1'").fetchone(),
+                         ("a" * 64, b"original"))
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
 
 if __name__ == "__main__":
     unittest.main()
