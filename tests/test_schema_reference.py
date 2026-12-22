@@ -300,6 +300,36 @@ class SchemaReferenceTest(unittest.TestCase):
                 reader.close()
                 closer.close()
 
+    def test_candidate_outbox_atomicity_and_immutable_delivery(self):
+        self.db.execute("PRAGMA recursive_triggers=OFF")
+        self.db.executescript((SCHEMA / "0005_candidate_audit_outbox.sql").read_text())
+        event = ("c", "event", "entry", 1, "posted", "a" * 64, "blob/ref", "2026-12-22T00:00:00Z", "pending", None)
+        with self.assertRaisesRegex(RuntimeError, "simulated"):
+            with self.db:
+                self.post()
+                self.db.execute("INSERT INTO audit_outbox VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", event)
+                raise RuntimeError("simulated failure before commit")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM audit_outbox").fetchone()[0], 0)
+        with self.db:
+            self.post()
+            self.db.execute("INSERT INTO audit_outbox VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", event)
+        conflicts = [event, ("c", "other", "entry", 1, *event[4:])]
+        for duplicate in conflicts:
+            with self.subTest(event=duplicate[1]), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute("INSERT OR REPLACE INTO audit_outbox VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", duplicate)
+        for sql in ("UPDATE audit_outbox SET payload_ref='changed'", "DELETE FROM audit_outbox",
+                    "UPDATE audit_outbox SET stream_state='delivered', stream_receipt=''",):
+            with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(sql)
+        with self.db:
+            self.db.execute("UPDATE audit_outbox SET stream_state='delivered', stream_receipt='receipt' WHERE event_id='event'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE audit_outbox SET stream_state='pending', stream_receipt=NULL")
+        self.assertEqual(self.db.execute("SELECT payload_ref, stream_state, stream_receipt FROM audit_outbox").fetchone(),
+                         ("blob/ref", "delivered", "receipt"))
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

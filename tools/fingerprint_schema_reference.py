@@ -12,6 +12,7 @@ MIGRATIONS = (
     "0002_expenses.sql",
     "0003_candidate_expense_no_replace.sql",
     "0004_candidate_period_lock.sql",
+    "0005_candidate_audit_outbox.sql",
 )
 
 
@@ -28,7 +29,7 @@ def fingerprint(connection):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--candidates", action="store_true", help="include both candidate migrations")
+    parser.add_argument("--candidates", action="store_true", help="include all candidate migrations")
     args = parser.parse_args()
     files = MIGRATIONS if args.candidates else MIGRATIONS[:2]
     with sqlite3.connect(":memory:") as connection:
