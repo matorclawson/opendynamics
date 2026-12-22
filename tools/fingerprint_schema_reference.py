@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Apply isolated reference SQL to memory and fingerprint the resulting schema."""
+import argparse
+import hashlib
+import json
+import sqlite3
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATIONS = (
+    "0001_books.sql",
+    "0002_expenses.sql",
+    "0003_candidate_expense_no_replace.sql",
+    "0004_candidate_period_lock.sql",
+)
+
+
+def fingerprint(connection):
+    """Hash sorted, explicit sqlite_schema objects using a documented JSON encoding."""
+    rows = connection.execute("""
+        SELECT type, name, tbl_name, sql FROM sqlite_schema
+        WHERE sql IS NOT NULL AND substr(name, 1, 7) <> 'sqlite_'
+        ORDER BY type COLLATE BINARY, name COLLATE BINARY
+    """).fetchall()
+    encoded = json.dumps(rows, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--candidates", action="store_true", help="include both candidate migrations")
+    args = parser.parse_args()
+    files = MIGRATIONS if args.candidates else MIGRATIONS[:2]
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("PRAGMA foreign_keys=ON")
+        for name in files:
+            connection.executescript((ROOT / "docs" / "schema-reference" / name).read_text())
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise RuntimeError("foreign key check failed")
+        result = {
+            "algorithm": "sqlite-schema-json-v1-sha256",
+            "files": list(files),
+            "sqlite_version": sqlite3.sqlite_version,
+            "schema_sha256": fingerprint(connection),
+        }
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

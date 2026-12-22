@@ -7,7 +7,9 @@ SHA-256 of these exact SQL files:
 - `0001_books.sql`: `0d3057231d31deb6039ac31c6bb1656858a97786fba0084a3edd2d8c817a9e7f`
 - `0002_expenses.sql`: `e6c4f7b55e19f39b578deeb58844a3925b14438143fdf2acbd6a8f2af17d80b7`
 
-These are file fingerprints, not a canonical fingerprint of the resulting SQLite schema. A smoke check on SQLite 3.53.4 applied both files, posted a balanced two-line journal, rejected a direct update to a posted line, and passed `foreign_key_check` and `integrity_check`. This is not a full equivalence or security test.
+These are file fingerprints. To fingerprint the resulting reference schema, run `python3 -B tools/fingerprint_schema_reference.py`; add `--candidates` to include both candidate files. The `sqlite-schema-json-v1-sha256` algorithm selects `(type, name, tbl_name, sql)` for explicit `sqlite_schema` objects, excluding names beginning `sqlite_` and rows with null SQL, sorts by type and name with binary collation, serializes the rows as compact ASCII JSON with escaped non-ASCII, then hashes those bytes. SQLite version and applied filenames are reported separately. This fingerprints stored schema text, not data, connection settings, or semantic equivalence; compare only under an agreed SQLite version and algorithm. On SQLite 3.53.4, the reference pair yields `a6296141c9304619db9aa039103d78163dbf4ac0374328892136aa30833662d5`; including both candidates yields `e2aa8faafc53c07628546d199240d5db3b7275f404949a8cbbf08ccb96684238`. Neither is an OpenDynamics schema fingerprint.
+
+A smoke check on SQLite 3.53.4 applied both reference files, posted a balanced two-line journal, rejected a direct update to a posted line, and passed `foreign_key_check` and `integrity_check`. This is not a full equivalence or security test.
 
 Run `python3 -m unittest discover -s tests -v` from the repository root for repeatable direct-SQL checks of large integer amounts, rollback on invalid balance, deferred references, company isolation, history immutability, account archival and reversals. These exercise the reference SQL using Python's SQLite library; they do not test a TypeScript port or replace the required full predecessor conformance suite.
 

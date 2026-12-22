@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from tools.fingerprint_schema_reference import fingerprint
 
 SCHEMA = Path(__file__).resolve().parents[1] / "docs" / "schema-reference"
 
@@ -49,6 +50,14 @@ class SchemaReferenceTest(unittest.TestCase):
                 self.db.execute(sql)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_schema_fingerprint_ignores_data_and_detects_schema_changes(self):
+        before = fingerprint(self.db)
+        with self.db:
+            self.db.execute("INSERT INTO company VALUES ('more', 'More', 'SGD', 2)")
+        self.assertEqual(fingerprint(self.db), before)
+        self.db.execute("CREATE TABLE example (id INTEGER PRIMARY KEY) STRICT")
+        self.assertNotEqual(fingerprint(self.db), before)
 
     def test_unbalanced_or_mismatched_base_rolls_back(self):
         for kwargs in ({"credit": 99}, {"credit_base": 99}):
