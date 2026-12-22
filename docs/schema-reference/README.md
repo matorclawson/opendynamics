@@ -9,4 +9,6 @@ SHA-256 of these exact SQL files:
 
 These are file fingerprints, not a canonical fingerprint of the resulting SQLite schema. A smoke check on SQLite 3.53.4 applied both files, posted a balanced two-line journal, rejected a direct update to a posted line, and passed `foreign_key_check` and `integrity_check`. This is not a full equivalence or security test.
 
+Run `python3 -m unittest discover -s tests -v` from the repository root for repeatable direct-SQL checks of large integer amounts, rollback on invalid balance, deferred references, company isolation, history immutability, account archival and reversals. These exercise the reference SQL using Python's SQLite library; they do not test a TypeScript port or replace the required full predecessor conformance suite.
+
 The reference stores expense bytes in SQLite and has none of the proposed bank revision, allocation, period lock, outbox, or vault tables. Its expense triggers do not implement all credit and reversal invariants stated in the architecture; service logic and the full predecessor tests must also be studied. Implement and test the complete OpenDynamics schema, migration versioning, fingerprint and direct-SQL protections before treating the M0 gate as met.

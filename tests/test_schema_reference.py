@@ -1,0 +1,94 @@
+"""Behavioral checks for the preserved predecessor SQL, not the M0 schema."""
+import sqlite3
+import unittest
+from pathlib import Path
+
+SCHEMA = Path(__file__).resolve().parents[1] / "docs" / "schema-reference"
+
+
+class SchemaReferenceTest(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        for name in ("0001_books.sql", "0002_expenses.sql"):
+            self.db.executescript((SCHEMA / name).read_text())
+        self.db.executemany("INSERT INTO company VALUES (?, ?, ?, ?)", [
+            ("c", "Company", "SGD", 2), ("other", "Other", "SGD", 2),
+        ])
+        self.db.executemany("INSERT INTO account VALUES (?, ?, ?, ?, ?, ?)", [
+            ("c", "cash", "100", "Cash", "asset", None),
+            ("c", "income", "200", "Income", "income", None),
+            ("other", "foreign", "100", "Cash", "asset", None),
+        ])
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+
+    def post(self, entry="j", sequence=1, debit=100, credit=100,
+             debit_base=None, credit_base=None, account="cash", reverses=None,
+             date="2026-12-22", flip=False):
+        debit_base = debit if debit_base is None else debit_base
+        credit_base = credit if credit_base is None else credit_base
+        lines = [
+            ("c", entry, 1, account, "SGD", 2, "credit" if flip else "debit", debit, debit_base),
+            ("c", entry, 2, "income", "SGD", 2, "debit" if flip else "credit", credit, credit_base),
+        ]
+        self.db.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", lines)
+        self.db.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        ("c", entry, entry, "a" * 64, date, "Entry", "2026-12-22T00:00:00Z",
+                         sequence, reverses, "SGD", 2, "SGD", 2, None))
+
+    def test_balanced_large_integer_and_immutable_history(self):
+        with self.db:
+            self.post(debit=2**53 + 1, credit=2**53 + 1)
+        for sql in ("UPDATE journal_line SET amount=1", "DELETE FROM journal_entry",
+                    "INSERT OR REPLACE INTO journal_line SELECT * FROM journal_line"):
+            with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(sql)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_unbalanced_or_mismatched_base_rolls_back(self):
+        for kwargs in ({"credit": 99}, {"credit_base": 99}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(sqlite3.IntegrityError):
+                with self.db:
+                    self.post(**kwargs)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM journal_line").fetchone()[0], 0)
+
+    def test_deferred_header_and_company_scope_are_enforced(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.db.execute("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                ("c", "missing", 1, "cash", "SGD", 2, "debit", 1, 1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.post(account="foreign")
+
+    def test_reversal_must_oppose_original_and_cannot_repeat(self):
+        with self.db:
+            self.post()
+        for kwargs in ({"flip": False}, {"flip": True, "date": "2026-12-21"}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(sqlite3.IntegrityError):
+                with self.db:
+                    self.post(entry="r", sequence=2, reverses="j", **kwargs)
+        with self.db:
+            self.post(entry="r", sequence=2, reverses="j", flip=True)
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.post(entry="r2", sequence=3, reverses="j", flip=True)
+
+    def test_account_archive_blocks_new_post_but_allows_reversal(self):
+        with self.db:
+            self.post()
+            self.db.execute("UPDATE account SET archived_at=? WHERE company_id='c' AND id='cash'",
+                            ("2026-12-22T00:00:00.000000+00:00",))
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.post(entry="new", sequence=2)
+        with self.db:
+            self.post(entry="r", sequence=2, reverses="j", flip=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
