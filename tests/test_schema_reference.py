@@ -330,6 +330,55 @@ class SchemaReferenceTest(unittest.TestCase):
                          ("blob/ref", "delivered", "receipt"))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_candidate_migration_failure_rolls_back_and_retries(self):
+        baseline = fingerprint(self.db)
+        migration = (SCHEMA / "0004_candidate_period_lock.sql").read_text()
+        with self.assertRaises(sqlite3.OperationalError):
+            self.db.executescript("BEGIN IMMEDIATE;\n" + migration + "\nINSERT INTO missing_table VALUES (1);")
+        self.assertTrue(self.db.in_transaction)
+        self.db.rollback()
+        self.assertEqual(fingerprint(self.db), baseline)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM company").fetchone()[0], 2)
+        self.db.executescript("BEGIN IMMEDIATE;\n" + migration + "\nCOMMIT;")
+        self.assertNotEqual(fingerprint(self.db), baseline)
+        self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_wal_online_backup_restores_committed_state_and_schema(self):
+        self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
+        with self.db:
+            self.post()
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "source.sqlite")
+            backup_path = str(Path(directory) / "backup.sqlite")
+            writer = sqlite3.connect(path)
+            reader = sqlite3.connect(path)
+            restored = sqlite3.connect(backup_path)
+            try:
+                self.db.backup(writer)
+                self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+                for connection in (writer, reader, restored):
+                    connection.execute("PRAGMA foreign_keys=ON")
+                with writer:
+                    writer.execute("INSERT INTO company VALUES ('committed', 'Committed', 'SGD', 2)")
+                writer.execute("BEGIN IMMEDIATE")
+                writer.execute("INSERT INTO company VALUES ('uncommitted', 'Pending', 'SGD', 2)")
+                # A separate reader's online backup sees committed WAL state only.
+                reader.backup(restored)
+                writer.rollback()
+                restored.close()
+                restored = sqlite3.connect(backup_path)
+                restored.execute("PRAGMA foreign_keys=ON")
+                self.assertEqual(fingerprint(restored), fingerprint(self.db))
+                self.assertEqual(restored.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 1)
+                self.assertEqual(restored.execute("SELECT count(*) FROM company WHERE id='committed'").fetchone()[0], 1)
+                self.assertEqual(restored.execute("SELECT count(*) FROM company WHERE id='uncommitted'").fetchone()[0], 0)
+                self.assertEqual(restored.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(restored.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            finally:
+                writer.close()
+                reader.close()
+                restored.close()
+
 
 if __name__ == "__main__":
     unittest.main()
