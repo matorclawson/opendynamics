@@ -379,6 +379,39 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM bank_transaction_revision").fetchone()[0], 0)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_candidate_bank_revision_process_exit_before_and_after_commit(self):
+        self.db.executescript((SCHEMA / "0006_candidate_bank_revisions.sql").read_text())
+        child = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute('PRAGMA foreign_keys=ON')
+db.execute('BEGIN IMMEDIATE')
+db.execute('INSERT INTO bank_leg VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+           ('c', 'provider', 'production', 'txn', 'a'*64, 'leg', 'acct', 10, 'SGD', 2, None, None, 'payment'))
+if sys.argv[2] == 'commit':
+    db.execute('INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+               ('c', 'provider', 'production', 'txn', 'a'*64, 'ref', 'complete', None, None, '2026-12-22T00:00:00Z', 1))
+    db.commit()
+os._exit(23)
+"""
+        for mode in ("delete", "wal"):
+            for boundary in ("staged", "commit"):
+                with self.subTest(mode=mode, boundary=boundary), tempfile.TemporaryDirectory() as directory:
+                    path = str(Path(directory) / "source.sqlite")
+                    with closing(sqlite3.connect(path)) as initial:
+                        self.db.backup(initial)
+                        self.assertEqual(initial.execute(f"PRAGMA journal_mode={mode}").fetchone()[0], mode)
+                    result = subprocess.run([sys.executable, "-B", "-c", child, path, boundary],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 23, result.stderr)
+                    with closing(sqlite3.connect(path)) as reopened:
+                        reopened.execute("PRAGMA foreign_keys=ON")
+                        expected = 1 if boundary == "commit" else 0
+                        self.assertEqual(reopened.execute("SELECT count(*) FROM bank_leg").fetchone()[0], expected)
+                        self.assertEqual(reopened.execute("SELECT count(*) FROM bank_transaction_revision").fetchone()[0], expected)
+                        self.assertEqual(reopened.execute("PRAGMA foreign_key_check").fetchall(), [])
+                        self.assertEqual(reopened.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
     def test_candidate_migration_failure_rolls_back_and_retries(self):
         baseline = fingerprint(self.db)
         migration = (SCHEMA / "0004_candidate_period_lock.sql").read_text()
