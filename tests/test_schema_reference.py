@@ -206,6 +206,60 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT version FROM expense_posting").fetchone()[0], 2)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_candidate_expense_intent_atomically_links_posting(self):
+        for migration in ("0007_candidate_latest_extraction.sql", "0008_candidate_expense_atomic_link.sql"):
+            self.db.executescript((SCHEMA / migration).read_text())
+        with self.db:
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+        intent = ("c", "j", "doc", "a" * 64, 1, "invoice", "vendor", "number", None)
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.db.execute("INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", intent)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM expense_post_intent").fetchone()[0], 0)
+        with self.db:
+            self.db.execute("INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", intent)
+            self.post()
+        self.assertEqual(self.db.execute("SELECT document_id,entry_id FROM expense_posting").fetchall(), [("doc", "j")])
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM expense_post_intent")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_candidate_expense_intent_rejects_stale_review_without_partial_journal(self):
+        for migration in ("0007_candidate_latest_extraction.sql", "0008_candidate_expense_atomic_link.sql"):
+            self.db.executescript((SCHEMA / migration).read_text())
+        with self.db:
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',2,'{}','later')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.db.execute("INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                ("c", "j", "doc", "a" * 64, 1, "invoice", "vendor", "number", None))
+                self.post()
+        for table in ("expense_post_intent", "journal_entry", "journal_line", "expense_posting"):
+            self.assertEqual(self.db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+
+    def test_candidate_expense_link_cannot_attach_to_preexisting_journal(self):
+        for migration in ("0007_candidate_latest_extraction.sql", "0008_candidate_expense_atomic_link.sql"):
+            self.db.executescript((SCHEMA / migration).read_text())
+        with self.db:
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.post()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, 1, "j", "invoice", "vendor", "number", None))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "j", "doc", "a" * 64, 1, "invoice", "vendor", "number", None))
+
     def test_candidate_period_locks_block_posts_and_reversals(self):
         self.db.execute("PRAGMA recursive_triggers=OFF")
         self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
