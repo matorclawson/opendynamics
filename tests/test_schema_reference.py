@@ -1,7 +1,10 @@
 """Behavioral checks for the preserved predecessor SQL, not the M0 schema."""
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from tools.fingerprint_schema_reference import fingerprint
 
@@ -342,6 +345,33 @@ class SchemaReferenceTest(unittest.TestCase):
         self.db.executescript("BEGIN IMMEDIATE;\n" + migration + "\nCOMMIT;")
         self.assertNotEqual(fingerprint(self.db), baseline)
         self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_process_exit_mid_migration_preserves_old_schema(self):
+        baseline = fingerprint(self.db)
+        migration = str(SCHEMA / "0004_candidate_period_lock.sql")
+        child = """
+import os, sqlite3, sys
+from pathlib import Path
+db = sqlite3.connect(sys.argv[1])
+db.execute('PRAGMA foreign_keys=ON')
+db.executescript('BEGIN IMMEDIATE;\\n' + Path(sys.argv[2]).read_text())
+os._exit(23)
+"""
+        for mode in ("delete", "wal"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                path = str(Path(directory) / "source.sqlite")
+                with closing(sqlite3.connect(path)) as initial:
+                    self.db.backup(initial)
+                    self.assertEqual(initial.execute(f"PRAGMA journal_mode={mode}").fetchone()[0], mode)
+                result = subprocess.run([sys.executable, "-B", "-c", child, path, migration],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 23, result.stderr)
+                with closing(sqlite3.connect(path)) as reopened:
+                    reopened.execute("PRAGMA foreign_keys=ON")
+                    self.assertEqual(fingerprint(reopened), baseline)
+                    self.assertEqual(reopened.execute("SELECT count(*) FROM company").fetchone()[0], 2)
+                    self.assertEqual(reopened.execute("PRAGMA foreign_key_check").fetchall(), [])
+                    self.assertEqual(reopened.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
     def test_wal_online_backup_restores_committed_state_and_schema(self):
         self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
