@@ -89,6 +89,20 @@ class SchemaReferenceTest(unittest.TestCase):
         with self.db:
             self.post(entry="r", sequence=2, reverses="j", flip=True)
 
+    def test_reference_expense_replace_bypasses_immutability(self):
+        # Characterize a predecessor defect, not desired OpenDynamics behavior.
+        # SQLite normally suppresses REPLACE's implicit DELETE triggers unless
+        # recursive_triggers is enabled on the connection.
+        self.db.execute("PRAGMA recursive_triggers=OFF")
+        with self.db:
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"old", "now"))
+            self.db.execute("INSERT OR REPLACE INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "b" * 64, "application/pdf", b"new", "later"))
+        self.assertEqual(self.db.execute(
+            "SELECT sha256, content FROM expense_document WHERE company_id='c' AND id='doc'"
+        ).fetchone(), ("b" * 64, b"new"))
+
 
 if __name__ == "__main__":
     unittest.main()

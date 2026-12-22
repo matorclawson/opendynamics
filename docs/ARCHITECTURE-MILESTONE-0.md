@@ -18,6 +18,8 @@ One database per installation, all financial rows company-scoped. Enable foreign
 
 The [executable predecessor migration reference](schema-reference/README.md) captures those two migrations at the preserved source head, including their generated triggers. It is a baseline for comparison, not the OpenDynamics migration or a complete implementation of the requirements below. In particular, the predecessor's expense SQL does not itself enforce all credit-balance and reversal rules; those require explicit database and transaction design and bypass tests in the new implementation.
 
+The reference also reproduces a direct-SQL immutability bypass: with `recursive_triggers=OFF`, `INSERT OR REPLACE` can replace an unreferenced expense document without firing its delete trigger. Enabling foreign keys does not prevent that case. The new schema must reject replacement conflicts for all immutable rows and unique keys without relying solely on connection-local recursive-trigger settings; test both `INSERT OR REPLACE` and `UPDATE OR REPLACE`, referenced and unreferenced rows, and unchanged history after rejection.
+
 Required logical schema follows. PK and U are exact primary and unique keys. FKs are company-scoped. M0 must deliver exact executable versioned DDL, including all referenced triggers, and its schema fingerprint before acceptance. The proposed new tables below are requirements, not claims that zeoerp implements them.
 
 | Table | Columns and constraints |
