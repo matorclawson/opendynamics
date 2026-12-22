@@ -42,6 +42,22 @@ Required logical schema follows. PK and U are exact primary and unique keys. FKs
 
 Enforce dates, hashes, scope, review authority, balance and allocation totals in transaction/trigger boundaries. Use explicit rational rates and rounding modes, no SQLite floating point including aggregates. Tax tables, report semantics, rules and migrations need reviewed, versioned executable DDL. Canonical receipt contracts and evidence fixtures in tests/receipt_bundle remain required, not replaced by a simplified document schema.
 
+### Credit and reversal transition contract
+
+The preserved `expense_balance.py` computes these rules in service code, not in `0002_expenses.py`; copying its tables and triggers alone does not preserve them. For the predecessor's two-line expense postings, the root invoice and each linked credit have one positive transaction-currency amount. Follow each root's same-company chain of direct reversals: the root is active at even reversal depth and inactive at odd depth. A chain cannot branch, and a reversal must exactly oppose its immediate parent. The invoice family consists of the invoice and all credits linked to it; its active credit total is the sum of active credit root amounts. Compare exact integer amounts in the same currency and scale with checked aggregation. Do not generalize the predecessor's use of journal line 1 to split or tax-bearing entries without a separately defined allocation model.
+
+Under one serialized write transaction, resolve the whole invoice family, establish each chain's active state and latest accounting date, then validate and insert the event and its evidence link atomically. A new event's accounting date must be at least the latest event date across the family. The family state after every accepted event must obey the following; a failed check rolls back all journal lines, headers and evidence links:
+
+| Event | Required precondition and resulting state |
+| --- | --- |
+| New credit | Invoice is active; credit identifies that invoice and matches its company, vendor, currency, scale and account pair; current active total plus credit amount is at most invoice amount. |
+| Reverse active credit | The exact opposite entry makes that credit inactive and reduces the active total by its root amount. |
+| Reverse inactive credit's latest reversal | Invoice is active and active total plus that credit's root amount is at most invoice amount; the credit becomes active. |
+| Reverse active invoice | No credit is active; the invoice becomes inactive. |
+| Reverse inactive invoice's latest reversal | Invoice becomes active; the family must still satisfy the credit limit. |
+
+For example, a 100-unit invoice with active credits of 40 and 60 has no available balance. Reversing the 60-unit credit permits a new 30-unit credit, but then reactivating the 60-unit credit must fail because 40 + 30 + 60 exceeds 100. Reversing the invoice also fails until both active credits are reversed. The same conditions apply to direct SQL, not just application calls: define an executable transaction/trigger protocol that cannot leave a valid-looking partial posting or bypass the family check via a generic journal reversal. Explicitly test concurrent credits competing for the remaining balance, backdated events across different credit chains, reversal of reversals, cross-company links, overflow, replay and crash rollback. No M0 equivalence claim is valid until these bypass and concurrency tests pass against the actual new schema.
+
 ## Vault and stream boundary
 
 Public npm registry returned HTTP 404 for unscoped dostoevsky on 2026-12-22. The proposal's vault.compartment and Vault::stream interfaces, binaries, licensing, encryption, search latency and RAM claims are unverified. M0 must resolve the real package/version, artifact and TypeScript API with its owner and run an install and round-trip spike on supported platforms. Define an internal adapter with putOriginal(entity, hash, bytes), getOriginal(entity, hash), index(entity, document, revision, text), search(entity, query), append(eventId, payload) and readReceipt(eventId). These are OpenDynamics interfaces, not asserted Dostoevsky methods. SQLite remains financial authority. Specify isolation, key ownership/rotation/recovery, metadata leakage, backup/restore, ordering, idempotency and corruption behavior before adoption.
