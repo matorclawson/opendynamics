@@ -165,6 +165,44 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(amounts, [("credit", 150), ("invoice", 100)])
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_candidate_period_locks_block_posts_and_reversals(self):
+        self.db.execute("PRAGMA recursive_triggers=OFF")
+        self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
+        with self.db:
+            self.post(date="2026-11-30")
+            self.db.execute("INSERT INTO period_lock VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "2026-12-01", "2026-12-31", "v1", "2027-01-01T00:00:00Z", "actor", "closed"))
+            self.db.execute("INSERT INTO period_lock VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            ("other", "2027-01-01", "2027-01-31", "v1", "2027-02-01T00:00:00Z", "actor", "closed"))
+        for day in ("2026-12-01", "2026-12-22", "2026-12-31"):
+            with self.subTest(day=day), self.assertRaises(sqlite3.IntegrityError):
+                with self.db:
+                    self.post(entry="r", sequence=2, reverses="j", flip=True, date=day)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM journal_line WHERE entry_id='r'").fetchone()[0], 0)
+        with self.db:
+            self.post(entry="r", sequence=2, reverses="j", flip=True, date="2027-01-01")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_candidate_period_locks_reject_overlap_and_mutation(self):
+        self.db.execute("PRAGMA recursive_triggers=OFF")
+        self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
+        with self.db:
+            self.db.execute("INSERT INTO period_lock VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "2026-12-01", "2026-12-31", "v1", "2027-01-01T00:00:00Z", "actor", "closed"))
+        for start, end in (("2026-11-01", "2026-12-01"), ("2026-12-31", "2027-01-31"),
+                           ("2026-12-01", "2026-12-31"), ("2026-02-30", "2026-03-03")):
+            with self.subTest(start=start, end=end), self.assertRaises(sqlite3.IntegrityError):
+                with self.db:
+                    self.db.execute("INSERT OR REPLACE INTO period_lock VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                    ("c", start, end, "v1", "2027-01-01T00:00:00Z", "actor", "closed"))
+        for sql in ("UPDATE period_lock SET reason='changed'", "DELETE FROM period_lock"):
+            with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(sql)
+        with self.db:
+            self.db.execute("INSERT INTO period_lock VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "2027-01-01", "2027-01-31", "v1", "2027-02-01T00:00:00Z", "actor", "closed"))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM period_lock WHERE company_id='c'").fetchone()[0], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
