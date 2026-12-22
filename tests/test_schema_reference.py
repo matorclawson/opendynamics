@@ -251,6 +251,46 @@ class SchemaReferenceTest(unittest.TestCase):
                 first.close()
                 second.close()
 
+    def test_candidate_period_lock_wal_stale_snapshot_requires_retry(self):
+        self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "books.sqlite")
+            reader = sqlite3.connect(path, timeout=0)
+            closer = sqlite3.connect(path, timeout=0)
+            try:
+                self.db.backup(reader)
+                self.assertEqual(reader.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+                for connection in (reader, closer):
+                    connection.execute("PRAGMA foreign_keys=ON")
+                reader.execute("BEGIN")
+                self.assertEqual(reader.execute("SELECT count(*) FROM period_lock").fetchone()[0], 0)
+                closer.execute("BEGIN IMMEDIATE")
+                closer.execute("INSERT INTO period_lock VALUES (?, ?, ?, ?, ?, ?, ?)",
+                               ("c", "2026-12-01", "2026-12-31", "v1", "2027-01-01T00:00:00Z", "actor", "closed"))
+                closer.commit()
+                # The old read snapshot cannot be promoted into a writer after the close.
+                with self.assertRaises(sqlite3.OperationalError) as stale:
+                    reader.execute("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   ("c", "j", 1, "cash", "SGD", 2, "debit", 100, 100))
+                self.assertEqual(stale.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY_SNAPSHOT)
+                reader.rollback()
+                # A fresh write transaction observes the lock and cannot post.
+                reader.execute("BEGIN IMMEDIATE")
+                reader.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                    ("c", "j", 1, "cash", "SGD", 2, "debit", 100, 100),
+                    ("c", "j", 2, "income", "SGD", 2, "credit", 100, 100),
+                ])
+                with self.assertRaises(sqlite3.IntegrityError):
+                    reader.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   ("c", "j", "j", "a" * 64, "2026-12-22", "Entry", "2026-12-22T00:00:00Z",
+                                    1, None, "SGD", 2, "SGD", 2, None))
+                reader.rollback()
+                self.assertEqual(reader.execute("SELECT count(*) FROM journal_line").fetchone()[0], 0)
+                self.assertEqual(reader.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                reader.close()
+                closer.close()
+
 
 if __name__ == "__main__":
     unittest.main()
