@@ -49,3 +49,40 @@ test('schema alone does not verify page bounds, calendar dates, or arithmetic', 
   value.documents[0].fields.tax_minor = field('1');
   assert.equal(validate(value), true, JSON.stringify(validate.errors));
 });
+
+const { validateCandidate } = require('./semantic.cjs');
+const sources = () => new Map([['doc-1', { sha256: 'a'.repeat(64), pages: ['Example SGD 10.00'] }]]);
+const policy = () => new Map([['SGD', 2]]);
+
+test('semantic candidate accepts matching source, evidence, and currency policy', () => {
+  assert.deepEqual(validateCandidate(valid(), sources(), policy()), { ok: true, errors: [], needsVisual: [] });
+});
+
+const semanticFailures = [
+  ['wrong hash', (d) => { d.documents[0].input_sha256 = 'b'.repeat(64); }, 'source_mismatch'],
+  ['duplicate document', (d) => { d.documents.push(structuredClone(d.documents[0])); }, 'unexpected_or_duplicate_document'],
+  ['extra document', (d) => { d.documents[0].document_id = 'unknown'; }, 'unexpected_or_duplicate_document'],
+  ['wrong page count', (d) => { d.documents[0].page_count = 2; }, 'source_mismatch'],
+  ['page out of range', (d) => { d.documents[0].fields.gross_minor.evidence[0].page = 2; }, 'page_out_of_range'],
+  ['unsupported quote', (d) => { d.documents[0].fields.gross_minor.evidence[0].quote = 'not in page'; }, 'quote_not_found'],
+  ['invalid calendar date', (d) => { d.documents[0].fields.issue_date = field('2026-02-30'); }, 'invalid_date'],
+  ['wrong scale', (d) => { d.documents[0].currency_scale = 3; }, 'currency_policy_mismatch'],
+  ['missing currency', (d) => { d.documents[0].fields.currency = empty(); }, 'unresolved_money_unit'],
+  ['amount overflow', (d) => { d.documents[0].fields.gross_minor = field('9223372036854775808'); }, 'amount_overflow'],
+  ['incorrect arithmetic', (d) => { d.documents[0].fields.net_minor = field('200'); d.documents[0].fields.tax_minor = field('100'); }, 'amount_mismatch'],
+];
+for (const [label, mutate, code] of semanticFailures) {
+  test(`semantic candidate rejects ${label}`, () => {
+    const value = valid();
+    mutate(value);
+    const result = validateCandidate(value, sources(), policy());
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.includes(code), JSON.stringify(result));
+  });
+}
+
+test('image-only page remains marked for visual review', () => {
+  const expected = sources();
+  expected.get('doc-1').pages = [null];
+  assert.deepEqual(validateCandidate(valid(), expected, policy()), { ok: true, errors: [], needsVisual: ['doc-1'] });
+});
