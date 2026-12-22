@@ -16,6 +16,8 @@ Status: adversarial milestone contract, 2026-12-22. Reference: preserved zeoerp 
 
 One database per installation, all financial rows company-scoped. Enable foreign_keys on every connection, WAL, busy timeout, application_id and user_version. Fail on unknown schema. Use versioned migrations, consistent backup and restore/reopen tests. BEGIN IMMEDIATE serializes posting, review/post, period locks and match allocations. Port all constraints and triggers of 0001_books.py and 0002_expenses.py, not just API validation.
 
+The [executable predecessor migration reference](schema-reference/README.md) captures those two migrations at the preserved source head, including their generated triggers. It is a baseline for comparison, not the OpenDynamics migration or a complete implementation of the requirements below. In particular, the predecessor's expense SQL does not itself enforce all credit-balance and reversal rules; those require explicit database and transaction design and bypass tests in the new implementation.
+
 Required logical schema follows. PK and U are exact primary and unique keys. FKs are company-scoped. M0 must deliver exact executable versioned DDL, including all referenced triggers, and its schema fingerprint before acceptance. The proposed new tables below are requirements, not claims that zeoerp implements them.
 
 | Table | Columns and constraints |
