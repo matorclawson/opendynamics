@@ -333,6 +333,31 @@ class SchemaReferenceTest(unittest.TestCase):
                          ("blob/ref", "delivered", "receipt"))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_candidate_bank_revisions_preserve_scope_and_history(self):
+        self.db.execute("PRAGMA recursive_triggers=OFF")
+        self.db.executescript((SCHEMA / "0006_candidate_bank_revisions.sql").read_text())
+        revision = ("c", "revolut", "sandbox", "t1", "a" * 64, "blob/one", "completed", None, None, "2026-12-22T00:00:00Z")
+        leg = ("c", "revolut", "sandbox", "t1", "a" * 64, "leg1", "account", -(2**53 + 1), "SGD", 2, None, None, "transfer")
+        with self.db:
+            self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", revision)
+            self.db.execute("INSERT INTO bank_leg VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", leg)
+            self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "revolut", "production", "t1", "a" * 64, "blob/two", "completed", None, None, "2026-12-22T00:00:00Z"))
+            self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "revolut", "sandbox", "t1", "b" * 64, "blob/three", "completed", None, None, "2026-12-22T00:00:00Z"))
+        for table in ("bank_transaction_revision", "bank_leg"):
+            for sql in (f"INSERT OR REPLACE INTO {table} SELECT * FROM {table} LIMIT 1",
+                        f"UPDATE OR REPLACE {table} SET company_id=company_id", f"DELETE FROM {table}"):
+                with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError):
+                    self.db.execute(sql)
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.db.execute("INSERT INTO bank_leg VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                ("other", *leg[1:]))
+        self.assertEqual(self.db.execute("SELECT amount_minor FROM bank_leg").fetchone()[0], -(2**53 + 1))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM bank_transaction_revision").fetchone()[0], 3)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_candidate_migration_failure_rolls_back_and_retries(self):
         baseline = fingerprint(self.db)
         migration = (SCHEMA / "0004_candidate_period_lock.sql").read_text()

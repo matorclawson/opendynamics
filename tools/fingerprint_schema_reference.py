@@ -13,6 +13,7 @@ MIGRATIONS = (
     "0003_candidate_expense_no_replace.sql",
     "0004_candidate_period_lock.sql",
     "0005_candidate_audit_outbox.sql",
+    "0006_candidate_bank_revisions.sql",
 )
 
 
