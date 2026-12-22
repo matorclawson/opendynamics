@@ -1,4 +1,5 @@
 """Behavioral checks for the preserved predecessor SQL, not the M0 schema."""
+import json
 import sqlite3
 import subprocess
 import sys
@@ -259,6 +260,41 @@ class SchemaReferenceTest(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             ("c", "j", "doc", "a" * 64, 1, "invoice", "vendor", "number", None))
+
+    def test_candidate_expense_journal_matches_reviewed_amount_and_accounts(self):
+        for migration in ("0007_candidate_latest_extraction.sql", "0008_candidate_expense_atomic_link.sql",
+                          "0009_candidate_expense_review_binding.sql"):
+            self.db.executescript((SCHEMA / migration).read_text())
+        review = {"extraction_version": 1, "kind": "invoice", "accounting_date": "2026-12-22",
+                  "currency": "SGD", "scale": 2, "valuation_note": None, "total": 100,
+                  "base_total": None, "expense_account": "expense", "counter_account": "cash"}
+        with self.db:
+            self.db.execute("INSERT INTO account VALUES ('c','expense','300','Expense','expense',NULL)")
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", 1, 1, json.dumps(review), "now"))
+
+        def post_reviewed(amount, first_account):
+            self.db.execute("INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "j", "doc", "a" * 64, 1, "invoice", "vendor", "number", None))
+            self.db.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                ("c", "j", 1, first_account, "SGD", 2, "debit", amount, amount),
+                ("c", "j", 2, "cash", "SGD", 2, "credit", amount, amount),
+            ])
+            self.db.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "j", "j", "b" * 64, "2026-12-22", "Entry", "2026-12-22T00:00:00Z",
+                             1, None, "SGD", 2, "SGD", 2, None))
+
+        for amount, account in ((101, "expense"), (100, "income")):
+            with self.subTest(amount=amount, account=account), self.assertRaises(sqlite3.IntegrityError):
+                with self.db:
+                    post_reviewed(amount, account)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 0)
+        with self.db:
+            post_reviewed(100, "expense")
+        self.assertEqual(self.db.execute("SELECT entry_id FROM expense_posting").fetchone()[0], "j")
 
     def test_candidate_period_locks_block_posts_and_reversals(self):
         self.db.execute("PRAGMA recursive_triggers=OFF")

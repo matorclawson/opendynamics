@@ -16,6 +16,7 @@ MIGRATIONS = (
     "0006_candidate_bank_revisions.sql",
     "0007_candidate_latest_extraction.sql",
     "0008_candidate_expense_atomic_link.sql",
+    "0009_candidate_expense_review_binding.sql",
 )
 
 
