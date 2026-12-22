@@ -178,6 +178,34 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(amounts, [("credit", 150), ("invoice", 100)])
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_candidate_rejects_posting_a_review_of_stale_extraction(self):
+        with self.db:
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',2,'{}','later')")
+        posting = ("c", "doc", "a" * 64, 1, "j", "invoice", "vendor", "number", None)
+        # The unmodified predecessor accepts this stale review via direct SQL.
+        self.db.execute("BEGIN IMMEDIATE")
+        self.post()
+        self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", posting)
+        self.db.rollback()
+        self.db.executescript((SCHEMA / "0007_candidate_latest_extraction.sql").read_text())
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.post()
+                self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", posting)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM journal_line").fetchone()[0], 0)
+        with self.db:
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',2,2,'{}','later')")
+            self.post()
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, 2, "j", "invoice", "vendor", "number", None))
+        self.assertEqual(self.db.execute("SELECT version FROM expense_posting").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_candidate_period_locks_block_posts_and_reversals(self):
         self.db.execute("PRAGMA recursive_triggers=OFF")
         self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
