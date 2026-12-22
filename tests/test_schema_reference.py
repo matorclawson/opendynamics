@@ -1,5 +1,6 @@
 """Behavioral checks for the preserved predecessor SQL, not the M0 schema."""
 import sqlite3
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -202,6 +203,53 @@ class SchemaReferenceTest(unittest.TestCase):
             self.db.execute("INSERT INTO period_lock VALUES (?, ?, ?, ?, ?, ?, ?)",
                             ("c", "2027-01-01", "2027-01-31", "v1", "2027-02-01T00:00:00Z", "actor", "closed"))
         self.assertEqual(self.db.execute("SELECT count(*) FROM period_lock WHERE company_id='c'").fetchone()[0], 2)
+
+    def test_candidate_period_lock_serializes_competing_writers(self):
+        self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "books.sqlite")
+            first = sqlite3.connect(path, timeout=0)
+            second = sqlite3.connect(path, timeout=0)
+            try:
+                self.db.backup(first)
+                for connection in (first, second):
+                    connection.execute("PRAGMA foreign_keys=ON")
+                # A posting holds the write lock until all lines and its header commit.
+                first.execute("BEGIN IMMEDIATE")
+                first.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                    ("c", "j", 1, "cash", "SGD", 2, "debit", 100, 100),
+                    ("c", "j", 2, "income", "SGD", 2, "credit", 100, 100),
+                ])
+                with self.assertRaises(sqlite3.OperationalError) as locked:
+                    second.execute("BEGIN IMMEDIATE")
+                self.assertEqual(locked.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+                first.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                              ("c", "j", "j", "a" * 64, "2026-12-22", "Entry", "2026-12-22T00:00:00Z",
+                               1, None, "SGD", 2, "SGD", 2, None))
+                first.commit()
+                second.execute("BEGIN IMMEDIATE")
+                second.execute("INSERT INTO period_lock VALUES (?, ?, ?, ?, ?, ?, ?)",
+                               ("c", "2026-12-01", "2026-12-31", "v1", "2027-01-01T00:00:00Z", "actor", "closed"))
+                # A lock held by the closing transaction excludes another writer.
+                with self.assertRaises(sqlite3.OperationalError) as locked:
+                    first.execute("BEGIN IMMEDIATE")
+                self.assertEqual(locked.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+                second.commit()
+                first.execute("BEGIN IMMEDIATE")
+                first.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                    ("c", "r", 1, "cash", "SGD", 2, "credit", 100, 100),
+                    ("c", "r", 2, "income", "SGD", 2, "debit", 100, 100),
+                ])
+                with self.assertRaises(sqlite3.IntegrityError):
+                    first.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                  ("c", "r", "r", "b" * 64, "2026-12-23", "Reverse", "2026-12-23T00:00:00Z",
+                                   2, "j", "SGD", 2, "SGD", 2, None))
+                first.rollback()
+                self.assertEqual(first.execute("SELECT count(*) FROM journal_line WHERE entry_id='r'").fetchone()[0], 0)
+                self.assertEqual(first.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                first.close()
+                second.close()
 
 
 if __name__ == "__main__":
