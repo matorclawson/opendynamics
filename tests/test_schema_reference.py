@@ -366,6 +366,19 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM bank_transaction_revision").fetchone()[0], 3)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_candidate_bank_revision_incomplete_batch_rolls_back(self):
+        self.db.executescript((SCHEMA / "0006_candidate_bank_revisions.sql").read_text())
+        leg = ("c", "revolut", "production", "t1", "a" * 64, "leg1", "account", 100, "SGD", 2, None, None, "transfer")
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                self.db.execute("INSERT INTO bank_leg VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", leg)
+                self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                ("c", "revolut", "production", "t1", "a" * 64, "blob", "completed", None, None,
+                                 "2026-12-22T00:00:00Z", 2))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM bank_leg").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM bank_transaction_revision").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_candidate_migration_failure_rolls_back_and_retries(self):
         baseline = fingerprint(self.db)
         migration = (SCHEMA / "0004_candidate_period_lock.sql").read_text()
