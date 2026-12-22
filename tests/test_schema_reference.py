@@ -143,6 +143,28 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
+    def test_reference_accepts_credit_exceeding_invoice_via_direct_sql(self):
+        # Characterize the missing database-level family balance check.
+        with self.db:
+            self.post(entry="invoice", debit=100, credit=100)
+            self.post(entry="credit", sequence=2, debit=150, credit=150, flip=True)
+            for doc, digest in (("inv", "a" * 64), ("cr", "b" * 64)):
+                self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                                ("c", doc, digest, "application/pdf", b"original", "now"))
+                self.db.execute("INSERT INTO expense_extraction VALUES (?, ?, 1, '{}', 'now')", ("c", doc))
+                self.db.execute("INSERT INTO expense_review VALUES (?, ?, 1, 1, '{}', 'now')", ("c", doc))
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "inv", "a" * 64, 1, "invoice", "invoice", "vendor", "1", None))
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "cr", "b" * 64, 1, "credit", "credit", "vendor", "2", "inv"))
+        amounts = self.db.execute("""
+            SELECT p.kind, l.amount FROM expense_posting p
+            JOIN journal_line l ON l.company_id=p.company_id AND l.entry_id=p.entry_id AND l.number=1
+            ORDER BY p.kind
+        """).fetchall()
+        self.assertEqual(amounts, [("credit", 150), ("invoice", 100)])
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
