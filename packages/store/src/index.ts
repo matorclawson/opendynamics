@@ -66,19 +66,20 @@ export function migrate(db: DatabaseSync, dir: string = DIR): string[] {
     const hasMeta = (db.prepare("SELECT count(*) n FROM sqlite_schema WHERE type='table' AND name='schema_migration'").get() as { n: number }).n === 1;
     if (appId === APPLICATION_ID && !hasMeta) throw new Error("identified database is missing migration metadata");
     if (!hasMeta) db.exec(META_DDL);
-    const applied = db.prepare("SELECT name, sha256 FROM schema_migration ORDER BY seq").all() as { name: string; sha256: string }[];
+    const applied = db.prepare("SELECT seq, name, sha256 FROM schema_migration ORDER BY seq").all() as { seq: number; name: string; sha256: string }[];
     if (applied.length > known.length) throw new Error("database has migrations unknown to this build");
     applied.forEach((row, i) => {
       const k = known[i]!;
+      if (row.seq !== i + 1) throw new Error(`migration history ordinal mismatch: seq ${row.seq}, expected ${i + 1}`);
       if (row.name !== k.name) throw new Error(`migration history mismatch at ${i}: applied ${row.name}, expected ${k.name}`);
       if (row.sha256 !== k.sha) throw new Error(`migration ${k.name} changed after being applied`);
     });
     const actual = schemaFingerprint(db);
     if (actual !== expected[applied.length]) throw new Error("actual schema does not match the recorded migration history");
     const ran: string[] = [];
-    for (const k of known.slice(applied.length)) {
+    for (const [i, k] of known.slice(applied.length).entries()) {
       db.exec(k.sql);
-      db.prepare("INSERT INTO schema_migration (name, sha256) VALUES (?, ?)").run(k.name, k.sha);
+      db.prepare("INSERT INTO schema_migration (seq, name, sha256) VALUES (?, ?, ?)").run(applied.length + i + 1, k.name, k.sha);
       ran.push(k.name);
     }
     if (schemaFingerprint(db) !== expected[known.length]) throw new Error("post-migration schema does not match expected fingerprint");
