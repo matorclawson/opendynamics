@@ -23,8 +23,8 @@ def audit(connection):
 def _audit_snapshot(connection):
     connection.row_factory = sqlite3.Row
     postings = connection.execute('SELECT company_id,document_id,entry_id,kind,vendor_key,original_document_id FROM expense_posting').fetchall()
-    entries = connection.execute('SELECT company_id,id,sequence,reverses_id,accounting_date,currency,scale FROM journal_entry').fetchall()
-    lines = connection.execute('SELECT company_id,entry_id,number,account_id,amount FROM journal_line').fetchall()
+    entries = connection.execute('SELECT company_id,id,sequence,reverses_id,accounting_date,currency,scale,base_currency,base_scale,valuation_note FROM journal_entry').fetchall()
+    lines = connection.execute('SELECT company_id,entry_id,number,account_id,currency,scale,side,amount,base_amount FROM journal_line').fetchall()
     journals = {(x['company_id'], x['id']): x for x in entries}
     amounts = defaultdict(dict)
     children = defaultdict(list)
@@ -91,6 +91,19 @@ def _audit_snapshot(connection):
                     finding(company, doc, 'invalid_reversal_chain')
                     malformed = True
                     break
+                if previous_entry is not None:
+                    parent_lines = amounts[(company, previous_entry['id'])]
+                    reversal_lines = amounts[key]
+                    header_fields = ('currency', 'scale', 'base_currency', 'base_scale', 'valuation_note')
+                    line_fields = ('account_id', 'currency', 'scale', 'amount', 'base_amount')
+                    if (any(chain[field] != previous_entry[field] for field in header_fields)
+                        or set(parent_lines) != set(reversal_lines)
+                        or any(any(reversal_lines[n][field] != parent_lines[n][field] for field in line_fields)
+                               or reversal_lines[n]['side'] == parent_lines[n]['side']
+                               for n in parent_lines if n in reversal_lines)):
+                        finding(company, doc, 'invalid_reversal_content')
+                        malformed = True
+                        break
                 seen.add(chain['id'])
                 events.append((chain['sequence'], chain['accounting_date'], doc, p['kind'], root_lines[1]['amount']))
                 previous_entry = chain
