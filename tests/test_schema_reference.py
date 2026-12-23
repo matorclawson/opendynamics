@@ -918,6 +918,15 @@ os._exit(23)
         self.assertEqual(audit(self.db), [])
         self.assertEqual(audit(self.db, verify_review_binding=True), [])
         self.db.execute("DROP TRIGGER expense_review_update")
+        original = self.db.execute("SELECT payload FROM expense_review WHERE document_id='inv'").fetchone()[0]
+        ambiguous = original.replace('"total": 100', '"total": 100, "total": 1')
+        self.assertNotEqual(ambiguous, original)
+        self.db.execute("UPDATE expense_review SET payload=? WHERE document_id='inv'", (ambiguous,))
+        ambiguous_findings = audit(self.db, verify_review_binding=True)
+        self.assertIn({'company_id': 'c', 'document_id': 'inv', 'code': 'review_duplicate_key'},
+                      ambiguous_findings)
+        self.assertNotIn('review_posting_mismatch', [item['code'] for item in ambiguous_findings])
+        self.db.execute("UPDATE expense_review SET payload=? WHERE document_id='inv'", (original,))
         self.db.execute("UPDATE expense_review SET payload=json_set(payload,'$.total',99) WHERE document_id='inv'")
         self.assertIn({'company_id': 'c', 'document_id': 'inv', 'code': 'review_posting_mismatch'},
                       audit(self.db, verify_review_binding=True))

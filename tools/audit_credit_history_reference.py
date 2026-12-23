@@ -106,6 +106,26 @@ def _audit_snapshot(connection, verify_evidence, verify_review_binding):
             scope['pending_documents'] += 1
 
     if verify_review_binding:
+        # Reject ambiguous JSON before SQLite JSON1 or another consumer can
+        # choose different values for duplicate keys. Do not log the payload.
+        def unique_object(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError('duplicate review key')
+                result[key] = value
+            return result
+
+        for row in connection.execute('''SELECT p.company_id,p.document_id,r.payload
+            FROM expense_posting AS p JOIN expense_review AS r
+            ON r.company_id=p.company_id AND r.document_id=p.document_id AND r.version=p.version'''):
+            try:
+                json.loads(row['payload'], object_pairs_hook=unique_object)
+            except json.JSONDecodeError as error:
+                raise sqlite3.DatabaseError('invalid review JSON') from error
+            except ValueError:
+                finding(row['company_id'], row['document_id'], 'review_duplicate_key')
+
         # Same narrow two-line model as candidate 0009; this checks stored
         # agreement, not authority or truth of the reviewed payload.
         mismatches = connection.execute('''SELECT p.company_id,p.document_id FROM expense_posting AS p
