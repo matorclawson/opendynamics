@@ -206,8 +206,9 @@ export class Books {
     try { legs = readRevolutCsv(bytes); } catch (e) { throw new UserError((e as Error).message); }
     const sha = createHash("sha256").update(bytes).digest("hex");
     return this.tx(() => {
-      if (this.one("SELECT 1 FROM bank_import WHERE company_id = ? AND sha256 = ?", this.company, sha)) return { added: 0, unchanged: legs.length };
-      this.run("INSERT INTO bank_import VALUES (?,?,?,?)", this.company, sha, bytes, new Date().toISOString());
+      // A file seen before still has its rows checked: it may now be older than what is stored.
+      if (!this.one("SELECT 1 FROM bank_import WHERE company_id = ? AND sha256 = ?", this.company, sha))
+        this.run("INSERT INTO bank_import VALUES (?,?,?,?)", this.company, sha, bytes, new Date().toISOString());
       let added = 0;
       for (const l of legs) {
         const key = [this.company, l.upstreamId, l.currency] as const;

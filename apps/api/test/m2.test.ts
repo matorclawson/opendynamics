@@ -95,7 +95,10 @@ test("a change back to an earlier version is refused, and a changed row needs it
   assert.deepEqual([row.category, row.suggestion, row.changed, row.revision], [null, "software", true, 2]);
   assert.throws(() => t.books.categorize("a", "EUR", 1n, "software"), /outdated/);
   t.books.categorize("a", "EUR", 2n, "software");
-  // the same rows in a different file (so the whole-file check does not apply), plus a new one
+  // the exact first file again
+  assert.throws(() => t.books.importRevolut(a), /older version.*nothing was imported/);
+  assert.deepEqual(t.books.importRevolut(b), { added: 0, unchanged: 1 });
+  // the same rows in a different file, plus a new one
   const back = csv("n,2026-03-04,COMPLETED,new,-1.00,0,EUR", "a,2026-03-01,COMPLETED,Hetzner,-10.00,0,EUR");
   assert.throws(() => t.books.importRevolut(back), /older version.*nothing was imported/);
   row = t.books.bankTransactions()[0]!;
