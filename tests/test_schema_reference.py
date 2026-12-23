@@ -84,6 +84,27 @@ class SchemaReferenceTest(unittest.TestCase):
                             ("c", "doc", "a" * 64, 1, "split", "invoice", "vendor", "1", None))
         self.assertIn('missing_invoice_journal_or_lines', [item['code'] for item in audit(self.db)])
 
+    def test_credit_audit_reports_backdated_mismatched_credit(self):
+        # The predecessor SQL permits these links even though the service-level
+        # family rules require matching vendors and chronological events.
+        with self.db:
+            self.post(entry="invoice", date="2026-12-22")
+            self.post(entry="credit", sequence=2, debit=40, credit=40,
+                      date="2026-12-21", flip=True)
+            for doc, digest in (("inv", "a" * 64), ("cr", "b" * 64)):
+                self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                                ("c", doc, digest, "application/pdf", b"original", "now"))
+                self.db.execute("INSERT INTO expense_extraction VALUES (?, ?, 1, '{}', 'now')", ("c", doc))
+                self.db.execute("INSERT INTO expense_review VALUES (?, ?, 1, 1, '{}', 'now')", ("c", doc))
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "inv", "a" * 64, 1, "invoice", "invoice", "vendor", "1", None))
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "cr", "b" * 64, 1, "credit", "credit", "other-vendor", "2", "inv"))
+        findings = audit(self.db)
+        self.assertIn({'company_id': 'c', 'document_id': 'cr', 'code': 'credit_identity_mismatch'}, findings)
+        self.assertIn({'company_id': 'c', 'document_id': 'cr', 'code': 'family_event_backdated'}, findings)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")
