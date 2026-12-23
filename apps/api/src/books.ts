@@ -32,8 +32,9 @@ function sniff(b: Buffer): string | undefined {
   return undefined;
 }
 
-// Neutralize spreadsheet formulas in text that came from documents or people.
-const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
+// Neutralize spreadsheet formulas in text that came from documents or people. A plain signed amount as
+// written by formatAmount is a number, not a formula, and must stay one.
+const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) && !/^-\d+\.\d{2}$/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
 
 export class Books {
   private readonly db: DatabaseSync;

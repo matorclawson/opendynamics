@@ -46,6 +46,16 @@ test("pack holds period ledger, cumulative balance, linked originals, exceptions
   assert.match(files.get("trial-balance.csv")!.toString(), /"EUR","6100","Software & cloud","20.00"/);
   assert.match(files.get("unresolved.csv")!.toString(), new RegExp(`"document_not_posted","${loose}"`));
   assert.match(files.get("unresolved.csv")!.toString(), /"bank_outflow_uncategorized","z"/);
+  assert.match(files.get("trial-balance.csv")!.toString(), /"EUR","2000","Accounts payable","-20.00"/);
+  // reversal-only period: the net is a negative number, not text
+  const old = books.documents().find((d) => d.review?.number === "1")!;
+  books.reverse(old.id, "2027-01-05");
+  const later = unzip(books.accountantPack("2027-01-01", "2027-12-31"));
+  assert.match(later.get("expense-report.csv")!.toString(), /"ledger","EUR","6100 Software & cloud","-10.00"/);
+  for (const bad of ["-1+cmd", "-1.00+1", "=1", "-0001"]) {
+    books.importRevolut(Buffer.from(`ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n${bad},2027-02-02,COMPLETED,x,-1.00,0,EUR\n`));
+    assert.ok(books.accountantPack("2027-01-01", "2027-12-31").includes(`"'${bad}"`), `text stays neutralized: ${bad}`);
+  }
   writeFileSync(join(dir, "objects", sha(inside)), "tampered");
   assert.throws(() => books.accountantPack("2026-01-01", "2026-12-31"), /corrupt/);
   assert.throws(() => books.accountantPack("2026-02-30", "2026-12-31"), /real dates/);
