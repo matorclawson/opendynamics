@@ -284,6 +284,29 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_event_date'},
                       audit(self.db))
 
+    def test_credit_audit_can_gate_on_schema_fingerprint(self):
+        expected = fingerprint(self.db)
+        self.db.row_factory = sqlite3.Row
+        self.assertEqual(fingerprint(self.db), expected)
+        self.assertEqual(audit(self.db, expected), [])
+        self.assertIs(self.db.row_factory, sqlite3.Row)
+        self.db.row_factory = None
+        with self.assertRaisesRegex(sqlite3.DatabaseError, 'schema fingerprint mismatch'):
+            audit(self.db, '0' * 64)
+        self.assertFalse(self.db.in_transaction)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'books.sqlite'
+            with sqlite3.connect(path) as target:
+                self.db.backup(target)
+            script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
+            for digest, expected_code in ((expected, 0), ('0' * 64, 2), ('invalid', 2)):
+                result = subprocess.run([sys.executable, '-B', str(script), str(path),
+                                         '--expected-schema-sha256', digest],
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, expected_code, result.stderr)
+                if expected_code:
+                    self.assertEqual(result.stdout, '')
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")

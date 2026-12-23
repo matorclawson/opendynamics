@@ -6,16 +6,27 @@ import argparse
 from collections import defaultdict
 from datetime import date as CalendarDate
 import json
+import re
 from pathlib import Path
 import sqlite3
 import sys
 
+if __package__:
+    from .fingerprint_schema_reference import fingerprint
+else:
+    from fingerprint_schema_reference import fingerprint
 
-def audit(connection):
+
+def audit(connection, expected_schema_sha256=None):
     """Read one consistent SQLite snapshot without committing caller work."""
     original_factory = connection.row_factory
     connection.execute('SAVEPOINT credit_history_audit')
     try:
+        if expected_schema_sha256 is not None:
+            if not re.fullmatch(r'[0-9a-f]{64}', expected_schema_sha256):
+                raise ValueError('invalid expected schema fingerprint')
+            if fingerprint(connection) != expected_schema_sha256:
+                raise sqlite3.DatabaseError('schema fingerprint mismatch')
         return _audit_snapshot(connection)
     finally:
         connection.row_factory = original_factory
@@ -176,12 +187,13 @@ def _audit_snapshot(connection):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('database', type=Path)
+    parser.add_argument('--expected-schema-sha256', help='required sqlite-schema-json-v1-sha256 fingerprint')
     args = parser.parse_args()
     try:
         uri = args.database.resolve().as_uri() + '?mode=ro'
         with sqlite3.connect(uri, uri=True) as db:
-            findings = audit(db)
-    except (sqlite3.Error, OSError) as error:
+            findings = audit(db, args.expected_schema_sha256)
+    except (sqlite3.Error, OSError, ValueError) as error:
         print(f'credit history audit failed: {error}', file=sys.stderr)
         return 2
     print(json.dumps({'findings': findings}, indent=2))

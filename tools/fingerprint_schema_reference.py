@@ -24,11 +24,13 @@ MIGRATIONS = (
 
 def fingerprint(connection):
     """Hash sorted, explicit sqlite_schema objects using a documented JSON encoding."""
-    rows = connection.execute("""
+    cursor = connection.execute("""
         SELECT type, name, tbl_name, sql FROM sqlite_schema
         WHERE sql IS NOT NULL AND substr(name, 1, 7) <> 'sqlite_'
         ORDER BY type COLLATE BINARY, name COLLATE BINARY
-    """).fetchall()
+    """)
+    cursor.row_factory = None
+    rows = cursor.fetchall()
     encoded = json.dumps(rows, ensure_ascii=True, separators=(",", ":")).encode("ascii")
     return hashlib.sha256(encoded).hexdigest()
 
