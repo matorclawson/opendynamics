@@ -20,7 +20,7 @@ function buttons() {
   const open = d.status === "received" || d.status === "reviewed";
   for (const f of form.elements) f.disabled = !open;
   $("post").disabled = d.status !== "reviewed" || dirty;
-  $("reverse").disabled = d.status !== "posted";
+  $("reverse").disabled = $("reversal-date").disabled = d.status !== "posted";
 }
 
 function show(id) {
@@ -36,6 +36,11 @@ function show(id) {
   $("preview").replaceChildren(view);
   form.reset();
   if (d.review) for (const [k, v] of Object.entries(d.review)) if (form.elements[k]) form.elements[k].value = v;
+  // A reversal may not predate the original; default to today or the invoice date, whichever is later.
+  const original = d.review?.date ?? "";
+  const today = new Date().toLocaleDateString("sv");
+  $("reversal-date").min = original;
+  $("reversal-date").value = today > original ? today : original;
   list();
   buttons();
 }
@@ -63,9 +68,10 @@ async function refresh(id = selected) {
   if (id) show(id);
 }
 
-const guard = (fn) => async (event) => {
+// Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
+const guard = (fn, { reloadOnError = false } = {}) => async (event) => {
   event?.preventDefault();
-  try { await fn(); } catch (e) { say(e.message); await refresh(); }
+  try { await fn(); } catch (e) { say(e.message); if (reloadOnError) await refresh(); }
 };
 
 $("file").onchange = guard(async () => {
@@ -88,14 +94,15 @@ $("post").onclick = guard(async () => {
   await postJson(`/api/documents/${selected}/post`, { reviewVersion: r.version });
   say("Posted.");
   await refresh();
-});
+}, { reloadOnError: true });
 $("reverse").onclick = guard(async () => {
-  const today = new Date().toLocaleDateString("sv");
-  if (!confirm(`Reverse this posting dated ${today}? The invoice number stays used; a correction needs a new number.`)) return;
-  await postJson(`/api/documents/${selected}/reverse`, { date: today });
+  const date = $("reversal-date").value;
+  if (!date || date < $("reversal-date").min) throw new Error("Choose a reversal date on or after the invoice date.");
+  if (!confirm(`Reverse this posting dated ${date}? The invoice number stays used; a correction needs a new number.`)) return;
+  await postJson(`/api/documents/${selected}/reverse`, { date });
   say("Reversed.");
   await refresh();
-});
+}, { reloadOnError: true });
 
 for (const a of await api("/api/accounts"))
   if (a.type === "expense") form.elements.expenseAccount.append(new Option(a.name, a.id));

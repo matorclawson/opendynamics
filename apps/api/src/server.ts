@@ -24,7 +24,7 @@ async function body(req: IncomingMessage, limit: number): Promise<Buffer> {
 }
 
 async function json(req: IncomingMessage, keys: readonly string[]): Promise<Record<string, unknown>> {
-  if (req.headers["content-type"] !== "application/json") throw new UserError("content-type must be application/json", 415);
+  if (!/^application\/json(\s*;\s*charset=utf-8)?$/i.test(req.headers["content-type"] ?? "")) throw new UserError("content-type must be application/json", 415);
   let v: unknown;
   try { v = parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(await body(req, 65536)), { maxBytes: 65536, maxDepth: 4 }); }
   catch (e) { if (e instanceof UserError) throw e; throw new UserError("invalid JSON"); }

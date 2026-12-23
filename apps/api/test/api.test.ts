@@ -42,6 +42,8 @@ test("amounts are exact and business keys fold case, width and spacing", () => {
   for (const bad of ["0", "1.234", "-1", "1e3", "92233720368547758.08", " 1"]) assert.throws(() => parseAmount(bad, "SGD"), RangeError, bad);
   assert.throws(() => parseAmount("1", "JPY"), RangeError);
   assert.equal(businessKey("  ＩＮＶ\u200b-1 "), businessKey("inv-1"));
+  assert.equal(businessKey("inv\u0001-1"), "inv-1");
+  assert.equal(businessKey("acme\t\ncloud"), "acme cloud");
 });
 
 test("upload, review, post, reverse; the invoice number stays blocked", () => withApp(async ({ call, dir }) => {
@@ -80,7 +82,7 @@ test("stale review version, bad input and hostile requests are refused without p
   await call("POST", `/api/documents/${id}/review`, fields);
   await call("POST", `/api/documents/${id}/review`, { ...fields, amount: "1" });
   const post = `/api/documents/${id}/post`;
-  assert.equal((await call("POST", post, { reviewVersion: 1 })).status, 409);
+  assert.equal((await call("POST", post, { reviewVersion: 1 }, { "content-type": "application/json; charset=utf-8" })).status, 409);
   assert.equal((await call("POST", post, '{"reviewVersion":1,"reviewVersion":2}')).status, 400);
   assert.equal((await call("POST", post, { reviewVersion: 2 }, { "x-opendynamics": "0" })).status, 403);
   assert.equal((await call("POST", post, { reviewVersion: 2 }, { origin: "http://evil.example" })).status, 403);

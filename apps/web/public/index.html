@@ -15,6 +15,7 @@
   <nav aria-label="Inbox"><ul id="inbox"></ul></nav>
   <section id="detail" hidden>
     <div id="preview"></div>
+    <div>
     <form id="form">
       <label>Vendor<input name="vendor" required maxlength="200"></label>
       <label>Invoice number<input name="number" required maxlength="200"></label>
@@ -24,8 +25,10 @@
       <label>Category<select name="expenseAccount"></select></label>
       <button id="save">Save review</button>
       <button type="button" id="post">Post to ledger</button>
-      <button type="button" id="reverse">Reverse</button>
     </form>
+    <p><label>Reversal date<input id="reversal-date" type="date"></label>
+      <button type="button" id="reverse">Reverse</button></p>
+    </div>
   </section>
 </main>
 <h2>Trial balance</h2>

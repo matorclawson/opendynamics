@@ -19,5 +19,5 @@ export function formatAmount(minor: bigint): string {
 
 /** Business keys for duplicate detection: compatibility-normalized, case-folded, whitespace collapsed. */
 export function businessKey(text: string): string {
-  return text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\s+/gu, " ").trim().toUpperCase().toLowerCase();
+  return text.normalize("NFKC").replace(/\s+/gu, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/ +/g, " ").trim().toUpperCase().toLowerCase();
 }

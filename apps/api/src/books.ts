@@ -1,7 +1,7 @@
 // Application service over the store. All invariants that matter are enforced by the database;
 // this layer validates input, keeps originals, and orders the writes.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { openDatabase, migrate } from "../../../packages/store/src/index.ts";
@@ -74,12 +74,14 @@ export class Books {
     if (bytes.length > 8 * 1024 * 1024) throw new UserError("file exceeds 8 MiB", 413);
     const sha = createHash("sha256").update(bytes).digest("hex");
     const tmp = join(this.objects, `.${randomUUID()}.tmp`);
-    const fd = openSync(tmp, "wx", 0o600);
     try {
-      for (let n = 0; n < bytes.length;) n += writeSync(fd, bytes, n);
-      fsyncSync(fd);
-    } finally { closeSync(fd); }
-    renameSync(tmp, join(this.objects, sha));
+      const fd = openSync(tmp, "wx", 0o600);
+      try {
+        for (let n = 0; n < bytes.length;) n += writeSync(fd, bytes, n);
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
+      renameSync(tmp, join(this.objects, sha));
+    } finally { rmSync(tmp, { force: true }); }
     const dir = openSync(this.objects, "r");
     try { fsyncSync(dir); } finally { closeSync(dir); }
     return this.tx(() => {
