@@ -334,7 +334,7 @@ export class Books {
       const docs = this.all<{ id: string; sha256: string; media_type: string }>(
         "SELECT id, sha256, media_type FROM document WHERE company_id = ? ORDER BY sha256", this.company);
       const files: Entry[] = [
-        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion, no opening balances.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
+        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion, no opening balances.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nBank reconciliation is NOT performed. A category is not a match: every bank row is listed in unresolved.csv.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
         { name: "ledger.csv", data: Buffer.from(this.ledgerCsv(from, to)) },
         { name: "trial-balance.csv", data: csv("currency,account_code,account_name,net_debit_as_of_end", [...balance.values()]
           .sort((a, b) => (a.currency + a.code < b.currency + b.code ? -1 : 1)).map((v) => [v.currency, v.code, v.name, formatAmount(v.net)]), 3) },
