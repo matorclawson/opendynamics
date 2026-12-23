@@ -410,6 +410,24 @@ class SchemaReferenceTest(unittest.TestCase):
             self.assertIn('evidence_digest_mismatch', [item['code'] for item in json.loads(result.stdout)['findings']])
             self.assertNotIn('altered', result.stdout)
 
+    def test_credit_audit_fails_on_invalid_company_base_unit(self):
+        self.db.execute('PRAGMA ignore_check_constraints=ON')
+        self.db.execute("UPDATE company SET base_currency='BAD!' WHERE id='c'")
+        self.db.commit()
+        self.db.execute('PRAGMA ignore_check_constraints=OFF')
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'invalid company base unit'):
+            audit(self.db)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'invalid.sqlite'
+            with sqlite3.connect(path) as target:
+                self.db.backup(target)
+            script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
+            result = subprocess.run([sys.executable, '-B', str(script), str(path)],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('invalid company base unit', result.stderr)
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")

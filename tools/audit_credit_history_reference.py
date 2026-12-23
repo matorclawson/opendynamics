@@ -38,6 +38,10 @@ def _audit_snapshot(connection, verify_evidence):
     connection.row_factory = sqlite3.Row
     companies = {row['id']: (row['base_currency'], row['base_scale']) for row in
                  connection.execute('SELECT id,base_currency,base_scale FROM company')}
+    if any(not isinstance(currency, str) or re.fullmatch(r'[A-Z]{3}', currency) is None
+           or type(scale) is not int or not 0 <= scale <= 9
+           for currency, scale in companies.values()):
+        raise sqlite3.IntegrityError('invalid company base unit')
     # Check the same snapshot before interpreting any family. A broken FK can
     # hide a posting or journal from the joins used below.
     if connection.execute('PRAGMA foreign_key_check').fetchone() is not None:
