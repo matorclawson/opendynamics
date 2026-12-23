@@ -1,0 +1,184 @@
+{
+  "contract": "v1",
+  "covers": [
+    "erp_money_totals"
+  ],
+  "summary": "Keep currencies separate and check the final subtotal after exact cancellation.",
+  "steps": [
+    {
+      "op": "erp_money_totals",
+      "amounts": [],
+      "expect": {
+        "canonical": "{}\n"
+      }
+    },
+    {
+      "op": "erp_money_totals",
+      "amounts": [
+        {
+          "minor_units": "340",
+          "currency": "USD",
+          "scale": 2,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "1001",
+          "currency": "EUR",
+          "scale": 2,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "-10",
+          "currency": "EUR",
+          "scale": 2,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "209",
+          "currency": "EUR",
+          "scale": 2,
+          "policy_version": "fixture-v1"
+        }
+      ],
+      "expect": {
+        "canonical": "{\"EUR\":\"12.00\",\"USD\":\"3.40\"}\n"
+      }
+    },
+    {
+      "op": "erp_money_totals",
+      "amounts": [
+        {
+          "minor_units": "99999999999999999999999999999999999999",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "99999999999999999999999999999999999999",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "99999999999999999999999999999999999999",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "-99999999999999999999999999999999999999",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "-99999999999999999999999999999999999999",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        }
+      ],
+      "expect": {
+        "canonical": "{\"JPY\":\"99999999999999999999999999999999999999\"}\n"
+      }
+    },
+    {
+      "op": "erp_money_totals",
+      "amounts": [
+        {
+          "minor_units": "-99999999999999999999999999999999999999",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "99999999999999999999999999999999999999",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        }
+      ],
+      "expect": {
+        "canonical": "{\"JPY\":\"0\"}\n"
+      }
+    },
+    {
+      "op": "erp_money_totals",
+      "amounts": [
+        {
+          "minor_units": "99999999999999999999999999999999999999",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "1",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        }
+      ],
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_totals",
+      "amounts": [
+        {
+          "minor_units": "1",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "1",
+          "currency": "JPY",
+          "scale": 2,
+          "policy_version": "fixture-v1"
+        }
+      ],
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_totals",
+      "amounts": [
+        {
+          "minor_units": "1",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        },
+        {
+          "minor_units": "1",
+          "currency": "EUR",
+          "scale": 2,
+          "policy_version": "later"
+        }
+      ],
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_totals",
+      "amounts": [
+        {
+          "minor_units": "-0",
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        }
+      ],
+      "error": "invalid"
+    },
+    {
+      "op": "erp_money_totals",
+      "amounts": [
+        {
+          "minor_units": 1,
+          "currency": "JPY",
+          "scale": 0,
+          "policy_version": "fixture-v1"
+        }
+      ],
+      "error": "invalid"
+    }
+  ]
+}

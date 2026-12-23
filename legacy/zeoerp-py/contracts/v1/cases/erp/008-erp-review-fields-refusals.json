@@ -1,0 +1,160 @@
+{
+  "contract": "v1",
+  "covers": [
+    "erp_reviewed_receipt_fields"
+  ],
+  "summary": "Refuse inconsistent tax splits, currencies, dates, signs, and credit references.",
+  "steps": [
+    {
+      "op": "erp_reviewed_receipt_fields",
+      "fields": {
+        "kind": "invoice",
+        "issue_date": "2026-10-01",
+        "gross": {
+          "minor_units": "1201",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "net": {
+          "minor_units": "1000",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "tax": {
+          "minor_units": "200",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "credit_for": null
+      },
+      "error": "invalid"
+    },
+    {
+      "op": "erp_reviewed_receipt_fields",
+      "fields": {
+        "kind": "invoice",
+        "issue_date": "2026-10-01",
+        "gross": {
+          "minor_units": "1200",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "net": {
+          "minor_units": "1000",
+          "currency": "USD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "tax": {
+          "minor_units": "200",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "credit_for": null
+      },
+      "error": "invalid"
+    },
+    {
+      "op": "erp_reviewed_receipt_fields",
+      "fields": {
+        "kind": "invoice",
+        "issue_date": "2026-10-01",
+        "gross": {
+          "minor_units": "-100",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "net": null,
+        "tax": null,
+        "credit_for": null
+      },
+      "error": "invalid"
+    },
+    {
+      "op": "erp_reviewed_receipt_fields",
+      "fields": {
+        "kind": "credit_note",
+        "issue_date": "2026-10-01",
+        "gross": {
+          "minor_units": "100",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "net": null,
+        "tax": null,
+        "credit_for": {
+          "company_id": "fixture-company",
+          "item_id": "fixture-invoice",
+          "revision": 2
+        }
+      },
+      "error": "invalid"
+    },
+    {
+      "op": "erp_reviewed_receipt_fields",
+      "fields": {
+        "kind": "invoice",
+        "issue_date": "2026-10-01",
+        "gross": {
+          "minor_units": "100",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "net": null,
+        "tax": null,
+        "credit_for": {
+          "company_id": "fixture-company",
+          "item_id": "fixture-invoice",
+          "revision": 2
+        }
+      },
+      "error": "invalid"
+    },
+    {
+      "op": "erp_reviewed_receipt_fields",
+      "fields": {
+        "kind": "invoice",
+        "issue_date": "2026-10-01T00:00:00Z",
+        "gross": {
+          "minor_units": "100",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "net": null,
+        "tax": null,
+        "credit_for": null
+      },
+      "error": "invalid"
+    },
+    {
+      "op": "erp_reviewed_receipt_fields",
+      "fields": {
+        "kind": "credit_note",
+        "issue_date": "2026-10-01",
+        "gross": {
+          "minor_units": "-100",
+          "currency": "SGD",
+          "scale": 2,
+          "policy_version": "synthetic-v1"
+        },
+        "net": null,
+        "tax": null,
+        "credit_for": {
+          "company_id": "fixture-company",
+          "item_id": "fixture-invoice",
+          "revision": 0
+        }
+      },
+      "error": "invalid"
+    }
+  ]
+}

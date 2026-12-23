@@ -1,0 +1,33 @@
+{
+  "contract": "v1",
+  "covers": ["erp_money_parse", "erp_money_totals"],
+  "summary": "The same receipt values stay byte-equivalent when the stateless driver changes.",
+  "steps": [
+    {
+      "op": "erp_money_parse",
+      "amount": "-9.1",
+      "currency": "SGD",
+      "scales": {"SGD": 2},
+      "policy_version": "switch-v1",
+      "expect": {
+        "canonical": "{\"amount\":\"-9.10\",\"currency\":\"SGD\",\"minor_units\":\"-910\",\"policy_version\":\"switch-v1\",\"scale\":2}\n"
+      }
+    },
+    {"switch": true},
+    {
+      "op": "erp_money_parse",
+      "amount": "-9.1",
+      "currency": "SGD",
+      "scales": {"SGD": 2},
+      "policy_version": "switch-v1",
+      "expect": {
+        "canonical": "{\"amount\":\"-9.10\",\"currency\":\"SGD\",\"minor_units\":\"-910\",\"policy_version\":\"switch-v1\",\"scale\":2}\n"
+      }
+    },
+    {
+      "op": "erp_money_totals",
+      "amounts": [{"minor_units": "-910", "currency": "SGD", "scale": 2, "policy_version": "switch-v1"}],
+      "expect": {"canonical": "{\"SGD\":\"-9.10\"}\n"}
+    }
+  ]
+}
