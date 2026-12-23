@@ -80,12 +80,29 @@ def _audit_snapshot(connection, verify_evidence):
     scope = {
         'companies': len(companies),
         'posted_documents': len(postings),
-        'stored_documents': connection.execute('SELECT count(*) FROM expense_document').fetchone()[0],
+        'stored_documents': 0,
+        'dismissed_documents': 0,
+        'pending_documents': 0,
+        'posted_and_dismissed_documents': 0,
         'evidence_digests_checked': 0 if verify_evidence else None,
     }
 
     def finding(company, document, code):
         findings.append({'company_id': company, 'document_id': document, 'code': code})
+
+    for row in connection.execute('''SELECT document.company_id,document.id,
+        EXISTS(SELECT 1 FROM expense_posting AS p WHERE p.company_id=document.company_id
+               AND p.document_id=document.id) AS posted,
+        EXISTS(SELECT 1 FROM expense_dismissal AS d WHERE d.company_id=document.company_id
+               AND d.document_id=document.id) AS dismissed
+        FROM expense_document AS document'''):
+        scope['stored_documents'] += 1
+        scope['dismissed_documents'] += row['dismissed']
+        if row['posted'] and row['dismissed']:
+            scope['posted_and_dismissed_documents'] += 1
+            finding(row['company_id'], row['id'], 'posted_and_dismissed')
+        elif not row['posted'] and not row['dismissed']:
+            scope['pending_documents'] += 1
 
     if verify_evidence:
         for row in connection.execute('''SELECT document.company_id,document.id,document.sha256,document.content

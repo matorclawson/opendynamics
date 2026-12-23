@@ -199,7 +199,8 @@ class SchemaReferenceTest(unittest.TestCase):
                 "report_version": 1, "sqlite_version": sqlite3.sqlite_version, "schema_fingerprint": None,
                 "checks": {"foreign_keys": True, "schema_fingerprint": False, "evidence_digests": False},
                 "scope": {"companies": 2, "posted_documents": 0, "stored_documents": 0,
-                          "evidence_digests_checked": None},
+                          "dismissed_documents": 0, "pending_documents": 0,
+                          "posted_and_dismissed_documents": 0, "evidence_digests_checked": None},
                 "findings": [],
             })
             missing = Path(directory) / "missing.sqlite"
@@ -428,7 +429,9 @@ class SchemaReferenceTest(unittest.TestCase):
             report = json.loads(result.stdout)
             self.assertTrue(report['checks']['evidence_digests'])
             self.assertEqual(report['scope'], {'companies': 2, 'posted_documents': 1,
-                                               'stored_documents': 2, 'evidence_digests_checked': 2})
+                                               'stored_documents': 2, 'dismissed_documents': 0,
+                                               'pending_documents': 1, 'posted_and_dismissed_documents': 0,
+                                               'evidence_digests_checked': 2})
             self.assertIn('evidence_digest_mismatch', [item['code'] for item in report['findings']])
             self.assertNotIn('altered', result.stdout)
 
@@ -503,6 +506,22 @@ class SchemaReferenceTest(unittest.TestCase):
         self.db.execute('PRAGMA ignore_check_constraints=OFF')
         self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_posting_lines'},
                       audit(self.db))
+
+    def test_credit_audit_reports_posted_and_dismissed_document(self):
+        with self.db:
+            self.post(entry='invoice', account='auditexpense', counter='cash')
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ('c', 'doc', 'a' * 64, 'application/pdf', b'original', 'now'))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ('c', 'doc', 'a' * 64, 1, 'invoice', 'invoice', 'vendor', '1', None))
+        self.db.execute('DROP TRIGGER expense_dismissal_validate')
+        self.db.execute("INSERT INTO expense_dismissal VALUES ('c','doc','reason','now')")
+        findings, scope = audit(self.db, include_scope=True)
+        self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'posted_and_dismissed'}, findings)
+        self.assertEqual((scope['posted_documents'], scope['dismissed_documents'],
+                          scope['posted_and_dismissed_documents'], scope['pending_documents']), (1, 1, 1, 0))
 
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
