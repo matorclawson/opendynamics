@@ -307,6 +307,33 @@ class SchemaReferenceTest(unittest.TestCase):
                 if expected_code:
                     self.assertEqual(result.stdout, '')
 
+    def test_schema_gated_credit_audit_uses_one_wal_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'schema-snapshot.sqlite')
+            reader = sqlite3.connect(path)
+            writer = sqlite3.connect(path)
+            try:
+                self.db.backup(reader)
+                self.assertEqual(reader.execute('PRAGMA journal_mode=WAL').fetchone()[0], 'wal')
+                expected = fingerprint(reader)
+                wrote = []
+
+                def alter_schema_after_fingerprint(sql):
+                    if not wrote and sql.startswith('SELECT id,base_currency,base_scale FROM company'):
+                        wrote.append(True)
+                        writer.execute('CREATE TABLE concurrent_schema_change (id INTEGER)')
+                        writer.commit()
+
+                reader.set_trace_callback(alter_schema_after_fingerprint)
+                self.assertEqual(audit(reader, expected), [])
+                reader.set_trace_callback(None)
+                self.assertTrue(wrote)
+                with self.assertRaisesRegex(sqlite3.DatabaseError, 'schema fingerprint mismatch'):
+                    audit(reader, expected)
+            finally:
+                reader.close()
+                writer.close()
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")
