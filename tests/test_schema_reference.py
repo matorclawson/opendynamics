@@ -532,6 +532,25 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual((scope['posted_documents'], scope['dismissed_documents'],
                           scope['posted_and_dismissed_documents'], scope['pending_documents']), (1, 2, 1, 0))
 
+    def test_candidate_review_guard_rejects_duplicate_keys_at_any_depth(self):
+        self.db.executescript((SCHEMA / '0012_candidate_review_unique_keys.sql').read_text())
+        with self.db:
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ('c', 'doc', 'a' * 64, 'application/pdf', b'original', 'now'))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+        for payload in ('{"total":100,"total":1}',
+                        '{"outer":{"x":1,"x":2}}',
+                        r'{"total":100,"tot\u0061l":1}',
+                        '{"items":[{"x":1,"x":2}]}'):
+            with self.subTest(payload=payload), self.assertRaisesRegex(sqlite3.IntegrityError, 'duplicate object keys'):
+                self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,?,'now')", (payload,))
+        # Repeated keys in different objects or array elements are independent.
+        with self.db:
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,?,'now')",
+                            ('{"a":{"x":1},"b":{"x":2},"items":[{"x":3},{"x":4}]}',))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM expense_review").fetchone()[0], 1)
+        self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")

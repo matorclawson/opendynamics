@@ -19,6 +19,7 @@ MIGRATIONS = (
     "0009_candidate_expense_review_binding.sql",
     "0010_candidate_new_credit_limit.sql",
     "0011_candidate_expense_reversal_guard.sql",
+    "0012_candidate_review_unique_keys.sql",
 )
 
 
