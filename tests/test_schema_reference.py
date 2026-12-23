@@ -190,7 +190,7 @@ class SchemaReferenceTest(unittest.TestCase):
         script = SCHEMA.parents[1] / "tools" / "audit_credit_history_reference.py"
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "books.sqlite"
-            with sqlite3.connect(path) as target:
+            with closing(sqlite3.connect(path)) as target:
                 self.db.backup(target)
             result = subprocess.run([sys.executable, "-B", str(script), str(path)],
                                     capture_output=True, text=True, check=False)
@@ -258,7 +258,7 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'invalid-history.sqlite'
-            with sqlite3.connect(path) as target:
+            with closing(sqlite3.connect(path)) as target:
                 self.db.backup(target)
             script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
             result = subprocess.run([sys.executable, '-B', str(script), str(path)],
@@ -296,7 +296,7 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'books.sqlite'
-            with sqlite3.connect(path) as target:
+            with closing(sqlite3.connect(path)) as target:
                 self.db.backup(target)
             script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
             for digest, expected_code in ((expected, 0), ('0' * 64, 2), ('invalid', 2)):
@@ -401,7 +401,7 @@ class SchemaReferenceTest(unittest.TestCase):
         self.db.commit()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'evidence.sqlite'
-            with sqlite3.connect(path) as target:
+            with closing(sqlite3.connect(path)) as target:
                 self.db.backup(target)
             script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
             result = subprocess.run([sys.executable, '-B', str(script), str(path), '--verify-evidence'],
@@ -419,7 +419,7 @@ class SchemaReferenceTest(unittest.TestCase):
             audit(self.db)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'invalid.sqlite'
-            with sqlite3.connect(path) as target:
+            with closing(sqlite3.connect(path)) as target:
                 self.db.backup(target)
             script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
             result = subprocess.run([sys.executable, '-B', str(script), str(path)],
@@ -427,6 +427,23 @@ class SchemaReferenceTest(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertEqual(result.stdout, '')
             self.assertIn('invalid company base unit', result.stderr)
+
+    @unittest.skipUnless(sqlite3.sqlite_version == '3.53.4', 'characterizes SQLite 3.53.4 behavior')
+    def test_readonly_integrity_check_can_miss_check_constraint(self):
+        self.db.execute('PRAGMA ignore_check_constraints=ON')
+        self.db.execute("UPDATE company SET base_currency='BAD!' WHERE id='c'")
+        self.db.commit()
+        self.db.execute('PRAGMA ignore_check_constraints=OFF')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'invalid.sqlite'
+            with closing(sqlite3.connect(path)) as target:
+                self.db.backup(target)
+            with closing(sqlite3.connect(path)) as writable:
+                self.assertIn('CHECK constraint failed', writable.execute('PRAGMA integrity_check').fetchone()[0])
+            with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as readonly:
+                self.assertEqual(readonly.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+                with self.assertRaisesRegex(sqlite3.IntegrityError, 'invalid company base unit'):
+                    audit(readonly)
 
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
@@ -554,7 +571,7 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertIn('credit_exceeds_active_invoice', [item['code'] for item in audit(self.db)])
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'over-credit.sqlite'
-            with sqlite3.connect(path) as target:
+            with closing(sqlite3.connect(path)) as target:
                 self.db.backup(target)
             script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
             result = subprocess.run([sys.executable, '-B', str(script), str(path)],

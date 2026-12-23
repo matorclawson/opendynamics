@@ -4,6 +4,7 @@ Not a complete migration audit; findings include company and document IDs.
 """
 import argparse
 from collections import defaultdict
+from contextlib import closing
 from datetime import date as CalendarDate
 import hashlib
 import json
@@ -216,7 +217,7 @@ def main():
     args = parser.parse_args()
     try:
         uri = args.database.resolve().as_uri() + '?mode=ro'
-        with sqlite3.connect(uri, uri=True) as db:
+        with closing(sqlite3.connect(uri, uri=True)) as db:
             findings = audit(db, args.expected_schema_sha256, args.verify_evidence)
     except (sqlite3.Error, OSError, ValueError) as error:
         print(f'credit history audit failed: {error}', file=sys.stderr)
