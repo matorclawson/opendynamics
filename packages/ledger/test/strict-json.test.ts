@@ -30,3 +30,9 @@ test("size and depth limits", () => {
   parseStrictJson("[".repeat(64) + "]".repeat(64));
   assert.throws(() => parseStrictJson('"abcdef"', { maxBytes: 4 }), RangeError);
 });
+test("limits must be positive safe integers", () => {
+  for (const bad of [0, -1, 1.5, NaN, Infinity, 2 ** 60]) {
+    assert.throws(() => parseStrictJson("1", { maxBytes: bad }), RangeError);
+    assert.throws(() => parseStrictJson("1", { maxDepth: bad }), RangeError);
+  }
+});

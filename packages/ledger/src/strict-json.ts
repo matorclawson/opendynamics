@@ -9,6 +9,8 @@ export function parseStrictJson(text: string, limits: StrictJsonLimits = {}): un
   if (typeof text !== "string") throw new TypeError("JSON text must be a string");
   const maxBytes = limits.maxBytes ?? 1_048_576;
   const maxDepth = limits.maxDepth ?? 64;
+  for (const [n, v] of [["maxBytes", maxBytes], ["maxDepth", maxDepth]] as const)
+    if (!Number.isSafeInteger(v) || v < 1) throw new RangeError(`${n} must be a positive safe integer`);
   if (new TextEncoder().encode(text).length > maxBytes) throw new RangeError("JSON input too large");
   let depth = 0;
   let i = 0;
