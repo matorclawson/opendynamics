@@ -6,6 +6,8 @@ const m = (n: bigint, c = "SGD") => new Money(n, c);
 test("rejects non-bigint and bad currency", () => {
   assert.throws(() => new Money(1 as unknown as bigint, "SGD"), TypeError);
   assert.throws(() => new Money(1n, "sgd"), RangeError);
+  assert.throws(() => new Money(1n, ["SGD"] as unknown as string), TypeError);
+  assert.throws(() => new Money(1n, undefined as unknown as string), TypeError);
 });
 test("mixed currency arithmetic throws", () => {
   assert.throws(() => m(1n).add(m(1n, "EUR")), RangeError);

@@ -4,6 +4,7 @@ export class Money {
   readonly currency: string;
   constructor(minor: bigint, currency: string) {
     if (typeof minor !== "bigint") throw new TypeError("minor units must be a bigint");
+    if (typeof currency !== "string") throw new TypeError("currency must be a string");
     if (!/^[A-Z]{3}$/.test(currency)) throw new RangeError("currency must be ISO-4217 uppercase");
     this.minor = minor;
     this.currency = currency;
