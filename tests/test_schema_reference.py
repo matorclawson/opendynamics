@@ -246,6 +246,26 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_posting_accounts'},
                       audit(self.db))
 
+    def test_credit_audit_fails_closed_on_foreign_key_violations(self):
+        self.db.execute("PRAGMA foreign_keys=OFF")
+        with self.db:
+            self.db.execute("INSERT INTO account VALUES ('missing','orphan','999','Orphan','asset',NULL)")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'foreign key violations'):
+            audit(self.db)
+        # A failed audit must not leave a savepoint or change the caller's factory.
+        self.assertIsNone(self.db.row_factory)
+        self.assertFalse(self.db.in_transaction)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'invalid-history.sqlite'
+            with sqlite3.connect(path) as target:
+                self.db.backup(target)
+            script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
+            result = subprocess.run([sys.executable, '-B', str(script), str(path)],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('foreign key violations', result.stderr)
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")

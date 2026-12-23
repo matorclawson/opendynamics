@@ -25,6 +25,10 @@ def _audit_snapshot(connection):
     connection.row_factory = sqlite3.Row
     companies = {row['id']: (row['base_currency'], row['base_scale']) for row in
                  connection.execute('SELECT id,base_currency,base_scale FROM company')}
+    # Check the same snapshot before interpreting any family. A broken FK can
+    # hide a posting or journal from the joins used below.
+    if connection.execute('PRAGMA foreign_key_check').fetchone() is not None:
+        raise sqlite3.IntegrityError('foreign key violations detected')
     account_types = {(row['company_id'], row['id']): row['type'] for row in
                      connection.execute('SELECT company_id,id,type FROM account')}
     postings = connection.execute('SELECT company_id,document_id,entry_id,kind,vendor_key,original_document_id FROM expense_posting').fetchall()
