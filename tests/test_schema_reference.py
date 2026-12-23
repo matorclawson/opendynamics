@@ -59,6 +59,29 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
+    def test_journal_replacement_rejects_all_identity_conflicts(self):
+        self.db.execute('PRAGMA recursive_triggers=OFF')
+        with self.db:
+            self.post(entry='original')
+            self.post(entry='reversal', sequence=2, reverses='original', flip=True)
+        before = self.db.execute('SELECT * FROM journal_entry ORDER BY sequence').fetchall()
+        # The candidate identity may collide through any individual unique key.
+        for label, entry, request, sequence, reverses in (
+            ('id', 'original', 'fresh', 3, None),
+            ('request_key', 'fresh', 'original', 3, None),
+            ('sequence', 'fresh', 'fresh', 1, None),
+            ('reverses_id', 'fresh', 'fresh', 3, 'original'),
+        ):
+            with self.subTest(key=label), self.assertRaisesRegex(sqlite3.IntegrityError, 'identity or reversal'):
+                self.db.execute('INSERT OR REPLACE INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                                ('c', entry, request, 'b' * 64, '2026-12-23', 'Replacement',
+                                 '2026-12-23T00:00:00Z', sequence, reverses, 'SGD', 2, 'SGD', 2, None))
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'immutable'):
+            self.db.execute("UPDATE OR REPLACE journal_entry SET request_key='original' WHERE id='reversal'")
+        self.assertEqual(self.db.execute('SELECT * FROM journal_entry ORDER BY sequence').fetchall(), before)
+        self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
+        self.assertEqual(self.db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+
     def test_schema_fingerprint_ignores_data_and_detects_schema_changes(self):
         before = fingerprint(self.db)
         with self.db:
