@@ -32,9 +32,8 @@ function sniff(b: Buffer): string | undefined {
   return undefined;
 }
 
-// Neutralize spreadsheet formulas in text that came from documents or people. A plain signed amount as
-// written by formatAmount is a number, not a formula, and must stay one.
-const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) && !/^-\d+\.\d{2}$/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
+// Neutralize spreadsheet formulas in text that came from documents or people.
+const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
 
 export class Books {
   private readonly db: DatabaseSync;
@@ -320,7 +319,9 @@ export class Books {
   accountantPack(from: string, to: string): Buffer {
     // One read transaction, so every file describes the same state.
     return this.tx(() => {
-      const csv = (header: string, rows: string[][]) => Buffer.from([header, ...rows.map((r) => r.map(cell).join(","))].join("\r\n") + "\r\n");
+      // `amountColumn` holds formatAmount output, which stays a number even when negative.
+      const csv = (header: string, rows: string[][], amountColumn = -1) =>
+        Buffer.from([header, ...rows.map((r) => r.map((v, i) => (i === amountColumn ? `"${v}"` : cell(v))).join(","))].join("\r\n") + "\r\n");
       const report = this.expenseReport(from, to);
       const balance = new Map<string, { currency: string; code: string; name: string; net: bigint }>();
       for (const r of this.ledgerRows("0001-01-01", to)) {
@@ -336,14 +337,17 @@ export class Books {
         { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion, no opening balances.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
         { name: "ledger.csv", data: Buffer.from(this.ledgerCsv(from, to)) },
         { name: "trial-balance.csv", data: csv("currency,account_code,account_name,net_debit_as_of_end", [...balance.values()]
-          .sort((a, b) => (a.currency + a.code < b.currency + b.code ? -1 : 1)).map((v) => [v.currency, v.code, v.name, formatAmount(v.net)])) },
+          .sort((a, b) => (a.currency + a.code < b.currency + b.code ? -1 : 1)).map((v) => [v.currency, v.code, v.name, formatAmount(v.net)]), 3) },
         { name: "expense-report.csv", data: csv("source,currency,category,total", [
           ...report.ledger.map((r) => ["ledger", r.currency, r.account, r.total]),
-          ...report.bankOutflows.map((r) => ["bank_outflow", r.currency, r.account, r.total])]) },
+          ...report.bankOutflows.map((r) => ["bank_outflow", r.currency, r.account, r.total])], 3) },
         { name: "unresolved.csv", data: csv("kind,reference,detail", [
           ...docs.filter((d) => !this.link(d.id)).map((d) => ["document_not_posted", d.id, d.sha256]),
-          ...this.latestBank().filter((t) => !t.category && t.amount < 0n && t.state === "COMPLETED" && t.booked_date! >= from && t.booked_date! <= to)
-            .map((t) => ["bank_outflow_uncategorized", t.upstream_id, `${t.booked_date} ${t.currency} ${formatAmount(t.amount)}`])]) },
+          // No bank matching exists yet, so EVERY bank leg is unreconciled, categorized or not. Undated
+          // (not completed) legs cannot be placed in a period and are always listed.
+          ...this.latestBank().filter((t) => t.booked_date === null || (t.booked_date >= from && t.booked_date <= to))
+            .map((t) => ["bank_unreconciled", t.upstream_id,
+              `${t.booked_date ?? "undated"} ${t.state} ${t.currency} ${formatAmount(t.amount)} fee ${formatAmount(t.fee)} category ${t.category ?? "none"}`])]) },
       ];
       const extension: Record<string, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" };
       // content() re-hashes each original, so a damaged file fails the export instead of shipping.
