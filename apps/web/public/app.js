@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const form = $("form");
 let docs = [], selected = null, expenseAccounts = [];
+let shownRange = null; // query of the report currently on screen
 // Revision of the operator's unsaved edit (0 = none). Revisions never repeat, so a late response can
 // only clear the exact edit it submitted. A reload must never overwrite what the operator typed.
 let revision = 0, formDirty = 0, dateDirty = 0;
@@ -71,6 +72,7 @@ async function refresh(open) {
     return tr;
   }));
   await refreshBank();
+  if (shownRange) await report(shownRange);
   list();
   // Read the selection after the requests: the operator may have switched documents meanwhile.
   const id = open ?? selected;
@@ -102,8 +104,11 @@ async function refreshBank() {
   }));
 }
 
-async function report() {
-  const q = new URLSearchParams(new FormData($("range")));
+async function report(q) {
+  // Hide first: a failed request must not leave old totals looking current.
+  shownRange = null;
+  $("report").replaceChildren();
+  $("export").hidden = true;
   const r = await api(`/api/reports/expenses?${q}`);
   const rows = [...r.ledger.map((x) => ["Ledger", x]), ...r.bankOutflows.map((x) => ["Bank outflow", x])];
   $("report").replaceChildren(...rows.map(([source, x]) => {
@@ -113,6 +118,7 @@ async function report() {
   }));
   $("export").href = `/api/reports/ledger.csv?${q}`;
   $("export").hidden = false;
+  shownRange = q;
 }
 
 const guard = (fn, { reloadOnError = false } = {}) => async (event) => {
@@ -139,7 +145,7 @@ $("csv").onchange = guard(async () => {
   say(`Imported ${added} new or changed rows; ${unchanged} unchanged.`);
   await refresh();
 });
-$("range").onsubmit = guard(report);
+$("range").onsubmit = guard(() => report(new URLSearchParams(new FormData($("range"))).toString()));
 form.oninput = () => { formDirty = ++revision; buttons(); };
 $("reversal-date").oninput = () => { dateDirty = ++revision; };
 form.onsubmit = guard(async () => {

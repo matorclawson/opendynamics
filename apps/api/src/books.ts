@@ -260,7 +260,8 @@ export class Books {
   }
 
   private ledgerRows(from: string, to: string) {
-    for (const d of [from, to]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new UserError("from and to must be YYYY-MM-DD");
+    for (const d of [from, to])
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !new Date(`${d}T00:00:00Z`).toJSON()?.startsWith(d)) throw new UserError("from and to must be real dates, YYYY-MM-DD");
     if (from > to) throw new UserError("from must not be after to");
     // A reversal carries the vendor, number and original of the entry it reverses.
     return this.all<{ date: string; seq: bigint; entry: string; currency: string; code: string; name: string; type: string; debit: bigint; credit: bigint; vendor: string | null; number: string | null; sha256: string | null }>(

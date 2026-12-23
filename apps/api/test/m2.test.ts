@@ -62,6 +62,10 @@ test("report nets reversals, keeps bank and ledger apart, and escapes formulas i
   assert.equal(out.length, 5);
   assert.ok(out.slice(1).every((l) => l.includes(`"'=cmd()"`) && /"[0-9a-f]{64}"$/.test(l)), "reversal lines keep their evidence");
   assert.throws(() => t.books.expenseReport("2026-02-01", "2026-01-01"), /after/);
+  for (const bad of ["2026-02-30", "2026-13-01", "2026-02-29"]) {
+    assert.throws(() => t.books.expenseReport(bad, "2026-12-31"), /real dates/, bad);
+    assert.throws(() => t.books.ledgerCsv("2026-01-01", bad), /real dates/, bad);
+  }
   t.done();
 });
 
@@ -104,5 +108,19 @@ test("a change back to an earlier version is refused, and a changed row needs it
   row = t.books.bankTransactions()[0]!;
   assert.equal(t.books.bankTransactions().length, 1);
   assert.deepEqual([row.amount, row.category], ["-12.00", "software"]);
+  t.done();
+});
+
+test("stale or invalid categorization over HTTP is a client error", async () => {
+  const t = temp();
+  t.books.importRevolut(csv("a,2026-03-01,COMPLETED,x,-1.00,0,EUR"));
+  const server = createApp(t.books, () => 1);
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  for (const body of [{ id: "a", currency: "EUR", revision: 2, account: "software" }, { id: "a", currency: "EUR", revision: 1, account: "payables" }]) {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/bank/category`,
+      { method: "POST", headers: { "x-opendynamics": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
+    assert.equal(res.status, 409);
+  }
+  server.closeAllConnections(); server.close();
   t.done();
 });
