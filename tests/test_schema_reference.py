@@ -592,6 +592,15 @@ os._exit(23)
             post("cr", "credit", "b" * 64, "credit", 30, 36, 2)
         self.assertEqual(self.db.execute("SELECT count(*) FROM expense_posting").fetchone()[0], 2)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(audit(self.db), [])
+        # Model a historical credit whose journal and lines agree with each
+        # other but use a different currency from the original invoice.
+        self.db.execute("DROP TRIGGER journal_entry_update")
+        self.db.execute("DROP TRIGGER journal_line_update")
+        self.db.execute("UPDATE journal_entry SET currency='EUR' WHERE id='credit'")
+        self.db.execute("UPDATE journal_line SET currency='EUR' WHERE entry_id='credit'")
+        self.assertIn({'company_id': 'c', 'document_id': 'cr', 'code': 'credit_identity_mismatch'},
+                      audit(self.db))
 
     def test_candidate_new_credit_limit_rejects_overallocation(self):
         for migration in ("0007_candidate_latest_extraction.sql", "0008_candidate_expense_atomic_link.sql",
