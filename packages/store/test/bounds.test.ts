@@ -51,3 +51,27 @@ test("upgrade refuses existing out-of-bounds identifiers and leaves the database
   }
   rmSync(old, { recursive: true });
 });
+
+test("UTF-8 and UTF-16 databases: valid rows upgrade, NUL ids are refused", () => {
+  const src = fileURLToPath(new URL("../migrations/", import.meta.url));
+  const old = mkdtempSync(join(tmpdir(), "ode-"));
+  for (const f of readdirSync(src).filter((n) => n < "0004")) copyFileSync(join(src, f), join(old, f));
+  for (const enc of ["UTF-8", "UTF-16le", "UTF-16be"]) {
+    const make = () => {
+      const db = openDatabase(":memory:");
+      db.exec(`PRAGMA encoding = '${enc}'`);
+      migrate(db, old);
+      assert.equal((db.prepare("PRAGMA encoding").get() as { encoding: string }).encoding, enc);
+      return db;
+    };
+    const good = make();
+    seed(good, "doc-\u00e9\u0100");
+    assert.deepEqual(migrate(good), ["0004_input_bounds.sql"], enc);
+    good.prepare("INSERT INTO account VALUES ('c1','\u0100','1','n','asset')").run();
+    assert.throws(() => good.prepare("INSERT INTO account VALUES ('c1',?,'2','n','asset')").run("a\0b"), /identifier/, enc);
+    const bad = make();
+    seed(bad, "a\0b");
+    assert.throws(() => migrate(bad), /CHECK/, enc);
+  }
+  rmSync(old, { recursive: true });
+});
