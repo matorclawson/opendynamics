@@ -61,8 +61,8 @@ CREATE TRIGGER journal_line_sealed BEFORE INSERT ON journal_line
 WHEN EXISTS (SELECT 1 FROM journal_entry WHERE company_id = NEW.company_id AND id = NEW.entry_id)
 BEGIN SELECT RAISE(ABORT, 'journal entry already posted'); END;
 
--- Header validation: >=2 lines, contiguous numbering, balance (SUM aborts on int64 overflow),
--- next sequence, reversal shape.
+-- Header validation: >=2 lines, contiguous numbering, exact balance (bounded quotient/remainder
+-- sums, so totals above int64 are compared correctly), next sequence, reversal shape and date.
 CREATE TRIGGER journal_entry_validate BEFORE INSERT ON journal_entry
 WHEN NOT EXISTS (SELECT 1 FROM journal_entry WHERE company_id = NEW.company_id
                  AND (id = NEW.id OR seq = NEW.seq OR (NEW.reverses_id IS NOT NULL AND reverses_id = NEW.reverses_id)))
