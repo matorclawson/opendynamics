@@ -32,7 +32,8 @@ function show(id) {
   const d = current();
   $("detail").hidden = !d;
   if (!d) return;
-  const src = `/api/documents/${d.id}/content`;
+  // Originals come from a separate origin so their content cannot reach the API.
+  const src = `${location.protocol}//${location.hostname}:${previewPort}/documents/${d.id}`;
   const view = document.createElement(d.mediaType === "application/pdf" ? "iframe" : "img");
   view.src = src;
   view[view.tagName === "IMG" ? "alt" : "title"] = "Original document";
@@ -121,6 +122,7 @@ $("reverse").onclick = () => {
   return reverse();
 };
 
+const { previewPort } = await api("/api/config");
 for (const a of await api("/api/accounts"))
   if (a.type === "expense") form.elements.expenseAccount.append(new Option(a.name, a.id));
 await refresh();
