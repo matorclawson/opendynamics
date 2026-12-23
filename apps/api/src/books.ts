@@ -6,6 +6,8 @@ import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { openDatabase, migrate } from "../../../packages/store/src/index.ts";
 import { businessKey, formatAmount, parseAmount } from "./money.ts";
+import { readRevolutCsv } from "../../../packages/connectors/src/revolut-csv.ts";
+import { suggestCategory } from "./categorize.ts";
 
 export class UserError extends Error {
   readonly status: number;
@@ -196,6 +198,104 @@ export class Books {
         review: r ? { version: Number(r.version), vendor: r.vendor, number: r.number, date: r.accounting_date, currency: r.currency, amount: formatAmount(r.amount), expenseAccount: r.expense_account_id } : null,
       };
     });
+  }
+
+  /** All or nothing. Keeps the original file; unchanged rows are not duplicated. */
+  importRevolut(bytes: Buffer): { added: number; unchanged: number } {
+    let legs: ReturnType<typeof readRevolutCsv>;
+    try { legs = readRevolutCsv(bytes); } catch (e) { throw new UserError((e as Error).message); }
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    return this.tx(() => {
+      if (this.one("SELECT 1 FROM bank_import WHERE company_id = ? AND sha256 = ?", this.company, sha)) return { added: 0, unchanged: legs.length };
+      this.run("INSERT INTO bank_import VALUES (?,?,?,?)", this.company, sha, bytes, new Date().toISOString());
+      let added = 0;
+      for (const l of legs) {
+        const key = [this.company, l.upstreamId, l.currency] as const;
+        const where = "company_id = ? AND provider = 'revolut-csv' AND upstream_id = ? AND currency = ?";
+        if (this.one(`SELECT 1 FROM bank_transaction WHERE ${where} AND content_sha256 = ?`, ...key, l.contentSha256)) continue;
+        const rev = this.one<{ v: bigint }>(`SELECT COALESCE(max(revision), 0) + 1 AS v FROM bank_transaction WHERE ${where}`, ...key)!.v;
+        this.run("INSERT INTO bank_transaction VALUES (?,'revolut-csv',?,?,?,?,?,?,?,?,?,?)",
+          this.company, l.upstreamId, l.currency, rev, sha, l.contentSha256, l.state, l.bookedDate, l.amount, l.fee, l.description);
+        added++;
+      }
+      return { added, unchanged: legs.length - added };
+    });
+  }
+
+  private latestBank() {
+    return this.all<{ upstream_id: string; currency: string; state: string; booked_date: string | null; amount: bigint; fee: bigint; description: string; category: string | null }>(
+      `SELECT t.upstream_id, t.currency, t.state, t.booked_date, t.amount, t.fee, t.description,
+         (SELECT c.account_id FROM bank_category c WHERE c.company_id = t.company_id AND c.provider = t.provider
+            AND c.upstream_id = t.upstream_id AND c.currency = t.currency ORDER BY c.version DESC LIMIT 1) AS category
+       FROM bank_transaction t WHERE t.company_id = ? AND t.revision = (SELECT max(revision) FROM bank_transaction x
+         WHERE x.company_id = t.company_id AND x.provider = t.provider AND x.upstream_id = t.upstream_id AND x.currency = t.currency)
+       ORDER BY t.booked_date DESC, t.upstream_id, t.currency`, this.company);
+  }
+
+  bankTransactions() {
+    return this.latestBank().map((t) => ({
+      id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
+      fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : suggestCategory(t.description),
+    }));
+  }
+
+  categorize(upstreamId: string, currency: string, account: string): void {
+    this.tx(() => {
+      const v = this.one<{ v: bigint }>(
+        "SELECT COALESCE(max(version), 0) + 1 AS v FROM bank_category WHERE company_id = ? AND provider = 'revolut-csv' AND upstream_id = ? AND currency = ?",
+        this.company, upstreamId, currency)!.v;
+      this.run("INSERT INTO bank_category VALUES (?,'revolut-csv',?,?,?,?,?,?)",
+        this.company, upstreamId, currency, v, account, this.reviewer, new Date().toISOString());
+    });
+  }
+
+  private ledgerRows(from: string, to: string) {
+    for (const d of [from, to]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new UserError("from and to must be YYYY-MM-DD");
+    if (from > to) throw new UserError("from must not be after to");
+    // A reversal carries the vendor, number and original of the entry it reverses.
+    return this.all<{ date: string; seq: bigint; entry: string; currency: string; code: string; name: string; type: string; debit: bigint; credit: bigint; vendor: string | null; number: string | null; sha256: string | null }>(
+      `SELECT e.accounting_date AS date, e.seq, e.id AS entry, e.currency, a.code, a.name, a.type, l.debit, l.credit,
+         k.vendor_key AS vendor, k.number_key AS number, d.sha256
+       FROM journal_entry e
+       JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id
+       JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id
+       LEFT JOIN expense_link k ON k.company_id = e.company_id AND k.entry_id = COALESCE(e.reverses_id, e.id)
+       LEFT JOIN document d ON d.company_id = k.company_id AND d.id = k.document_id
+       WHERE e.company_id = ? AND e.accounting_date BETWEEN ? AND ?
+       ORDER BY e.accounting_date, e.seq, l.line_no`, this.company, from, to);
+  }
+
+  /**
+   * Working view for the accountant, NOT a tax return: no GST treatment, no SGD conversion. Ledger
+   * expenses and bank outflows overlap, so they are reported side by side and never added together.
+   */
+  expenseReport(from: string, to: string) {
+    const add = (m: Map<string, { currency: string; account: string; net: bigint }>, currency: string, account: string, v: bigint) => {
+      const key = JSON.stringify([currency, account]);
+      const cur = m.get(key) ?? { currency, account, net: 0n };
+      cur.net += v;
+      m.set(key, cur);
+    };
+    const ledger = new Map<string, { currency: string; account: string; net: bigint }>();
+    for (const r of this.ledgerRows(from, to)) if (r.type === "expense") add(ledger, r.currency, `${r.code} ${r.name}`, r.debit - r.credit);
+    const names = new Map(this.accounts().map((a) => [a.id, `${a.code} ${a.name}`]));
+    const bank = new Map<string, { currency: string; account: string; net: bigint }>();
+    for (const t of this.latestBank()) {
+      if (t.state !== "COMPLETED" || t.booked_date! < from || t.booked_date! > to || t.amount >= 0n) continue;
+      add(bank, t.currency, t.category ? names.get(t.category)! : "Uncategorized", -t.amount);
+    }
+    const out = (m: typeof ledger) => [...m.values()].sort((a, b) => (a.currency + a.account < b.currency + b.account ? -1 : 1))
+      .map((v) => ({ currency: v.currency, account: v.account, total: formatAmount(v.net) }));
+    return { from, to, ledger: out(ledger), bankOutflows: out(bank) };
+  }
+
+  ledgerCsv(from: string, to: string): string {
+    // Neutralize spreadsheet formulas in text that came from documents or people.
+    const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
+    const lines = this.ledgerRows(from, to).map((r) => [
+      r.date, String(r.seq), r.entry, r.currency, r.code, r.name, formatAmount(r.debit), formatAmount(r.credit), r.vendor ?? "", r.number ?? "", r.sha256 ?? "",
+    ].map(cell).join(","));
+    return ["date,seq,entry,currency,account_code,account_name,debit,credit,vendor_key,invoice_number_key,original_sha256", ...lines].join("\r\n") + "\r\n";
   }
 
   /** Net (debit - credit) per currency and account, summed in BigInt. */

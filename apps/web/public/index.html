@@ -33,6 +33,14 @@
 </main>
 <h2>Trial balance</h2>
 <table><thead><tr><th>Currency</th><th>Account</th><th class="num">Net</th></tr></thead><tbody id="tb"></tbody></table>
+<h2>Bank transactions (Revolut CSV)</h2>
+<label class="upload">Import CSV<input id="csv" type="file" accept=".csv,text/csv"></label>
+<table><thead><tr><th>Date</th><th>Description</th><th>State</th><th class="num">Amount</th><th class="num">Fee</th><th>Category</th></tr></thead><tbody id="bank"></tbody></table>
+<h2>Expense report</h2>
+<p>Working view only: no GST treatment and no SGD conversion. Ledger and bank figures overlap; do not add them.</p>
+<form id="range"><label>From<input name="from" type="date" required></label><label>To<input name="to" type="date" required></label><button>Show</button></form>
+<p><a id="export" hidden download>Download ledger CSV</a></p>
+<table><thead><tr><th>Source</th><th>Currency</th><th>Category</th><th class="num">Total</th></tr></thead><tbody id="report"></tbody></table>
 <script type="module" src="/app.js"></script>
 </body>
 </html>
