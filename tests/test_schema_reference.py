@@ -339,7 +339,8 @@ class SchemaReferenceTest(unittest.TestCase):
 
     def test_candidate_new_credit_limit_rejects_overallocation(self):
         for migration in ("0007_candidate_latest_extraction.sql", "0008_candidate_expense_atomic_link.sql",
-                          "0009_candidate_expense_review_binding.sql", "0010_candidate_new_credit_limit.sql"):
+                          "0009_candidate_expense_review_binding.sql", "0010_candidate_new_credit_limit.sql",
+                          "0011_candidate_expense_reversal_guard.sql"):
             self.db.executescript((SCHEMA / migration).read_text())
         with self.db:
             self.db.execute("INSERT INTO account VALUES ('c','expense','300','Expense','expense',NULL)")
@@ -376,6 +377,37 @@ class SchemaReferenceTest(unittest.TestCase):
         with self.db:
             post("c3", "d", "credit", 40, 3)
         self.assertEqual(self.db.execute("SELECT count(*) FROM expense_posting").fetchone()[0], 3)
+
+        def reverse(original, entry, sequence, date="2026-12-22"):
+            self.db.execute("""INSERT INTO journal_line
+                SELECT company_id, ?, number, account_id, currency, scale,
+                       CASE side WHEN 'debit' THEN 'credit' ELSE 'debit' END, amount, base_amount
+                FROM journal_line WHERE company_id='c' AND entry_id=?""", (entry, original))
+            self.db.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", entry, entry, "f" * 64, date, "Reversal", "2026-12-22T00:00:00Z",
+                             sequence, original, "SGD", 2, "SGD", 2, None))
+
+        # An invoice cannot be reversed while either credit remains active.
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                reverse("inv", "ri", 4)
+        with self.db:
+            reverse("c1", "rc1", 4)
+            post("c2", "c", "credit", 50, 5)
+        # Reactivating 60 would exceed 100 while 40 + 50 remain active.
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                reverse("rc1", "rrc1", 6)
+        with self.db:
+            reverse("c3", "rc3", 6, date="2026-12-23")
+        # A different credit chain cannot be backdated before the latest family event.
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                reverse("c2", "rc2", 7, date="2026-12-22")
+        with self.db:
+            reverse("c2", "rc2", 7, date="2026-12-23")
+            reverse("rc1", "rrc1", 8, date="2026-12-23")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_candidate_period_locks_block_posts_and_reversals(self):
         self.db.execute("PRAGMA recursive_triggers=OFF")
