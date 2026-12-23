@@ -77,6 +77,15 @@ def _audit_snapshot(connection):
                 finding(company, doc, 'posting_root_is_reversal')
                 malformed = True
                 continue
+            first, second = root_lines[1], root_lines[2]
+            if (set((first['side'], second['side'])) != {'debit', 'credit'}
+                or first['amount'] <= 0 or first['amount'] != second['amount']
+                or first['base_amount'] <= 0 or first['base_amount'] != second['base_amount']
+                or any(line['currency'] != journal['currency'] or line['scale'] != journal['scale']
+                       for line in (first, second))):
+                finding(company, doc, 'invalid_posting_lines')
+                malformed = True
+                continue
             if p['kind'] == 'credit' and (
                 p['vendor_key'] != invoice['vendor_key'] or journal['currency'] != root['currency']
                 or journal['scale'] != root['scale'] or root_lines[1]['account_id'] != inv_lines[2]['account_id']
