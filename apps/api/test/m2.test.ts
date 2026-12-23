@@ -28,10 +28,10 @@ test("import is idempotent and keeps revisions; categories are confirmed, not as
   let rows = t.books.bankTransactions();
   assert.equal(rows.length, 2);
   assert.deepEqual([rows.find((r) => r.id === "a")!.category, rows.find((r) => r.id === "a")!.suggestion], [null, "software"]);
-  assert.throws(() => t.books.categorize("a", "EUR", "payables"), /expense account/);
-  assert.throws(() => t.books.categorize("zz", "EUR", "software"), /unknown bank transaction/);
-  t.books.categorize("a", "EUR", "office");
-  t.books.categorize("a", "EUR", "software");
+  assert.throws(() => t.books.categorize("a", "EUR", 1n, "payables"), /expense account/);
+  assert.throws(() => t.books.categorize("zz", "EUR", 1n, "software"), /unknown or outdated/);
+  t.books.categorize("a", "EUR", 1n, "office");
+  t.books.categorize("a", "EUR", 1n, "software");
   rows = t.books.bankTransactions();
   assert.equal(rows.find((r) => r.id === "a")!.category, "software");
   assert.throws(() => t.books.importRevolut(csv("c,2026-03-01,COMPLETED,x,-1,0,EUR", "d,2026-03-01,COMPLETED,x,oops,0,EUR")));
@@ -81,5 +81,25 @@ test("suggest is off without a runner; with one it only proposes and cleans up",
   }
   assert.ok(staged && !existsSync(staged));
   assert.equal(t.books.documents()[0]!.status, "received");
+  t.done();
+});
+
+test("a change back to an earlier version is refused, and a changed row needs its category confirmed again", () => {
+  const t = temp();
+  const a = csv("a,2026-03-01,COMPLETED,Hetzner,-10.00,0,EUR");
+  const b = csv("a,2026-03-01,COMPLETED,Hetzner,-12.00,0,EUR");
+  t.books.importRevolut(a);
+  t.books.categorize("a", "EUR", 1n, "software");
+  t.books.importRevolut(b);
+  let row = t.books.bankTransactions()[0]!;
+  assert.deepEqual([row.category, row.suggestion, row.changed, row.revision], [null, "software", true, 2]);
+  assert.throws(() => t.books.categorize("a", "EUR", 1n, "software"), /outdated/);
+  t.books.categorize("a", "EUR", 2n, "software");
+  // the same rows in a different file (so the whole-file check does not apply), plus a new one
+  const back = csv("n,2026-03-04,COMPLETED,new,-1.00,0,EUR", "a,2026-03-01,COMPLETED,Hetzner,-10.00,0,EUR");
+  assert.throws(() => t.books.importRevolut(back), /older version.*nothing was imported/);
+  row = t.books.bankTransactions()[0]!;
+  assert.equal(t.books.bankTransactions().length, 1);
+  assert.deepEqual([row.amount, row.category], ["-12.00", "software"]);
   t.done();
 });

@@ -33,10 +33,13 @@ CREATE TABLE bank_category (
   upstream_id TEXT NOT NULL,
   currency TEXT NOT NULL,
   version INTEGER NOT NULL CHECK (version > 0),
+  revision INTEGER NOT NULL, -- the transaction revision the owner was looking at
   account_id TEXT NOT NULL,
   decided_by TEXT NOT NULL CHECK (length(decided_by) BETWEEN 1 AND 128),
   decided_at TEXT NOT NULL,
   PRIMARY KEY (company_id, provider, upstream_id, currency, version),
+  FOREIGN KEY (company_id, provider, upstream_id, currency, revision)
+    REFERENCES bank_transaction(company_id, provider, upstream_id, currency, revision),
   FOREIGN KEY (company_id, account_id) REFERENCES account(company_id, id)
 ) STRICT;
 
@@ -64,8 +67,8 @@ BEGIN
   SELECT RAISE(ABORT, 'category version must be next')
   WHERE NEW.version <> COALESCE((SELECT max(version) FROM bank_category WHERE company_id = NEW.company_id
     AND provider = NEW.provider AND upstream_id = NEW.upstream_id AND currency = NEW.currency), 0) + 1;
-  SELECT RAISE(ABORT, 'unknown bank transaction')
-  WHERE NOT EXISTS (SELECT 1 FROM bank_transaction WHERE company_id = NEW.company_id AND provider = NEW.provider
+  SELECT RAISE(ABORT, 'unknown or outdated bank transaction revision')
+  WHERE NEW.revision IS NOT (SELECT max(revision) FROM bank_transaction WHERE company_id = NEW.company_id AND provider = NEW.provider
     AND upstream_id = NEW.upstream_id AND currency = NEW.currency);
   SELECT RAISE(ABORT, 'category must be an expense account')
   WHERE NOT EXISTS (SELECT 1 FROM account WHERE company_id = NEW.company_id AND id = NEW.account_id AND type = 'expense');

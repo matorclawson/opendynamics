@@ -87,10 +87,10 @@ function categoryCell(t) {
   select.onchange = sync;
   sync();
   save.onclick = guard(async () => {
-    await postJson("/api/bank/category", { id: t.id, currency: t.currency, account: select.value });
+    await postJson("/api/bank/category", { id: t.id, currency: t.currency, revision: t.revision, account: select.value });
     await refresh();
   });
-  td.append(select, save, el("small", t.category ? "" : t.suggestion ? " suggested" : ""));
+  td.append(select, save, el("small", t.changed ? " changed: confirm again" : t.category ? "" : t.suggestion ? " suggested" : ""));
   return td;
 }
 

@@ -212,7 +212,12 @@ export class Books {
       for (const l of legs) {
         const key = [this.company, l.upstreamId, l.currency] as const;
         const where = "company_id = ? AND provider = 'revolut-csv' AND upstream_id = ? AND currency = ?";
-        if (this.one(`SELECT 1 FROM bank_transaction WHERE ${where} AND content_sha256 = ?`, ...key, l.contentSha256)) continue;
+        const seen = this.one<{ latest: bigint }>(
+          `SELECT revision = (SELECT max(revision) FROM bank_transaction WHERE ${where}) AS latest
+             FROM bank_transaction WHERE ${where} AND content_sha256 = ?`, ...key, ...key, l.contentSha256);
+        if (seen?.latest === 1n) continue;
+        // An older export and a real change back look identical. Refuse the whole file rather than guess.
+        if (seen) throw new UserError(`transaction ${l.upstreamId} (${l.currency}) matches an older version than the one stored: nothing was imported`, 409);
         const rev = this.one<{ v: bigint }>(`SELECT COALESCE(max(revision), 0) + 1 AS v FROM bank_transaction WHERE ${where}`, ...key)!.v;
         this.run("INSERT INTO bank_transaction VALUES (?,'revolut-csv',?,?,?,?,?,?,?,?,?,?)",
           this.company, l.upstreamId, l.currency, rev, sha, l.contentSha256, l.state, l.bookedDate, l.amount, l.fee, l.description);
@@ -223,10 +228,13 @@ export class Books {
   }
 
   private latestBank() {
-    return this.all<{ upstream_id: string; currency: string; state: string; booked_date: string | null; amount: bigint; fee: bigint; description: string; category: string | null }>(
+    return this.all<{ upstream_id: string; currency: string; state: string; booked_date: string | null; amount: bigint; fee: bigint; description: string; category: string | null; previous: string | null; revision: bigint }>(
       `SELECT t.upstream_id, t.currency, t.state, t.booked_date, t.amount, t.fee, t.description,
+         t.revision,
          (SELECT c.account_id FROM bank_category c WHERE c.company_id = t.company_id AND c.provider = t.provider
-            AND c.upstream_id = t.upstream_id AND c.currency = t.currency ORDER BY c.version DESC LIMIT 1) AS category
+            AND c.upstream_id = t.upstream_id AND c.currency = t.currency AND c.revision = t.revision ORDER BY c.version DESC LIMIT 1) AS category,
+         (SELECT c.account_id FROM bank_category c WHERE c.company_id = t.company_id AND c.provider = t.provider
+            AND c.upstream_id = t.upstream_id AND c.currency = t.currency ORDER BY c.version DESC LIMIT 1) AS previous
        FROM bank_transaction t WHERE t.company_id = ? AND t.revision = (SELECT max(revision) FROM bank_transaction x
          WHERE x.company_id = t.company_id AND x.provider = t.provider AND x.upstream_id = t.upstream_id AND x.currency = t.currency)
        ORDER BY t.booked_date DESC, t.upstream_id, t.currency`, this.company);
@@ -235,17 +243,18 @@ export class Books {
   bankTransactions() {
     return this.latestBank().map((t) => ({
       id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
-      fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : suggestCategory(t.description),
+      fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? suggestCategory(t.description),
+      revision: Number(t.revision), changed: !t.category && t.previous !== null,
     }));
   }
 
-  categorize(upstreamId: string, currency: string, account: string): void {
+  categorize(upstreamId: string, currency: string, revision: bigint, account: string): void {
     this.tx(() => {
       const v = this.one<{ v: bigint }>(
         "SELECT COALESCE(max(version), 0) + 1 AS v FROM bank_category WHERE company_id = ? AND provider = 'revolut-csv' AND upstream_id = ? AND currency = ?",
         this.company, upstreamId, currency)!.v;
-      this.run("INSERT INTO bank_category VALUES (?,'revolut-csv',?,?,?,?,?,?)",
-        this.company, upstreamId, currency, v, account, this.reviewer, new Date().toISOString());
+      this.run("INSERT INTO bank_category VALUES (?,'revolut-csv',?,?,?,?,?,?,?)",
+        this.company, upstreamId, currency, v, revision, account, this.reviewer, new Date().toISOString());
     });
   }
 

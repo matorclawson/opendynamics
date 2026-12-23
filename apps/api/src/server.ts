@@ -109,9 +109,10 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/documents") return reply(201, books.addDocument(await body(req, 8 * 1024 * 1024)));
         if (path === "/api/bank/import") return reply(201, books.importRevolut(await body(req, 5 * 1024 * 1024)));
         if (path === "/api/bank/category") {
-          const o = await json(req, ["id", "currency", "account"]);
-          if (typeof o["id"] !== "string" || typeof o["currency"] !== "string" || typeof o["account"] !== "string") throw new UserError("fields must be strings");
-          books.categorize(o["id"], o["currency"], o["account"]);
+          const o = await json(req, ["id", "currency", "revision", "account"]);
+          if (typeof o["id"] !== "string" || typeof o["currency"] !== "string" || typeof o["account"] !== "string" || typeof o["revision"] !== "bigint")
+            throw new UserError("id, currency and account must be strings and revision an integer");
+          books.categorize(o["id"], o["currency"], o["revision"], o["account"]);
           return reply(201, {});
         }
         const s = /^\/api\/documents\/([0-9a-f-]{36})\/suggest$/.exec(path);

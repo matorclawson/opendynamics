@@ -67,7 +67,7 @@ export function readRevolutCsv(bytes: Uint8Array): BankLeg[] {
     seen.add(key);
     const completed = get("Date completed (UTC)");
     const date = /^(\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?)?$/.exec(completed)?.[1] ?? null;
-    if (completed !== "" && date === null) throw new RangeError(`${at}: unrecognized completion date`);
+    if (completed !== "" && (date === null || !new Date(`${date}T00:00:00Z`).toJSON()?.startsWith(date))) throw new RangeError(`${at}: unrecognized completion date`);
     if (state === "COMPLETED" && date === null) throw new RangeError(`${at}: completed row without a date`);
     // Every column is part of the identity of a revision, independent of column order.
     const content = JSON.stringify(header.map((h, i) => [h, row[i]]).sort((a, b) => (a[0]! < b[0]! ? -1 : 1)));
