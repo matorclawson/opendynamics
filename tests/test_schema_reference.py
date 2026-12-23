@@ -197,8 +197,17 @@ class SchemaReferenceTest(unittest.TestCase):
             missing = Path(directory) / "missing.sqlite"
             result = subprocess.run([sys.executable, "-B", str(script), str(missing)],
                                     capture_output=True, text=True, check=False)
-            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('credit history audit failed:', result.stderr)
             self.assertFalse(missing.exists())
+            invalid = Path(directory) / "invalid.sqlite"
+            invalid.write_bytes(b"not a SQLite database")
+            result = subprocess.run([sys.executable, "-B", str(script), str(invalid)],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('credit history audit failed:', result.stderr)
 
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")

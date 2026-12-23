@@ -7,6 +7,7 @@ from collections import defaultdict
 import json
 from pathlib import Path
 import sqlite3
+import sys
 
 
 def audit(connection):
@@ -154,9 +155,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('database', type=Path)
     args = parser.parse_args()
-    uri = args.database.resolve().as_uri() + '?mode=ro'
-    with sqlite3.connect(uri, uri=True) as db:
-        findings = audit(db)
+    try:
+        uri = args.database.resolve().as_uri() + '?mode=ro'
+        with sqlite3.connect(uri, uri=True) as db:
+            findings = audit(db)
+    except (sqlite3.Error, OSError) as error:
+        print(f'credit history audit failed: {error}', file=sys.stderr)
+        return 2
     print(json.dumps({'findings': findings}, indent=2))
     return 1 if findings else 0
 
