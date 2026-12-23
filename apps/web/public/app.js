@@ -108,7 +108,7 @@ async function report(q) {
   // Hide first: a failed request must not leave old totals looking current.
   shownRange = null;
   $("report").replaceChildren();
-  $("export").hidden = true;
+  $("export").hidden = $("pack").hidden = true;
   const r = await api(`/api/reports/expenses?${q}`);
   const rows = [...r.ledger.map((x) => ["Ledger", x]), ...r.bankOutflows.map((x) => ["Bank outflow", x])];
   $("report").replaceChildren(...rows.map(([source, x]) => {
@@ -117,7 +117,8 @@ async function report(q) {
     return tr;
   }));
   $("export").href = `/api/reports/ledger.csv?${q}`;
-  $("export").hidden = false;
+  $("pack").href = `/api/reports/pack.zip?${q}`;
+  $("export").hidden = $("pack").hidden = false;
   shownRange = q;
 }
 

@@ -97,6 +97,11 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/trial-balance") return reply(200, books.trialBalance());
         if (path === "/api/bank") return reply(200, books.bankTransactions());
         if (path === "/api/reports/expenses") return reply(200, books.expenseReport(...range()));
+        if (path === "/api/reports/pack.zip") {
+          const pack = books.accountantPack(...range());
+          res.setHeader("content-disposition", 'attachment; filename="accountant-pack.zip"');
+          return send(res, 200, "application/zip", pack);
+        }
         if (path === "/api/reports/ledger.csv") {
           const csv = books.ledgerCsv(...range());
           res.setHeader("content-disposition", 'attachment; filename="ledger.csv"');

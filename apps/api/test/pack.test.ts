@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { crc32 } from "node:zlib";
+import { Books } from "../src/books.ts";
+import { zip } from "../src/zip.ts";
+
+function unzip(buf: Buffer): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  let at = 0;
+  while (buf.readUInt32LE(at) === 0x04034b50) {
+    const size = buf.readUInt32LE(at + 18), n = buf.readUInt16LE(at + 26);
+    const data = buf.subarray(at + 30 + n, at + 30 + n + size);
+    assert.equal(crc32(data), buf.readUInt32LE(at + 14));
+    out.set(buf.toString("ascii", at + 30, at + 30 + n), data);
+    at += 30 + n + size;
+  }
+  return out;
+}
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+test("pack holds period ledger, cumulative balance, linked originals, exceptions and a true manifest", () => {
+  const dir = mkdtempSync(join(tmpdir(), "odpk-"));
+  const books = new Books(dir);
+  const add = (tag: string, number: string, date: string) => {
+    const bytes = Buffer.from(`%PDF-1.4\n% ${tag}\n`);
+    const { id } = books.addDocument(bytes);
+    books.review(id, { vendor: "Acme", number, date, currency: "EUR", amount: "10.00", expenseAccount: "software" });
+    books.post(id, 1n);
+    return bytes;
+  };
+  const before = add("before", "1", "2025-12-01"), inside = add("inside", "2", "2026-02-01");
+  const loose = books.addDocument(Buffer.from("%PDF-1.4\n% loose\n")).id;
+  books.importRevolut(Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\nz,2026-02-02,COMPLETED,=evil,-3.00,0,EUR\n"));
+  const pack = books.accountantPack("2026-01-01", "2026-12-31");
+  assert.ok(pack.equals(books.accountantPack("2026-01-01", "2026-12-31")), "reproducible");
+  const files = unzip(pack);
+  const manifest = JSON.parse(files.get("manifest.json")!.toString());
+  assert.deepEqual(manifest.files.map((f: any) => f.name), [...files.keys()].filter((n) => n !== "manifest.json"));
+  for (const f of manifest.files) assert.equal(sha(files.get(f.name)!), f.sha256, f.name);
+  assert.ok(files.get(`originals/${sha(inside)}.pdf`)!.equals(inside));
+  assert.equal(files.has(`originals/${sha(before)}.pdf`), false);
+  assert.match(files.get("trial-balance.csv")!.toString(), /"EUR","6100","Software & cloud","20.00"/);
+  assert.match(files.get("unresolved.csv")!.toString(), new RegExp(`"document_not_posted","${loose}"`));
+  assert.match(files.get("unresolved.csv")!.toString(), /"bank_unreconciled","z","2026-02-02 COMPLETED EUR -3.00 fee 0.00 category none"/);
+  books.categorize("z", "EUR", 1n, "software");
+  assert.match(unzip(books.accountantPack("2026-01-01", "2026-12-31")).get("unresolved.csv")!.toString(), /"bank_unreconciled","z",.*category software/);
+  assert.match(files.get("README.txt")!.toString(), /reconciliation is NOT performed/);
+  assert.match(files.get("trial-balance.csv")!.toString(), /"EUR","2000","Accounts payable","-20.00"/);
+  // reversal-only period: the net is a negative number, not text
+  const old = books.documents().find((d) => d.review?.number === "1")!;
+  books.reverse(old.id, "2027-01-05");
+  const later = unzip(books.accountantPack("2027-01-01", "2027-12-31"));
+  assert.match(later.get("expense-report.csv")!.toString(), /"ledger","EUR","6100 Software & cloud","-10.00"/);
+  for (const bad of ["-1+cmd", "-1.00+1", "=1", "-0001", "-001.00"]) {
+    books.importRevolut(Buffer.from(`ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n${bad},2027-02-02,COMPLETED,x,-1.00,0,EUR\n`));
+    assert.ok(books.accountantPack("2027-01-01", "2027-12-31").includes(`"'${bad}"`), `text stays neutralized: ${bad}`);
+  }
+  writeFileSync(join(dir, "objects", sha(inside)), "tampered");
+  assert.throws(() => books.accountantPack("2026-01-01", "2026-12-31"), /corrupt/);
+  assert.throws(() => books.accountantPack("2026-02-30", "2026-12-31"), /real dates/);
+  books.close();
+  rmSync(dir, { recursive: true });
+});
+
+test("archive names cannot escape or repeat", () => {
+  for (const name of ["../x", "a/../b", "/abs", "a/b/c", ".hidden", "a\\b"]) assert.throws(() => zip([{ name, data: Buffer.alloc(0) }]), RangeError, name);
+  assert.throws(() => zip([{ name: "a", data: Buffer.alloc(0) }, { name: "a", data: Buffer.alloc(0) }]), RangeError);
+});

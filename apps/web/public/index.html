@@ -39,7 +39,7 @@
 <h2>Expense report</h2>
 <p>Working view only: no GST treatment and no SGD conversion. Ledger and bank figures overlap; do not add them.</p>
 <form id="range"><label>From<input name="from" type="date" required></label><label>To<input name="to" type="date" required></label><button>Show</button></form>
-<p><a id="export" hidden download>Download ledger CSV</a></p>
+<p><a id="export" hidden download>Download ledger CSV</a> <a id="pack" hidden download>Download accountant pack (ZIP)</a></p>
 <table><thead><tr><th>Source</th><th>Currency</th><th>Category</th><th class="num">Total</th></tr></thead><tbody id="report"></tbody></table>
 <script type="module" src="/app.js"></script>
 </body>
