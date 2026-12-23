@@ -43,3 +43,64 @@ test("changed applied migration is detected", () => {
   db.prepare("UPDATE schema_migration SET sha256 = 'x'").run();
   assert.throws(() => migrate(db), /changed after/);
 });
+
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+function dirWith(files: Record<string, string>) {
+  const d = mkdtempSync(join(tmpdir(), "odm-"));
+  for (const [n, s] of Object.entries(files)) writeFileSync(join(d, n), s);
+  return d;
+}
+test("foreign and non-empty unrecognized databases are refused without mutation", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE x (a)");
+  assert.throws(() => migrate(db), /unrecognized/);
+  assert.equal((db.prepare("SELECT count(*) n FROM sqlite_schema").get() as { n: number }).n, 1);
+  const db2 = new DatabaseSync(":memory:");
+  db2.exec("PRAGMA application_id = 42");
+  assert.throws(() => migrate(db2), /application_id/);
+});
+test("unknown, missing, reordered and altered history rejected", () => {
+  const d1 = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER) STRICT;", "0002_b.sql": "CREATE TABLE b (x INTEGER) STRICT;" });
+  const db = openDatabase(":memory:");
+  migrate(db, d1);
+  const only1 = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER) STRICT;" });
+  assert.throws(() => migrate(db, only1), /unknown to this build/);
+  const renamed = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER) STRICT;", "0002_c.sql": "CREATE TABLE b (x INTEGER) STRICT;" });
+  assert.throws(() => migrate(db, renamed), /mismatch/);
+  const gap = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER) STRICT;", "0002_b.sql": "CREATE TABLE b (x INTEGER) STRICT;", "0000_z.sql": "SELECT 1;" });
+  assert.throws(() => migrate(db, gap), /mismatch/);
+  const altered = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER, y) STRICT;", "0002_b.sql": "CREATE TABLE b (x INTEGER) STRICT;" });
+  assert.throws(() => migrate(db, altered), /changed after/);
+  for (const d of [d1, only1, renamed, gap, altered]) rmSync(d, { recursive: true });
+});
+test("failing later migration rolls back everything including identity", () => {
+  const d = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER) STRICT;", "0002_bad.sql": "CREATE TABLE a (x INTEGER);" });
+  const db = new DatabaseSync(":memory:");
+  assert.throws(() => migrate(db, d));
+  assert.equal((db.prepare("SELECT count(*) n FROM sqlite_schema").get() as { n: number }).n, 0);
+  assert.equal((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id, 0);
+  rmSync(d, { recursive: true });
+});
+test("concurrent startup: second migrator is locked out, then sees applied state", () => {
+  const dir = mkdtempSync(join(tmpdir(), "odf-"));
+  const path = join(dir, "t.sqlite");
+  const a = new DatabaseSync(path, { timeout: 0 }), b = new DatabaseSync(path, { timeout: 0 });
+  a.exec("BEGIN IMMEDIATE");
+  assert.throws(() => migrate(b), /locked|busy/i);
+  a.exec("ROLLBACK");
+  assert.deepEqual(migrate(a), ["0001_documents.sql"]);
+  assert.deepEqual(migrate(b), []);
+  a.close(); b.close(); rmSync(dir, { recursive: true });
+});
+test("UPSERT conflicts abort and integrity holds", () => {
+  const db = fresh();
+  assert.throws(() => db.prepare("INSERT INTO document VALUES ('c1','d1',?, 'image/png', 5, 't') ON CONFLICT DO UPDATE SET size = 5").run(H2), /already exists/);
+  assert.throws(() => db.prepare("INSERT INTO document VALUES ('c1','d7',?, 'image/png', 5, 't') ON CONFLICT (company_id, sha256) DO UPDATE SET size = 5").run(H1), /already exists/);
+  assert.equal((db.prepare("SELECT size FROM document WHERE id='d1'").get() as { size: number }).size, 10);
+  assert.equal(db.prepare("PRAGMA foreign_key_check").all().length, 0);
+  assert.equal((db.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check, "ok");
+});

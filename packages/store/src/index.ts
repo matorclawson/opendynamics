@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
 const DIR = fileURLToPath(new URL("../migrations/", import.meta.url));
 
@@ -11,33 +12,57 @@ export function openDatabase(path: string): DatabaseSync {
   return db;
 }
 
-/** Applies pending migrations in order, each in one transaction; records name + sha256. */
+const APPLICATION_ID = 0x4f445943; // "ODYC"
+
+interface Known { name: string; sha: string; sql: string }
+
+function loadKnown(dir: string): Known[] {
+  return readdirSync(dir).filter((f) => /^\d{4}_.+\.sql$/.test(f)).sort().map((name) => {
+    const sql = readFileSync(join(dir, name), "utf8");
+    return { name, sha: createHash("sha256").update(sql).digest("hex"), sql };
+  });
+}
+
+/**
+ * Fail-closed migrator. Under one IMMEDIATE transaction (the migration lock): establish database
+ * identity, verify the entire applied history is an exact ordered prefix of the known set with
+ * matching checksums, then apply the rest and run integrity checks. Any failure rolls back everything.
+ */
 export function migrate(db: DatabaseSync, dir: string = DIR): string[] {
-  db.exec("CREATE TABLE IF NOT EXISTS schema_migration (name TEXT PRIMARY KEY, sha256 TEXT NOT NULL) STRICT");
-  const applied = new Map(
-    (db.prepare("SELECT name, sha256 FROM schema_migration").all() as { name: string; sha256: string }[]).map((r) => [r.name, r.sha256]),
-  );
-  const ran: string[] = [];
-  for (const name of readdirSync(dir).filter((f) => /^\d{4}_.+\.sql$/.test(f)).sort()) {
-    const sql = readFileSync(dir + name, "utf8");
-    const sha = createHash("sha256").update(sql).digest("hex");
-    const prev = applied.get(name);
-    if (prev !== undefined) {
-      if (prev !== sha) throw new Error(`migration ${name} changed after being applied`);
-      continue;
+  const known = loadKnown(dir);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const appId = (db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id;
+    const objects = (db.prepare("SELECT count(*) n FROM sqlite_schema").get() as { n: number }).n;
+    if (appId === 0) {
+      if (objects !== 0) throw new Error("refusing to migrate an unrecognized non-empty database");
+      db.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
+    } else if (appId !== APPLICATION_ID) {
+      throw new Error("database application_id is not OpenDynamics");
     }
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      db.exec(sql);
-      db.prepare("INSERT INTO schema_migration (name, sha256) VALUES (?, ?)").run(name, sha);
-      db.exec("COMMIT");
-    } catch (e) {
-      db.exec("ROLLBACK");
-      throw e;
+    db.exec("CREATE TABLE IF NOT EXISTS schema_migration (seq INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, sha256 TEXT NOT NULL) STRICT");
+    const applied = db.prepare("SELECT name, sha256 FROM schema_migration ORDER BY seq").all() as { name: string; sha256: string }[];
+    if (applied.length > known.length) throw new Error("database has migrations unknown to this build");
+    applied.forEach((row, i) => {
+      const k = known[i]!;
+      if (row.name !== k.name) throw new Error(`migration history mismatch at ${i}: applied ${row.name}, expected ${k.name}`);
+      if (row.sha256 !== k.sha) throw new Error(`migration ${k.name} changed after being applied`);
+    });
+    const ran: string[] = [];
+    for (const k of known.slice(applied.length)) {
+      db.exec(k.sql);
+      db.prepare("INSERT INTO schema_migration (name, sha256) VALUES (?, ?)").run(k.name, k.sha);
+      ran.push(k.name);
     }
-    ran.push(name);
+    if (db.prepare("PRAGMA foreign_key_check").all().length !== 0) throw new Error("foreign_key_check failed");
+    const ic = db.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
+    if (ic.length !== 1 || ic[0]!.integrity_check !== "ok") throw new Error("integrity_check failed");
+    db.exec("COMMIT");
+    return ran;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
   }
-  return ran;
 }
 
 /** sqlite-schema-json-v1-sha256 compatible with PR #1's fingerprint algorithm. */
