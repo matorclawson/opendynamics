@@ -174,7 +174,7 @@ def _audit_snapshot(connection, verify_evidence):
                     if (any(chain[field] != previous_entry[field] for field in header_fields)
                         or set(parent_lines) != set(reversal_lines)
                         or any(any(reversal_lines[n][field] != parent_lines[n][field] for field in line_fields)
-                               or reversal_lines[n]['side'] == parent_lines[n]['side']
+                               or reversal_lines[n]['side'] != {'debit': 'credit', 'credit': 'debit'}.get(parent_lines[n]['side'])
                                for n in parent_lines if n in reversal_lines)):
                         finding(company, doc, 'invalid_reversal_content')
                         malformed = True
