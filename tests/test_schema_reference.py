@@ -168,6 +168,22 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_posting_lines'},
                       audit(self.db))
 
+    def test_credit_audit_rejects_wrong_company_base_unit(self):
+        with self.db:
+            self.post(entry="invoice")
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, 1, "invoice", "invoice", "vendor", "1", None))
+        self.assertEqual(audit(self.db), [])
+        # The altered header is internally consistent but contradicts the company.
+        self.db.execute("DROP TRIGGER journal_entry_update")
+        self.db.execute("UPDATE journal_entry SET base_currency='USD', valuation_note='rate' WHERE id='invoice'")
+        self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_posting_lines'},
+                      audit(self.db))
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")

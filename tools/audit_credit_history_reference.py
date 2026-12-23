@@ -22,6 +22,8 @@ def audit(connection):
 
 def _audit_snapshot(connection):
     connection.row_factory = sqlite3.Row
+    companies = {row['id']: (row['base_currency'], row['base_scale']) for row in
+                 connection.execute('SELECT id,base_currency,base_scale FROM company')}
     postings = connection.execute('SELECT company_id,document_id,entry_id,kind,vendor_key,original_document_id FROM expense_posting').fetchall()
     entries = connection.execute('SELECT company_id,id,sequence,reverses_id,accounting_date,currency,scale,base_currency,base_scale,valuation_note FROM journal_entry').fetchall()
     lines = connection.execute('SELECT company_id,entry_id,number,account_id,currency,scale,side,amount,base_amount FROM journal_line').fetchall()
@@ -78,7 +80,8 @@ def _audit_snapshot(connection):
                 malformed = True
                 continue
             first, second = root_lines[1], root_lines[2]
-            if (first['side'] != 'debit' or second['side'] != 'credit'
+            if ((journal['base_currency'], journal['base_scale']) != companies.get(company)
+                or first['side'] != 'debit' or second['side'] != 'credit'
                 or first['amount'] <= 0 or first['amount'] != second['amount']
                 or first['base_amount'] <= 0 or first['base_amount'] != second['base_amount']
                 or (journal['currency'] == journal['base_currency'] and (
