@@ -64,6 +64,26 @@ class SchemaReferenceTest(unittest.TestCase):
         self.db.execute("CREATE TABLE example (id INTEGER PRIMARY KEY) STRICT")
         self.assertNotEqual(fingerprint(self.db), before)
 
+    def test_credit_audit_rejects_split_invoice_as_unsupported(self):
+        # A balanced three-line posting must not be mistaken for the supported
+        # predecessor two-line model merely because lines 1 and 2 exist.
+        with self.db:
+            self.db.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                ("c", "split", 1, "cash", "SGD", 2, "debit", 100, 100),
+                ("c", "split", 2, "income", "SGD", 2, "credit", 60, 60),
+                ("c", "split", 3, "income", "SGD", 2, "credit", 40, 40),
+            ])
+            self.db.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "split", "split", "a" * 64, "2026-12-22", "Split", "2026-12-22T00:00:00Z",
+                             1, None, "SGD", 2, "SGD", 2, None))
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, 1, "split", "invoice", "vendor", "1", None))
+        self.assertIn('missing_invoice_journal_or_lines', [item['code'] for item in audit(self.db)])
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")

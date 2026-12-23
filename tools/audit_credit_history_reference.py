@@ -24,7 +24,7 @@ def _audit_snapshot(connection):
     connection.row_factory = sqlite3.Row
     postings = connection.execute('SELECT company_id,document_id,entry_id,kind,vendor_key,original_document_id FROM expense_posting').fetchall()
     entries = connection.execute('SELECT company_id,id,sequence,reverses_id,accounting_date,currency,scale FROM journal_entry').fetchall()
-    lines = connection.execute('SELECT company_id,entry_id,number,account_id,amount FROM journal_line WHERE number IN (1,2)').fetchall()
+    lines = connection.execute('SELECT company_id,entry_id,number,account_id,amount FROM journal_line').fetchall()
     journals = {(x['company_id'], x['id']): x for x in entries}
     amounts = defaultdict(dict)
     children = defaultdict(list)
