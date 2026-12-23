@@ -574,8 +574,15 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(scope['review_json_checked'], 2)
         self.assertEqual(scope['review_bindings_checked'], 0)
         self.assertEqual(scope['pending_documents'], 1)
+        # A valid integer exceeding Python's conversion limit is not a duplicate key.
+        self.db.execute("INSERT INTO expense_review VALUES ('c','pending',3,1,?,'later')",
+                        ('{"large":' + '9' * 5000 + '}',))
+        findings, scope = audit(self.db, include_scope=True, verify_review_binding=True)
+        self.assertNotIn({'company_id': 'c', 'document_id': 'pending', 'code': 'review_duplicate_key',
+                          'review_version': 3}, findings)
+        self.assertEqual(scope['review_json_checked'], 3)
         self.db.execute('PRAGMA ignore_check_constraints=ON')
-        self.db.execute("INSERT INTO expense_review VALUES ('c','pending',3,1,?,'later')", ('{"x":NaN}',))
+        self.db.execute("INSERT INTO expense_review VALUES ('c','pending',4,1,?,'later')", ('{"x":NaN}',))
         self.db.execute('PRAGMA ignore_check_constraints=OFF')
         with self.assertRaisesRegex(sqlite3.DatabaseError, 'invalid review JSON'):
             audit(self.db, verify_review_binding=True)
