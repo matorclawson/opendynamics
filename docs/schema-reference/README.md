@@ -1,6 +1,6 @@
 # Executable predecessor schema reference
 
-`0001_books.sql` and `0002_expenses.sql` expand the `upgrade()` operations, including generated triggers, from the corresponding `src/zeoerp/ledger/migrations/versions/` files at preserved zeoerp head `e6b2a09`. They are a reference for the port, not OpenDynamics migrations. Apply them in order to an empty SQLite database with foreign keys enabled; the files do not manage migration versions or connection settings. The original Alembic migrations remain the provenance source.
+`0001_books.sql` and `0002_expenses.sql` expand the `upgrade()` operations, including generated triggers, from the corresponding `src/zeoerp/ledger/migrations/versions/` files at preserved zeoerp commit `e6b2a0922491bf8387207146fc0acf63d6f12f9f`. Those source files are copyright 2026 Dreamhuggers Pte. Ltd. and distributed under the [MIT license](LICENSE-zeoerp-MIT.txt), whose original copyright and permission notice is retained here. They are a reference for the port, not OpenDynamics migrations. Apply them in order to an empty SQLite database with foreign keys enabled; the files do not manage migration versions or connection settings. The original Alembic migrations remain the provenance source.
 
 SHA-256 of these exact SQL files:
 
