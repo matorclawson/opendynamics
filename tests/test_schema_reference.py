@@ -581,11 +581,16 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertNotIn({'company_id': 'c', 'document_id': 'pending', 'code': 'review_duplicate_key',
                           'review_version': 3}, findings)
         self.assertEqual(scope['review_json_checked'], 3)
-        self.db.execute('PRAGMA ignore_check_constraints=ON')
-        self.db.execute("INSERT INTO expense_review VALUES ('c','pending',4,1,?,'later')", ('{"x":NaN}',))
-        self.db.execute('PRAGMA ignore_check_constraints=OFF')
-        with self.assertRaisesRegex(sqlite3.DatabaseError, 'invalid review JSON'):
-            audit(self.db, verify_review_binding=True)
+        for payload in ('{"x":NaN}', '{"nested":{"x":1,"x":2},"later": }'):
+            with self.subTest(invalid_payload=payload):
+                self.db.execute('SAVEPOINT invalid_review')
+                self.db.execute('PRAGMA ignore_check_constraints=ON')
+                self.db.execute("INSERT INTO expense_review VALUES ('c','pending',4,1,?,'later')", (payload,))
+                self.db.execute('PRAGMA ignore_check_constraints=OFF')
+                with self.assertRaisesRegex(sqlite3.DatabaseError, 'invalid review JSON'):
+                    audit(self.db, verify_review_binding=True)
+                self.db.execute('ROLLBACK TO invalid_review')
+                self.db.execute('RELEASE invalid_review')
 
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")

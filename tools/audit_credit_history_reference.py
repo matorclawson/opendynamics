@@ -112,14 +112,11 @@ def _audit_snapshot(connection, verify_evidence, verify_review_binding):
     if verify_review_binding:
         # Reject ambiguous JSON before SQLite JSON1 or another consumer can
         # choose different values for duplicate keys. Do not log the payload.
-        class DuplicateReviewKey(ValueError):
-            pass
-
         def unique_object(pairs):
             result = {}
             for key, value in pairs:
                 if key in result:
-                    raise DuplicateReviewKey('duplicate review key')
+                    duplicate_key[0] = True
                 result[key] = value
             return result
 
@@ -128,14 +125,15 @@ def _audit_snapshot(connection, verify_evidence, verify_review_binding):
 
         for row in connection.execute('SELECT company_id,document_id,version,payload FROM expense_review'):
             scope['review_json_checked'] += 1
+            duplicate_key = [False]
             try:
                 # This pass only inspects object keys; avoid converting arbitrarily
-                # long JSON integers and hitting Python's integer string limit.
+                # long JSON integers and finish parsing even after a duplicate.
                 json.loads(row['payload'], object_pairs_hook=unique_object,
                            parse_constant=reject_constant, parse_int=lambda _value: None)
             except json.JSONDecodeError as error:
                 raise sqlite3.DatabaseError('invalid review JSON') from error
-            except DuplicateReviewKey:
+            if duplicate_key[0]:
                 finding(row['company_id'], row['document_id'], 'review_duplicate_key', row['version'])
 
         # Same narrow two-line model as candidate 0009; this checks stored
