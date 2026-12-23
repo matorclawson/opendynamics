@@ -362,6 +362,32 @@ class SchemaReferenceTest(unittest.TestCase):
             self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             ('c', 'doc', digest, 1, 'invoice', 'invoice', 'vendor', '1', None))
         self.assertEqual(audit(self.db, verify_evidence=True), [])
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'evidence-snapshot.sqlite')
+            reader = sqlite3.connect(path)
+            writer = sqlite3.connect(path)
+            try:
+                self.db.backup(reader)
+                self.assertEqual(reader.execute('PRAGMA journal_mode=WAL').fetchone()[0], 'wal')
+                writer.execute('DROP TRIGGER expense_document_update')
+                writer.commit()
+                changed = []
+
+                def alter_evidence_after_snapshot(sql):
+                    if not changed and sql.startswith('SELECT document.company_id,document.id,document.sha256'):
+                        changed.append(True)
+                        with writer:
+                            writer.execute("UPDATE expense_document SET content=? WHERE id='doc'", (b'altered',))
+
+                reader.set_trace_callback(alter_evidence_after_snapshot)
+                self.assertEqual(audit(reader, verify_evidence=True), [])
+                reader.set_trace_callback(None)
+                self.assertTrue(changed)
+                self.assertIn('evidence_digest_mismatch',
+                              [item['code'] for item in audit(reader, verify_evidence=True)])
+            finally:
+                reader.close()
+                writer.close()
         self.db.execute('DROP TRIGGER expense_document_update')
         self.db.execute("UPDATE expense_document SET content=? WHERE id='doc'", (b'altered',))
         self.assertEqual(audit(self.db), [])
