@@ -49,6 +49,9 @@ test("pack holds period ledger, cumulative balance, linked originals, exceptions
   books.categorize("z", "EUR", 1n, "software");
   assert.match(unzip(books.accountantPack("2026-01-01", "2026-12-31")).get("unresolved.csv")!.toString(), /"bank_unreconciled","z",.*category software/);
   assert.match(files.get("README.txt")!.toString(), /reconciliation is NOT performed/);
+  assert.match(files.get("README.txt")!.toString(), /Rows dated outside the period are not listed/);
+  const other = unzip(books.accountantPack("2027-01-01", "2027-12-31"));
+  assert.doesNotMatch(other.get("unresolved.csv")!.toString(), /"bank_unreconciled","z"/);
   assert.match(files.get("trial-balance.csv")!.toString(), /"EUR","2000","Accounts payable","-20.00"/);
   // reversal-only period: the net is a negative number, not text
   const old = books.documents().find((d) => d.review?.number === "1")!;
