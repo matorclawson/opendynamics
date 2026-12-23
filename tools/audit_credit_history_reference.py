@@ -5,6 +5,7 @@ Not a complete migration audit; findings include company and document IDs.
 import argparse
 from collections import defaultdict
 from datetime import date as CalendarDate
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -17,7 +18,7 @@ else:
     from fingerprint_schema_reference import fingerprint
 
 
-def audit(connection, expected_schema_sha256=None):
+def audit(connection, expected_schema_sha256=None, verify_evidence=False):
     """Read one consistent SQLite snapshot without committing caller work."""
     original_factory = connection.row_factory
     connection.execute('SAVEPOINT credit_history_audit')
@@ -27,13 +28,13 @@ def audit(connection, expected_schema_sha256=None):
                 raise ValueError('invalid expected schema fingerprint')
             if fingerprint(connection) != expected_schema_sha256:
                 raise sqlite3.DatabaseError('schema fingerprint mismatch')
-        return _audit_snapshot(connection)
+        return _audit_snapshot(connection, verify_evidence)
     finally:
         connection.row_factory = original_factory
         connection.execute('RELEASE SAVEPOINT credit_history_audit')
 
 
-def _audit_snapshot(connection):
+def _audit_snapshot(connection, verify_evidence):
     connection.row_factory = sqlite3.Row
     companies = {row['id']: (row['base_currency'], row['base_scale']) for row in
                  connection.execute('SELECT id,base_currency,base_scale FROM company')}
@@ -73,6 +74,13 @@ def _audit_snapshot(connection):
 
     def finding(company, document, code):
         findings.append({'company_id': company, 'document_id': document, 'code': code})
+
+    if verify_evidence:
+        for row in connection.execute('''SELECT document.company_id,document.id,document.sha256,document.content
+            FROM expense_document AS document JOIN expense_posting AS posting
+            ON posting.company_id=document.company_id AND posting.document_id=document.id'''):
+            if hashlib.sha256(row['content']).hexdigest() != row['sha256']:
+                finding(row['company_id'], row['id'], 'evidence_digest_mismatch')
 
     for p in postings:
         company, doc = p['company_id'], p['document_id']
@@ -201,11 +209,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('database', type=Path)
     parser.add_argument('--expected-schema-sha256', help='required sqlite-schema-json-v1-sha256 fingerprint')
+    parser.add_argument('--verify-evidence', action='store_true', help='check posted document bytes against stored SHA-256')
     args = parser.parse_args()
     try:
         uri = args.database.resolve().as_uri() + '?mode=ro'
         with sqlite3.connect(uri, uri=True) as db:
-            findings = audit(db, args.expected_schema_sha256)
+            findings = audit(db, args.expected_schema_sha256, args.verify_evidence)
     except (sqlite3.Error, OSError, ValueError) as error:
         print(f'credit history audit failed: {error}', file=sys.stderr)
         return 2

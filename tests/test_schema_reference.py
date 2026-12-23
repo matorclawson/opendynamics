@@ -350,6 +350,35 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'posting_root_is_reversal'},
                       audit(self.db))
 
+    def test_credit_audit_option_checks_stored_evidence_digest(self):
+        content = b'synthetic-evidence'
+        digest = hashlib.sha256(content).hexdigest()
+        with self.db:
+            self.post(entry='invoice', account='auditexpense', counter='cash')
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ('c', 'doc', digest, 'application/pdf', content, 'now'))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ('c', 'doc', digest, 1, 'invoice', 'invoice', 'vendor', '1', None))
+        self.assertEqual(audit(self.db, verify_evidence=True), [])
+        self.db.execute('DROP TRIGGER expense_document_update')
+        self.db.execute("UPDATE expense_document SET content=? WHERE id='doc'", (b'altered',))
+        self.assertEqual(audit(self.db), [])
+        self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'evidence_digest_mismatch'},
+                      audit(self.db, verify_evidence=True))
+        self.db.commit()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'evidence.sqlite'
+            with sqlite3.connect(path) as target:
+                self.db.backup(target)
+            script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
+            result = subprocess.run([sys.executable, '-B', str(script), str(path), '--verify-evidence'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('evidence_digest_mismatch', [item['code'] for item in json.loads(result.stdout)['findings']])
+            self.assertNotIn('altered', result.stdout)
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")
