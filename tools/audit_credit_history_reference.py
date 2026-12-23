@@ -229,6 +229,10 @@ def main():
     report = {
         'report_version': 1,
         'sqlite_version': sqlite3.sqlite_version,
+        'schema_fingerprint': None if args.expected_schema_sha256 is None else {
+            'algorithm': 'sqlite-schema-json-v1-sha256',
+            'sha256': args.expected_schema_sha256,
+        },
         'checks': {
             'foreign_keys': True,
             'schema_fingerprint': args.expected_schema_sha256 is not None,

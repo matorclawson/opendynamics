@@ -196,7 +196,7 @@ class SchemaReferenceTest(unittest.TestCase):
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout), {
-                "report_version": 1, "sqlite_version": sqlite3.sqlite_version,
+                "report_version": 1, "sqlite_version": sqlite3.sqlite_version, "schema_fingerprint": None,
                 "checks": {"foreign_keys": True, "schema_fingerprint": False, "evidence_digests": False},
                 "findings": [],
             })
@@ -311,7 +311,10 @@ class SchemaReferenceTest(unittest.TestCase):
                 if expected_code:
                     self.assertEqual(result.stdout, '')
                 else:
-                    self.assertTrue(json.loads(result.stdout)['checks']['schema_fingerprint'])
+                    report = json.loads(result.stdout)
+                    self.assertTrue(report['checks']['schema_fingerprint'])
+                    self.assertEqual(report['schema_fingerprint'],
+                                     {'algorithm': 'sqlite-schema-json-v1-sha256', 'sha256': expected})
 
     def test_schema_gated_credit_audit_uses_one_wal_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
