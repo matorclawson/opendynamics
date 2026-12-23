@@ -516,12 +516,19 @@ class SchemaReferenceTest(unittest.TestCase):
             self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
             self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             ('c', 'doc', 'a' * 64, 1, 'invoice', 'invoice', 'vendor', '1', None))
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ('other', 'doc', 'b' * 64, 'application/pdf', b'other', 'now'))
+            self.db.execute("INSERT INTO expense_dismissal VALUES ('other','doc','reason','now')")
+        findings, scope = audit(self.db, include_scope=True)
+        self.assertEqual(findings, [])
+        self.assertEqual((scope['posted_documents'], scope['dismissed_documents'],
+                          scope['posted_and_dismissed_documents'], scope['pending_documents']), (1, 1, 0, 0))
         self.db.execute('DROP TRIGGER expense_dismissal_validate')
         self.db.execute("INSERT INTO expense_dismissal VALUES ('c','doc','reason','now')")
         findings, scope = audit(self.db, include_scope=True)
         self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'posted_and_dismissed'}, findings)
         self.assertEqual((scope['posted_documents'], scope['dismissed_documents'],
-                          scope['posted_and_dismissed_documents'], scope['pending_documents']), (1, 1, 1, 0))
+                          scope['posted_and_dismissed_documents'], scope['pending_documents']), (1, 2, 1, 0))
 
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
