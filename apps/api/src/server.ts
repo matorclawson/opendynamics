@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { parseStrictJson } from "../../../packages/ledger/src/strict-json.ts";
 import { Books, UserError, type ReviewInput } from "./books.ts";
 import { localConfirm, type ApprovalGate } from "./approval.ts";
+import { propose } from "./proposal.ts";
+import type { ExtractionRunner } from "../../../packages/extractor/src/index.ts";
 
 const WEB = fileURLToPath(new URL("../../web/public/", import.meta.url));
 const STATIC: Record<string, [string, string]> = {
@@ -73,13 +75,15 @@ export function createPreview(books: Books, appPort: () => number): Server {
 }
 
 /** Local single-user server. No authentication: bind to loopback only. */
-export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm): Server {
+export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm, runner?: ExtractionRunner): Server {
   return createServer(async (req, res) => {
     const reply = (status: number, v: unknown) => send(res, status, "application/json", JSON.stringify(v));
     try {
       // Refuse DNS-rebinding and cross-site requests.
       if (!hostAllowed(req)) throw new UserError("unexpected host", 403);
-      const path = new URL(req.url ?? "/", "http://localhost").pathname;
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const path = url.pathname;
+      const range = () => [url.searchParams.get("from") ?? "", url.searchParams.get("to") ?? ""] as const;
       if (req.method === "GET") {
         const file = STATIC[path];
         if (file) {
@@ -91,11 +95,32 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/accounts") return reply(200, books.accounts());
         if (path === "/api/documents") return reply(200, books.documents());
         if (path === "/api/trial-balance") return reply(200, books.trialBalance());
+        if (path === "/api/bank") return reply(200, books.bankTransactions());
+        if (path === "/api/reports/expenses") return reply(200, books.expenseReport(...range()));
+        if (path === "/api/reports/ledger.csv") {
+          const csv = books.ledgerCsv(...range());
+          res.setHeader("content-disposition", 'attachment; filename="ledger.csv"');
+          return send(res, 200, "text/csv; charset=utf-8", csv);
+        }
       } else if (req.method === "POST") {
         const origin = req.headers.origin;
         if (req.headers["x-opendynamics"] !== "1" || (origin !== undefined && origin !== `http://${req.headers.host}`))
           throw new UserError("cross-site request refused", 403);
         if (path === "/api/documents") return reply(201, books.addDocument(await body(req, 8 * 1024 * 1024)));
+        if (path === "/api/bank/import") return reply(201, books.importRevolut(await body(req, 5 * 1024 * 1024)));
+        if (path === "/api/bank/category") {
+          const o = await json(req, ["id", "currency", "revision", "account"]);
+          if (typeof o["id"] !== "string" || typeof o["currency"] !== "string" || typeof o["account"] !== "string" || typeof o["revision"] !== "bigint")
+            throw new UserError("id, currency and account must be strings and revision an integer");
+          books.categorize(o["id"], o["currency"], o["revision"], o["account"]);
+          return reply(201, {});
+        }
+        const s = /^\/api\/documents\/([0-9a-f-]{36})\/suggest$/.exec(path);
+        if (s) {
+          if (!runner) throw new UserError("no extraction runner is configured", 501);
+          const c = books.content(s[1]!);
+          return reply(200, { verified: false, proposal: await propose(runner, c.bytes, c.mediaType) });
+        }
         const m = /^\/api\/documents\/([0-9a-f-]{36})\/(review|post|reverse)$/.exec(path);
         if (m) {
           const id = m[1]!;

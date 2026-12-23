@@ -1,7 +1,8 @@
 // All server and document text is rendered with textContent only.
 const $ = (id) => document.getElementById(id);
 const form = $("form");
-let docs = [], selected = null;
+let docs = [], selected = null, expenseAccounts = [];
+let shownRange = null; // query of the report currently on screen
 // Revision of the operator's unsaved edit (0 = none). Revisions never repeat, so a late response can
 // only clear the exact edit it submitted. A reload must never overwrite what the operator typed.
 let revision = 0, formDirty = 0, dateDirty = 0;
@@ -70,6 +71,8 @@ async function refresh(open) {
     tr.append(el("td", r.currency), el("td", `${r.code} ${r.name}`), el("td", r.net, "num"));
     return tr;
   }));
+  await refreshBank();
+  if (shownRange) await report(shownRange);
   list();
   // Read the selection after the requests: the operator may have switched documents meanwhile.
   const id = open ?? selected;
@@ -77,6 +80,47 @@ async function refresh(open) {
 }
 
 // Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
+function categoryCell(t) {
+  const td = document.createElement("td"), select = document.createElement("select"), save = el("button", "Confirm");
+  select.append(new Option("— choose —", ""), ...expenseAccounts.map((a) => new Option(a.name, a.id)));
+  select.value = t.category ?? t.suggestion ?? "";
+  select.setAttribute("aria-label", `Category for ${t.description}`);
+  const sync = () => { save.disabled = !select.value || select.value === t.category; };
+  select.onchange = sync;
+  sync();
+  save.onclick = guard(async () => {
+    await postJson("/api/bank/category", { id: t.id, currency: t.currency, revision: t.revision, account: select.value });
+    await refresh();
+  });
+  td.append(select, save, el("small", t.changed ? " changed: confirm again" : t.category ? "" : t.suggestion ? " suggested" : ""));
+  return td;
+}
+
+async function refreshBank() {
+  $("bank").replaceChildren(...(await api("/api/bank")).map((t) => {
+    const tr = document.createElement("tr");
+    tr.append(el("td", t.date ?? ""), el("td", t.description), el("td", t.state), el("td", `${t.currency} ${t.amount}`, "num"), el("td", t.fee, "num"), categoryCell(t));
+    return tr;
+  }));
+}
+
+async function report(q) {
+  // Hide first: a failed request must not leave old totals looking current.
+  shownRange = null;
+  $("report").replaceChildren();
+  $("export").hidden = true;
+  const r = await api(`/api/reports/expenses?${q}`);
+  const rows = [...r.ledger.map((x) => ["Ledger", x]), ...r.bankOutflows.map((x) => ["Bank outflow", x])];
+  $("report").replaceChildren(...rows.map(([source, x]) => {
+    const tr = document.createElement("tr");
+    tr.append(el("td", source), el("td", x.currency), el("td", x.account), el("td", x.total, "num"));
+    return tr;
+  }));
+  $("export").href = `/api/reports/ledger.csv?${q}`;
+  $("export").hidden = false;
+  shownRange = q;
+}
+
 const guard = (fn, { reloadOnError = false } = {}) => async (event) => {
   event?.preventDefault();
   if (document.body.inert) return;
@@ -93,6 +137,15 @@ $("file").onchange = guard(async () => {
   say(duplicate ? "That file was already added." : "Added.");
   await refresh(id);
 });
+$("csv").onchange = guard(async () => {
+  const file = $("csv").files[0];
+  if (!file) return;
+  $("csv").value = "";
+  const { added, unchanged } = await api("/api/bank/import", { method: "POST", body: file });
+  say(`Imported ${added} new or changed rows; ${unchanged} unchanged.`);
+  await refresh();
+});
+$("range").onsubmit = guard(() => report(new URLSearchParams(new FormData($("range"))).toString()));
 form.oninput = () => { formDirty = ++revision; buttons(); };
 $("reversal-date").oninput = () => { dateDirty = ++revision; };
 form.onsubmit = guard(async () => {
@@ -123,6 +176,9 @@ $("reverse").onclick = () => {
 };
 
 const { previewPort } = await api("/api/config");
-for (const a of await api("/api/accounts"))
-  if (a.type === "expense") form.elements.expenseAccount.append(new Option(a.name, a.id));
+expenseAccounts = (await api("/api/accounts")).filter((a) => a.type === "expense");
+for (const a of expenseAccounts) form.elements.expenseAccount.append(new Option(a.name, a.id));
+const year = new Date().getFullYear();
+$("range").elements.from.value = `${year}-01-01`;
+$("range").elements.to.value = `${year}-12-31`;
 await refresh();
