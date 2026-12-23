@@ -533,6 +533,8 @@ class SchemaReferenceTest(unittest.TestCase):
                           scope['posted_and_dismissed_documents'], scope['pending_documents']), (1, 2, 1, 0))
 
     def test_candidate_review_guard_rejects_duplicate_keys_at_any_depth(self):
+        self.db.execute('PRAGMA recursive_triggers=OFF')
+        self.db.executescript((SCHEMA / '0003_candidate_expense_no_replace.sql').read_text())
         self.db.executescript((SCHEMA / '0012_candidate_review_unique_keys.sql').read_text())
         with self.db:
             self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
@@ -548,6 +550,13 @@ class SchemaReferenceTest(unittest.TestCase):
         with self.db:
             self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,?,'now')",
                             ('{"a":{"x":1},"b":{"x":2},"items":[{"x":3},{"x":4}]}',))
+        original = self.db.execute("SELECT payload FROM expense_review WHERE document_id='doc'").fetchone()[0]
+        for payload in ('{"replacement":true}', '{"x":1,"x":2}'):
+            with self.subTest(replacement=payload), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute("INSERT OR REPLACE INTO expense_review VALUES ('c','doc',1,1,?,'later')", (payload,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE expense_review SET payload=? WHERE document_id='doc'", ('{"x":1,"x":2}',))
+        self.assertEqual(self.db.execute("SELECT payload FROM expense_review WHERE document_id='doc'").fetchone()[0], original)
         self.assertEqual(self.db.execute("SELECT count(*) FROM expense_review").fetchone()[0], 1)
         self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
