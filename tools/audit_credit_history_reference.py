@@ -226,7 +226,17 @@ def main():
     except (sqlite3.Error, OSError, ValueError) as error:
         print(f'credit history audit failed: {error}', file=sys.stderr)
         return 2
-    print(json.dumps({'findings': findings}, indent=2))
+    report = {
+        'report_version': 1,
+        'sqlite_version': sqlite3.sqlite_version,
+        'checks': {
+            'foreign_keys': True,
+            'schema_fingerprint': args.expected_schema_sha256 is not None,
+            'evidence_digests': args.verify_evidence,
+        },
+        'findings': findings,
+    }
+    print(json.dumps(report, indent=2))
     return 1 if findings else 0
 
 

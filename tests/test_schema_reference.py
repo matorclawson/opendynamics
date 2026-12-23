@@ -195,7 +195,11 @@ class SchemaReferenceTest(unittest.TestCase):
             result = subprocess.run([sys.executable, "-B", str(script), str(path)],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(result.stdout), {"findings": []})
+            self.assertEqual(json.loads(result.stdout), {
+                "report_version": 1, "sqlite_version": sqlite3.sqlite_version,
+                "checks": {"foreign_keys": True, "schema_fingerprint": False, "evidence_digests": False},
+                "findings": [],
+            })
             missing = Path(directory) / "missing.sqlite"
             result = subprocess.run([sys.executable, "-B", str(script), str(missing)],
                                     capture_output=True, text=True, check=False)
@@ -306,6 +310,8 @@ class SchemaReferenceTest(unittest.TestCase):
                 self.assertEqual(result.returncode, expected_code, result.stderr)
                 if expected_code:
                     self.assertEqual(result.stdout, '')
+                else:
+                    self.assertTrue(json.loads(result.stdout)['checks']['schema_fingerprint'])
 
     def test_schema_gated_credit_audit_uses_one_wal_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -407,7 +413,9 @@ class SchemaReferenceTest(unittest.TestCase):
             result = subprocess.run([sys.executable, '-B', str(script), str(path), '--verify-evidence'],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn('evidence_digest_mismatch', [item['code'] for item in json.loads(result.stdout)['findings']])
+            report = json.loads(result.stdout)
+            self.assertTrue(report['checks']['evidence_digests'])
+            self.assertIn('evidence_digest_mismatch', [item['code'] for item in report['findings']])
             self.assertNotIn('altered', result.stdout)
 
     def test_credit_audit_fails_on_invalid_company_base_unit(self):
