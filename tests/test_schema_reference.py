@@ -1113,9 +1113,17 @@ os._exit(23)
                     self.assertEqual(reopened.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
     def test_wal_online_backup_restores_committed_state_and_schema(self):
-        self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
+        for migration in ("0004_candidate_period_lock.sql", "0005_candidate_audit_outbox.sql",
+                          "0006_candidate_bank_revisions.sql"):
+            self.db.executescript((SCHEMA / migration).read_text())
         with self.db:
             self.post()
+            self.db.execute("INSERT INTO audit_outbox VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "event", "journal:j", 1, "posted", "a" * 64, "blob/event", "2026-12-22T00:00:00Z", "pending", None))
+            self.db.execute("INSERT INTO bank_leg VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "revolut", "sandbox", "tx", "b" * 64, "leg", "account", -100, "SGD", 2, None, None, "transfer"))
+            self.db.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "revolut", "sandbox", "tx", "b" * 64, "blob/bank", "completed", None, None, "2026-12-22T00:00:00Z", 1))
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / "source.sqlite")
             backup_path = str(Path(directory) / "backup.sqlite")
@@ -1131,6 +1139,11 @@ os._exit(23)
                     writer.execute("INSERT INTO company VALUES ('committed', 'Committed', 'SGD', 2)")
                 writer.execute("BEGIN IMMEDIATE")
                 writer.execute("INSERT INTO company VALUES ('uncommitted', 'Pending', 'SGD', 2)")
+                writer.execute("UPDATE audit_outbox SET stream_state='delivered', stream_receipt='receipt' WHERE event_id='event'")
+                writer.execute("INSERT INTO bank_leg VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               ("c", "revolut", "sandbox", "tx2", "c" * 64, "leg", "account", -20, "SGD", 2, None, None, "transfer"))
+                writer.execute("INSERT INTO bank_transaction_revision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               ("c", "revolut", "sandbox", "tx2", "c" * 64, "blob/other", "completed", None, None, "2026-12-22T00:00:00Z", 1))
                 # A separate reader's online backup sees committed WAL state only.
                 reader.backup(restored)
                 writer.rollback()
@@ -1139,6 +1152,9 @@ os._exit(23)
                 restored.execute("PRAGMA foreign_keys=ON")
                 self.assertEqual(fingerprint(restored), fingerprint(self.db))
                 self.assertEqual(restored.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 1)
+                self.assertEqual(restored.execute("SELECT stream_state,stream_receipt FROM audit_outbox WHERE event_id='event'").fetchone(), ("pending", None))
+                self.assertEqual(restored.execute("SELECT upstream_id,leg_id,amount_minor FROM bank_leg").fetchall(), [("tx", "leg", -100)])
+                self.assertEqual(restored.execute("SELECT upstream_id,leg_count FROM bank_transaction_revision").fetchall(), [("tx", 1)])
                 self.assertEqual(restored.execute("SELECT count(*) FROM company WHERE id='committed'").fetchone()[0], 1)
                 self.assertEqual(restored.execute("SELECT count(*) FROM company WHERE id='uncommitted'").fetchone()[0], 0)
                 self.assertEqual(restored.execute("PRAGMA foreign_key_check").fetchall(), [])
