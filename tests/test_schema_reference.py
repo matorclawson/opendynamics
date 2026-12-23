@@ -337,6 +337,46 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM expense_posting").fetchone()[0], 2)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_candidate_new_credit_limit_rejects_overallocation(self):
+        for migration in ("0007_candidate_latest_extraction.sql", "0008_candidate_expense_atomic_link.sql",
+                          "0009_candidate_expense_review_binding.sql", "0010_candidate_new_credit_limit.sql"):
+            self.db.executescript((SCHEMA / migration).read_text())
+        with self.db:
+            self.db.execute("INSERT INTO account VALUES ('c','expense','300','Expense','expense',NULL)")
+            for doc, digit, kind, amount in (("inv", "a", "invoice", 100), ("c1", "b", "credit", 60),
+                                              ("c2", "c", "credit", 50), ("c3", "d", "credit", 40)):
+                review = {"extraction_version": 1, "kind": kind, "accounting_date": "2026-12-22",
+                          "currency": "SGD", "scale": 2, "valuation_note": None, "total": amount,
+                          "base_total": None, "expense_account": "expense", "counter_account": "cash"}
+                self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                                ("c", doc, digit * 64, "application/pdf", b"original", "now"))
+                self.db.execute("INSERT INTO expense_extraction VALUES (?, ?, 1, '{}', 'now')", ("c", doc))
+                self.db.execute("INSERT INTO expense_review VALUES (?, ?, 1, 1, ?, 'now')", ("c", doc, json.dumps(review)))
+
+        def post(doc, digit, kind, amount, sequence):
+            original = None if kind == "invoice" else "inv"
+            self.db.execute("INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", doc, doc, digit * 64, 1, kind, "vendor", doc, original))
+            debit, credit = ("expense", "cash") if kind == "invoice" else ("cash", "expense")
+            self.db.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                ("c", doc, 1, debit, "SGD", 2, "debit", amount, amount),
+                ("c", doc, 2, credit, "SGD", 2, "credit", amount, amount),
+            ])
+            self.db.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", doc, doc, "e" * 64, "2026-12-22", "Entry", "2026-12-22T00:00:00Z",
+                             sequence, None, "SGD", 2, "SGD", 2, None))
+
+        with self.db:
+            post("inv", "a", "invoice", 100, 1)
+            post("c1", "b", "credit", 60, 2)
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db:
+                post("c2", "c", "credit", 50, 3)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 2)
+        with self.db:
+            post("c3", "d", "credit", 40, 3)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM expense_posting").fetchone()[0], 3)
+
     def test_candidate_period_locks_block_posts_and_reversals(self):
         self.db.execute("PRAGMA recursive_triggers=OFF")
         self.db.executescript((SCHEMA / "0004_candidate_period_lock.sql").read_text())
