@@ -14,7 +14,8 @@ export class MockRunner implements ExtractionRunner {
   constructor(canned: Readonly<Record<string, ExtractionResult>>) { this.canned = canned; }
   async extract(req: ExtractionRequest): Promise<readonly ExtractionResult[]> {
     return req.files.map((f) => {
-      const r = this.canned[f];
+      // Own entries only: names like "toString" must not resolve to inherited properties.
+      const r = Object.hasOwn(this.canned, f) ? this.canned[f] : undefined;
       if (!r) throw new Error(`no canned result for ${f}`);
       return r;
     });

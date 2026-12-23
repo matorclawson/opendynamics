@@ -7,3 +7,10 @@ test("mock runner returns canned evidence and rejects unknown files", async () =
   assert.equal((await r.extract({ batchDir: "/x", files: ["a.pdf"] }))[0]!.confidence, 0.9);
   await assert.rejects(r.extract({ batchDir: "/x", files: ["b.pdf"] }));
 });
+
+test("mock runner rejects uncanned names that match built-in properties", async () => {
+  const r = new MockRunner({});
+  for (const f of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+    await assert.rejects(r.extract({ batchDir: "/x", files: [f] }), /no canned result/, f);
+  }
+});

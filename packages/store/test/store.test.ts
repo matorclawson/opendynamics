@@ -143,3 +143,24 @@ test("metadata table definition drift is detected", () => {
   db2.exec("CREATE INDEX rogue_idx ON schema_migration(sha256)");
   assert.throws(() => migrate(db2), /does not match/);
 });
+
+test("corrupted history ordinals are rejected without mutation", () => {
+  const d = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER) STRICT;", "0002_b.sql": "CREATE TABLE b (x INTEGER) STRICT;" });
+  const one = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER) STRICT;" });
+  const rows = (db: DatabaseSync) => JSON.stringify(db.prepare("SELECT seq, name FROM schema_migration ORDER BY seq").all());
+  for (const bad of ["seq = 5", "seq = 0", "seq = -1"]) {
+    const db = openDatabase(":memory:");
+    migrate(db, one);
+    db.exec(`UPDATE schema_migration SET ${bad}`);
+    const before = rows(db), schema = schemaFingerprint(db);
+    assert.throws(() => migrate(db, one), /ordinal/, bad);
+    assert.throws(() => migrate(db, d), /ordinal/, bad);
+    assert.equal(rows(db), before);
+    assert.equal(schemaFingerprint(db), schema);
+  }
+  const gap = openDatabase(":memory:");
+  migrate(gap, d);
+  gap.exec("UPDATE schema_migration SET seq = 3 WHERE seq = 2");
+  assert.throws(() => migrate(gap, d), /ordinal/);
+  rmSync(d, { recursive: true }); rmSync(one, { recursive: true });
+});
