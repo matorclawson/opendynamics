@@ -389,13 +389,20 @@ class SchemaReferenceTest(unittest.TestCase):
                         changed.append(True)
                         with writer:
                             writer.execute("UPDATE expense_document SET content=? WHERE id='doc'", (b'altered',))
+                            added = b'concurrent-document'
+                            writer.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                                           ('c', 'concurrent', hashlib.sha256(added).hexdigest(),
+                                            'application/pdf', added, 'now'))
 
                 reader.set_trace_callback(alter_evidence_after_snapshot)
-                self.assertEqual(audit(reader, verify_evidence=True), [])
+                findings, scope = audit(reader, verify_evidence=True, include_scope=True)
                 reader.set_trace_callback(None)
+                self.assertEqual(findings, [])
+                self.assertEqual((scope['stored_documents'], scope['evidence_digests_checked']), (1, 1))
                 self.assertTrue(changed)
-                self.assertIn('evidence_digest_mismatch',
-                              [item['code'] for item in audit(reader, verify_evidence=True)])
+                findings, scope = audit(reader, verify_evidence=True, include_scope=True)
+                self.assertIn('evidence_digest_mismatch', [item['code'] for item in findings])
+                self.assertEqual((scope['stored_documents'], scope['evidence_digests_checked']), (2, 2))
             finally:
                 reader.close()
                 writer.close()
