@@ -25,6 +25,7 @@ class SchemaReferenceTest(unittest.TestCase):
         self.db.executemany("INSERT INTO account VALUES (?, ?, ?, ?, ?, ?)", [
             ("c", "cash", "100", "Cash", "asset", None),
             ("c", "income", "200", "Income", "income", None),
+            ("c", "auditexpense", "299", "Audit expense", "expense", None),
             ("other", "foreign", "100", "Cash", "asset", None),
         ])
         self.db.commit()
@@ -88,9 +89,9 @@ class SchemaReferenceTest(unittest.TestCase):
         # The predecessor SQL permits these links even though the service-level
         # family rules require matching vendors and chronological events.
         with self.db:
-            self.post(entry="invoice", date="2026-12-22")
+            self.post(entry="invoice", date="2026-12-22", account="auditexpense", counter="cash")
             self.post(entry="credit", sequence=2, debit=40, credit=40,
-                      date="2026-12-21", account="income", counter="cash")
+                      date="2026-12-21", account="cash", counter="auditexpense")
             for doc, digest in (("inv", "a" * 64), ("cr", "b" * 64)):
                 self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
                                 ("c", doc, digest, "application/pdf", b"original", "now"))
@@ -107,8 +108,8 @@ class SchemaReferenceTest(unittest.TestCase):
 
     def test_credit_audit_flags_corrupted_reversal_content(self):
         with self.db:
-            self.post(entry="invoice")
-            self.post(entry="reverse", sequence=2, reverses="invoice", flip=True)
+            self.post(entry="invoice", account="auditexpense", counter="cash")
+            self.post(entry="reverse", sequence=2, reverses="invoice", flip=True, account="auditexpense", counter="cash")
             self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
                             ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
             self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
@@ -124,7 +125,7 @@ class SchemaReferenceTest(unittest.TestCase):
 
     def test_credit_audit_flags_unbalanced_posting_root(self):
         with self.db:
-            self.post(entry="invoice")
+            self.post(entry="invoice", account="auditexpense", counter="cash")
             self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
                             ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
             self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
@@ -140,7 +141,7 @@ class SchemaReferenceTest(unittest.TestCase):
 
     def test_credit_audit_flags_balanced_but_inconsistent_base_amount(self):
         with self.db:
-            self.post(entry="invoice")
+            self.post(entry="invoice", account="auditexpense", counter="cash")
             self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
                             ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
             self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
@@ -158,7 +159,7 @@ class SchemaReferenceTest(unittest.TestCase):
         with self.db:
             # Balanced, but the candidate predecessor posting protocol puts the
             # debit on line 1 and credit on line 2 for both invoices and credits.
-            self.post(entry="invoice", flip=True)
+            self.post(entry="invoice", flip=True, account="auditexpense", counter="cash")
             self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
                             ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
             self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
@@ -170,7 +171,7 @@ class SchemaReferenceTest(unittest.TestCase):
 
     def test_credit_audit_rejects_wrong_company_base_unit(self):
         with self.db:
-            self.post(entry="invoice")
+            self.post(entry="invoice", account="auditexpense", counter="cash")
             self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
                             ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
             self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
@@ -215,8 +216,8 @@ class SchemaReferenceTest(unittest.TestCase):
         with self.db:
             for index, doc in enumerate(("inv", "credit", "bad-z", "bad-a"), 1):
                 digest = str(index) * 64
-                self.post(entry=doc, sequence=index, account="cash" if index == 1 else "income",
-                          counter="income" if index == 1 else "cash")
+                self.post(entry=doc, sequence=index, account="auditexpense" if index == 1 else "cash",
+                          counter="cash" if index == 1 else "auditexpense")
                 self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
                                 ("c", doc, digest, "application/pdf", b"original", "now"))
                 self.db.execute("INSERT INTO expense_extraction VALUES (?, ?, 1, '{}', 'now')", ("c", doc))
@@ -231,6 +232,19 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(normal, reversed_order)
         self.assertEqual([f['document_id'] for f in normal if f['code'] == 'invalid_original_invoice'],
                          ['bad-a', 'bad-z'])
+
+    def test_credit_audit_flags_wrong_account_roles(self):
+        with self.db:
+            # Balanced journal, but neither account is an expense account.
+            self.post(entry="invoice")
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, 1, "invoice", "invoice", "vendor", "1", None))
+        self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_posting_accounts'},
+                      audit(self.db))
 
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
@@ -337,8 +351,8 @@ class SchemaReferenceTest(unittest.TestCase):
     def test_reference_accepts_credit_exceeding_invoice_via_direct_sql(self):
         # Characterize the missing database-level family balance check.
         with self.db:
-            self.post(entry="invoice", debit=100, credit=100)
-            self.post(entry="credit", sequence=2, debit=150, credit=150, account="income", counter="cash")
+            self.post(entry="invoice", debit=100, credit=100, account="auditexpense", counter="cash")
+            self.post(entry="credit", sequence=2, debit=150, credit=150, account="cash", counter="auditexpense")
             for doc, digest in (("inv", "a" * 64), ("cr", "b" * 64)):
                 self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
                                 ("c", doc, digest, "application/pdf", b"original", "now"))

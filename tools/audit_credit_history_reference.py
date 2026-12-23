@@ -25,6 +25,8 @@ def _audit_snapshot(connection):
     connection.row_factory = sqlite3.Row
     companies = {row['id']: (row['base_currency'], row['base_scale']) for row in
                  connection.execute('SELECT id,base_currency,base_scale FROM company')}
+    account_types = {(row['company_id'], row['id']): row['type'] for row in
+                     connection.execute('SELECT company_id,id,type FROM account')}
     postings = connection.execute('SELECT company_id,document_id,entry_id,kind,vendor_key,original_document_id FROM expense_posting').fetchall()
     entries = connection.execute('SELECT company_id,id,sequence,reverses_id,accounting_date,currency,scale,base_currency,base_scale,valuation_note FROM journal_entry').fetchall()
     lines = connection.execute('SELECT company_id,entry_id,number,account_id,currency,scale,side,amount,base_amount FROM journal_line').fetchall()
@@ -92,6 +94,13 @@ def _audit_snapshot(connection):
                 or any(line['currency'] != journal['currency'] or line['scale'] != journal['scale']
                        for line in (first, second))):
                 finding(company, doc, 'invalid_posting_lines')
+                malformed = True
+                continue
+            expense_line, counter_line = (first, second) if p['kind'] == 'invoice' else (second, first)
+            if (expense_line['account_id'] == counter_line['account_id']
+                or account_types.get((company, expense_line['account_id'])) != 'expense'
+                or account_types.get((company, counter_line['account_id'])) not in ('asset', 'liability')):
+                finding(company, doc, 'invalid_posting_accounts')
                 malformed = True
                 continue
             if p['kind'] == 'credit' and (
