@@ -19,7 +19,7 @@ else:
     from fingerprint_schema_reference import fingerprint
 
 
-def audit(connection, expected_schema_sha256=None, verify_evidence=False):
+def audit(connection, expected_schema_sha256=None, verify_evidence=False, include_scope=False):
     """Read one consistent SQLite snapshot without committing caller work."""
     original_factory = connection.row_factory
     connection.execute('SAVEPOINT credit_history_audit')
@@ -29,7 +29,8 @@ def audit(connection, expected_schema_sha256=None, verify_evidence=False):
                 raise ValueError('invalid expected schema fingerprint')
             if fingerprint(connection) != expected_schema_sha256:
                 raise sqlite3.DatabaseError('schema fingerprint mismatch')
-        return _audit_snapshot(connection, verify_evidence)
+        findings, scope = _audit_snapshot(connection, verify_evidence)
+        return (findings, scope) if include_scope else findings
     finally:
         connection.row_factory = original_factory
         connection.execute('RELEASE SAVEPOINT credit_history_audit')
@@ -76,6 +77,12 @@ def _audit_snapshot(connection, verify_evidence):
     docs = {(p['company_id'], p['document_id']): p for p in postings}
     families = defaultdict(list)
     findings = []
+    scope = {
+        'companies': len(companies),
+        'posted_documents': len(postings),
+        'stored_documents': connection.execute('SELECT count(*) FROM expense_document').fetchone()[0],
+        'evidence_digests_checked': 0 if verify_evidence else None,
+    }
 
     def finding(company, document, code):
         findings.append({'company_id': company, 'document_id': document, 'code': code})
@@ -83,6 +90,7 @@ def _audit_snapshot(connection, verify_evidence):
     if verify_evidence:
         for row in connection.execute('''SELECT document.company_id,document.id,document.sha256,document.content
             FROM expense_document AS document'''):
+            scope['evidence_digests_checked'] += 1
             if hashlib.sha256(row['content']).hexdigest() != row['sha256']:
                 finding(row['company_id'], row['id'], 'evidence_digest_mismatch')
 
@@ -210,7 +218,7 @@ def _audit_snapshot(connection, verify_evidence):
                 else:
                     credit_total -= amount
                     active[doc] = False
-    return sorted(findings, key=lambda item: (item['company_id'], item['document_id'], item['code']))
+    return sorted(findings, key=lambda item: (item['company_id'], item['document_id'], item['code'])), scope
 
 
 def main():
@@ -222,7 +230,7 @@ def main():
     try:
         uri = args.database.resolve().as_uri() + '?mode=ro'
         with closing(sqlite3.connect(uri, uri=True)) as db:
-            findings = audit(db, args.expected_schema_sha256, args.verify_evidence)
+            findings, scope = audit(db, args.expected_schema_sha256, args.verify_evidence, include_scope=True)
     except (sqlite3.Error, OSError, ValueError) as error:
         print(f'credit history audit failed: {error}', file=sys.stderr)
         return 2
@@ -238,6 +246,7 @@ def main():
             'schema_fingerprint': args.expected_schema_sha256 is not None,
             'evidence_digests': args.verify_evidence,
         },
+        'scope': scope,
         'findings': findings,
     }
     print(json.dumps(report, indent=2))

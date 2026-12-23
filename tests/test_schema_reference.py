@@ -198,6 +198,8 @@ class SchemaReferenceTest(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout), {
                 "report_version": 1, "sqlite_version": sqlite3.sqlite_version, "schema_fingerprint": None,
                 "checks": {"foreign_keys": True, "schema_fingerprint": False, "evidence_digests": False},
+                "scope": {"companies": 2, "posted_documents": 0, "stored_documents": 0,
+                          "evidence_digests_checked": None},
                 "findings": [],
             })
             missing = Path(directory) / "missing.sqlite"
@@ -418,6 +420,8 @@ class SchemaReferenceTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stderr)
             report = json.loads(result.stdout)
             self.assertTrue(report['checks']['evidence_digests'])
+            self.assertEqual(report['scope'], {'companies': 2, 'posted_documents': 1,
+                                               'stored_documents': 2, 'evidence_digests_checked': 2})
             self.assertIn('evidence_digest_mismatch', [item['code'] for item in report['findings']])
             self.assertNotIn('altered', result.stdout)
 
