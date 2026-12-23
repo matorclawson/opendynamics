@@ -390,9 +390,14 @@ class SchemaReferenceTest(unittest.TestCase):
                 writer.close()
         self.db.execute('DROP TRIGGER expense_document_update')
         self.db.execute("UPDATE expense_document SET content=? WHERE id='doc'", (b'altered',))
+        pending = b'pending-original'
+        self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                        ('c', 'pending', hashlib.sha256(pending).hexdigest(), 'application/pdf', pending, 'now'))
+        self.db.execute("UPDATE expense_document SET content=? WHERE id='pending'", (b'altered-pending',))
         self.assertEqual(audit(self.db), [])
-        self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'evidence_digest_mismatch'},
-                      audit(self.db, verify_evidence=True))
+        findings = audit(self.db, verify_evidence=True)
+        self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'evidence_digest_mismatch'}, findings)
+        self.assertIn({'company_id': 'c', 'document_id': 'pending', 'code': 'evidence_digest_mismatch'}, findings)
         self.db.commit()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'evidence.sqlite'

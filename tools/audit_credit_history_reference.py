@@ -77,8 +77,7 @@ def _audit_snapshot(connection, verify_evidence):
 
     if verify_evidence:
         for row in connection.execute('''SELECT document.company_id,document.id,document.sha256,document.content
-            FROM expense_document AS document JOIN expense_posting AS posting
-            ON posting.company_id=document.company_id AND posting.document_id=document.id'''):
+            FROM expense_document AS document'''):
             if hashlib.sha256(row['content']).hexdigest() != row['sha256']:
                 finding(row['company_id'], row['id'], 'evidence_digest_mismatch')
 
@@ -209,7 +208,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('database', type=Path)
     parser.add_argument('--expected-schema-sha256', help='required sqlite-schema-json-v1-sha256 fingerprint')
-    parser.add_argument('--verify-evidence', action='store_true', help='check posted document bytes against stored SHA-256')
+    parser.add_argument('--verify-evidence', action='store_true', help='check all stored expense document bytes against their SHA-256')
     args = parser.parse_args()
     try:
         uri = args.database.resolve().as_uri() + '?mode=ro'
