@@ -1,7 +1,9 @@
 // All server and document text is rendered with textContent only.
 const $ = (id) => document.getElementById(id);
 const form = $("form");
-let docs = [], selected = null, dirty = false;
+let docs = [], selected = null;
+// Counts of operator edits not yet saved. A reload must never overwrite what the operator typed.
+let formEdits = 0, dateEdits = 0;
 
 async function api(path, options = {}) {
   const res = await fetch(path, { ...options, headers: { "x-opendynamics": "1", ...options.headers } });
@@ -19,13 +21,13 @@ function buttons() {
   if (!d) return;
   const open = d.status === "received" || d.status === "reviewed";
   for (const f of form.elements) f.disabled = !open;
-  $("post").disabled = d.status !== "reviewed" || dirty;
+  $("post").disabled = d.status !== "reviewed" || formEdits > 0;
   $("reverse").disabled = $("reversal-date").disabled = d.status !== "posted";
 }
 
 function show(id) {
+  if (id !== selected) formEdits = dateEdits = 0;
   selected = id;
-  dirty = false;
   const d = current();
   $("detail").hidden = !d;
   if (!d) return;
@@ -34,13 +36,15 @@ function show(id) {
   view.src = src;
   view[view.tagName === "IMG" ? "alt" : "title"] = "Original document";
   $("preview").replaceChildren(view);
-  form.reset();
-  if (d.review) for (const [k, v] of Object.entries(d.review)) if (form.elements[k]) form.elements[k].value = v;
+  if (!formEdits) {
+    form.reset();
+    if (d.review) for (const [k, v] of Object.entries(d.review)) if (form.elements[k]) form.elements[k].value = v;
+  }
   // A reversal may not predate the original; default to today or the invoice date, whichever is later.
   const original = d.review?.date ?? "";
   const today = new Date().toLocaleDateString("sv");
   $("reversal-date").min = original;
-  $("reversal-date").value = today > original ? today : original;
+  if (!dateEdits) $("reversal-date").value = today > original ? today : original;
   list();
   buttons();
 }
@@ -56,7 +60,7 @@ function list() {
   }));
 }
 
-async function refresh(id = selected) {
+async function refresh(open) {
   docs = await api("/api/documents");
   const tb = await api("/api/trial-balance");
   $("tb").replaceChildren(...tb.map((r) => {
@@ -65,6 +69,8 @@ async function refresh(id = selected) {
     return tr;
   }));
   list();
+  // Read the selection after the requests: the operator may have switched documents meanwhile.
+  const id = open ?? selected;
   if (id) show(id);
 }
 
@@ -82,9 +88,12 @@ $("file").onchange = guard(async () => {
   say(duplicate ? "That file was already added." : "Added.");
   await refresh(id);
 });
-form.oninput = () => { dirty = true; buttons(); };
+form.oninput = () => { formEdits++; buttons(); };
+$("reversal-date").oninput = () => { dateEdits++; };
 form.onsubmit = guard(async () => {
-  await postJson(`/api/documents/${selected}/review`, Object.fromEntries(new FormData(form)));
+  const id = selected, sent = formEdits;
+  await postJson(`/api/documents/${id}/review`, Object.fromEntries(new FormData(form)));
+  if (selected === id && formEdits === sent) formEdits = 0;
   say("Review saved. Check it against the original, then post.");
   await refresh();
 });
@@ -95,14 +104,18 @@ $("post").onclick = guard(async () => {
   say("Posted.");
   await refresh();
 }, { reloadOnError: true });
-$("reverse").onclick = guard(async () => {
+const reverse = guard(async () => {
   const date = $("reversal-date").value;
-  if (!date || date < $("reversal-date").min) throw new Error("Choose a reversal date on or after the invoice date.");
   if (!confirm(`Reverse this posting dated ${date}? The invoice number stays used; a correction needs a new number.`)) return;
   await postJson(`/api/documents/${selected}/reverse`, { date });
   say("Reversed.");
   await refresh();
 }, { reloadOnError: true });
+$("reverse").onclick = () => {
+  const input = $("reversal-date");
+  if (!input.value || input.value < input.min) return say("Choose a reversal date on or after the invoice date.");
+  return reverse();
+};
 
 for (const a of await api("/api/accounts"))
   if (a.type === "expense") form.elements.expenseAccount.append(new Option(a.name, a.id));
