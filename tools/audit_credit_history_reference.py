@@ -148,7 +148,7 @@ def _audit_snapshot(connection):
                 else:
                     credit_total -= amount
                     active[doc] = False
-    return findings
+    return sorted(findings, key=lambda item: (item['company_id'], item['document_id'], item['code']))
 
 
 def main():

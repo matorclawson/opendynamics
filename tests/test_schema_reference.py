@@ -209,6 +209,29 @@ class SchemaReferenceTest(unittest.TestCase):
             self.assertEqual(result.stdout, '')
             self.assertIn('credit history audit failed:', result.stderr)
 
+    def test_credit_audit_findings_are_stable_across_query_order(self):
+        # The predecessor accepts credits pointing to another credit: the FK
+        # establishes existence, but not the kind of the original document.
+        with self.db:
+            for index, doc in enumerate(("inv", "credit", "bad-z", "bad-a"), 1):
+                digest = str(index) * 64
+                self.post(entry=doc, sequence=index, account="cash" if index == 1 else "income",
+                          counter="income" if index == 1 else "cash")
+                self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                                ("c", doc, digest, "application/pdf", b"original", "now"))
+                self.db.execute("INSERT INTO expense_extraction VALUES (?, ?, 1, '{}', 'now')", ("c", doc))
+                self.db.execute("INSERT INTO expense_review VALUES (?, ?, 1, 1, '{}', 'now')", ("c", doc))
+                kind = "invoice" if index == 1 else "credit"
+                original = None if index == 1 else ("inv" if index == 2 else "credit")
+                self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                ("c", doc, digest, 1, doc, kind, "vendor", doc, original))
+        normal = audit(self.db)
+        self.db.execute("PRAGMA reverse_unordered_selects=ON")
+        reversed_order = audit(self.db)
+        self.assertEqual(normal, reversed_order)
+        self.assertEqual([f['document_id'] for f in normal if f['code'] == 'invalid_original_invoice'],
+                         ['bad-a', 'bad-z'])
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")
