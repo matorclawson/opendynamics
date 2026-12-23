@@ -8,6 +8,7 @@ import { openDatabase, migrate } from "../../../packages/store/src/index.ts";
 import { businessKey, formatAmount, parseAmount } from "./money.ts";
 import { readRevolutCsv } from "../../../packages/connectors/src/revolut-csv.ts";
 import { suggestCategory } from "./categorize.ts";
+import { zip, type Entry } from "./zip.ts";
 
 export class UserError extends Error {
   readonly status: number;
@@ -30,6 +31,9 @@ function sniff(b: Buffer): string | undefined {
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
   return undefined;
 }
+
+// Neutralize spreadsheet formulas in text that came from documents or people.
+const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
 
 export class Books {
   private readonly db: DatabaseSync;
@@ -301,12 +305,51 @@ export class Books {
   }
 
   ledgerCsv(from: string, to: string): string {
-    // Neutralize spreadsheet formulas in text that came from documents or people.
-    const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
     const lines = this.ledgerRows(from, to).map((r) => [
       r.date, String(r.seq), r.entry, r.currency, r.code, r.name, formatAmount(r.debit), formatAmount(r.credit), r.vendor ?? "", r.number ?? "", r.sha256 ?? "",
     ].map(cell).join(","));
     return ["date,seq,entry,currency,account_code,account_name,debit,credit,vendor_key,invoice_number_key,original_sha256", ...lines].join("\r\n") + "\r\n";
+  }
+
+  /**
+   * Offline pack for an accountant: ledger for the period, trial balance as of its end, the originals
+   * behind those entries, what is still unresolved, and a SHA-256 manifest. Not a tax return, and it
+   * cannot show that every document or bank row was imported.
+   */
+  accountantPack(from: string, to: string): Buffer {
+    // One read transaction, so every file describes the same state.
+    return this.tx(() => {
+      const csv = (header: string, rows: string[][]) => Buffer.from([header, ...rows.map((r) => r.map(cell).join(","))].join("\r\n") + "\r\n");
+      const report = this.expenseReport(from, to);
+      const balance = new Map<string, { currency: string; code: string; name: string; net: bigint }>();
+      for (const r of this.ledgerRows("0001-01-01", to)) {
+        const key = JSON.stringify([r.currency, r.code]);
+        const v = balance.get(key) ?? { currency: r.currency, code: r.code, name: r.name, net: 0n };
+        v.net += r.debit - r.credit;
+        balance.set(key, v);
+      }
+      const originals = new Set(this.ledgerRows(from, to).flatMap((r) => (r.sha256 ? [r.sha256] : [])));
+      const docs = this.all<{ id: string; sha256: string; media_type: string }>(
+        "SELECT id, sha256, media_type FROM document WHERE company_id = ? ORDER BY sha256", this.company);
+      const files: Entry[] = [
+        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion, no opening balances.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
+        { name: "ledger.csv", data: Buffer.from(this.ledgerCsv(from, to)) },
+        { name: "trial-balance.csv", data: csv("currency,account_code,account_name,net_debit_as_of_end", [...balance.values()]
+          .sort((a, b) => (a.currency + a.code < b.currency + b.code ? -1 : 1)).map((v) => [v.currency, v.code, v.name, formatAmount(v.net)])) },
+        { name: "expense-report.csv", data: csv("source,currency,category,total", [
+          ...report.ledger.map((r) => ["ledger", r.currency, r.account, r.total]),
+          ...report.bankOutflows.map((r) => ["bank_outflow", r.currency, r.account, r.total])]) },
+        { name: "unresolved.csv", data: csv("kind,reference,detail", [
+          ...docs.filter((d) => !this.link(d.id)).map((d) => ["document_not_posted", d.id, d.sha256]),
+          ...this.latestBank().filter((t) => !t.category && t.amount < 0n && t.state === "COMPLETED" && t.booked_date! >= from && t.booked_date! <= to)
+            .map((t) => ["bank_outflow_uncategorized", t.upstream_id, `${t.booked_date} ${t.currency} ${formatAmount(t.amount)}`])]) },
+      ];
+      const extension: Record<string, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" };
+      // content() re-hashes each original, so a damaged file fails the export instead of shipping.
+      for (const d of docs) if (originals.has(d.sha256)) files.push({ name: `originals/${d.sha256}.${extension[d.media_type]}`, data: this.content(d.id).bytes });
+      const manifest = { from, to, files: files.map((f) => ({ name: f.name, bytes: f.data.length, sha256: createHash("sha256").update(f.data).digest("hex") })) };
+      return zip([...files, { name: "manifest.json", data: Buffer.from(JSON.stringify(manifest, null, 2) + "\n") }]);
+    });
   }
 
   /** Net (debit - credit) per currency and account, summed in BigInt. */
