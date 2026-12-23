@@ -345,7 +345,10 @@ class SchemaReferenceTest(unittest.TestCase):
         with self.db:
             self.db.execute("INSERT INTO account VALUES ('c','expense','300','Expense','expense',NULL)")
             for doc, digit, kind, amount in (("inv", "a", "invoice", 100), ("c1", "b", "credit", 60),
-                                              ("c2", "c", "credit", 50), ("c3", "d", "credit", 40)):
+                                              ("c2", "c", "credit", 50), ("c3", "d", "credit", 40),
+                                              ("big_inv", "1", "invoice", 2**63-1),
+                                              ("big_c1", "2", "credit", 2**63-2),
+                                              ("big_c2", "3", "credit", 2), ("big_c3", "4", "credit", 1)):
                 review = {"extraction_version": 1, "kind": kind, "accounting_date": "2026-12-22",
                           "currency": "SGD", "scale": 2, "valuation_note": None, "total": amount,
                           "base_total": None, "expense_account": "expense", "counter_account": "cash"}
@@ -354,21 +357,51 @@ class SchemaReferenceTest(unittest.TestCase):
                 self.db.execute("INSERT INTO expense_extraction VALUES (?, ?, 1, '{}', 'now')", ("c", doc))
                 self.db.execute("INSERT INTO expense_review VALUES (?, ?, 1, 1, ?, 'now')", ("c", doc, json.dumps(review)))
 
-        def post(doc, digit, kind, amount, sequence):
-            original = None if kind == "invoice" else "inv"
-            self.db.execute("INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        def post(doc, digit, kind, amount, sequence, db=None, invoice="inv"):
+            connection = self.db if db is None else db
+            original = None if kind == "invoice" else invoice
+            connection.execute("INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             ("c", doc, doc, digit * 64, 1, kind, "vendor", doc, original))
             debit, credit = ("expense", "cash") if kind == "invoice" else ("cash", "expense")
-            self.db.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            connection.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
                 ("c", doc, 1, debit, "SGD", 2, "debit", amount, amount),
                 ("c", doc, 2, credit, "SGD", 2, "credit", amount, amount),
             ])
-            self.db.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            connection.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             ("c", doc, doc, "e" * 64, "2026-12-22", "Entry", "2026-12-22T00:00:00Z",
                              sequence, None, "SGD", 2, "SGD", 2, None))
 
         with self.db:
             post("inv", "a", "invoice", 100, 1)
+
+        # On a WAL database, serialized writers must re-check the balance after
+        # the first credit commits; a retry must not reuse a stale decision.
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "credits.sqlite")
+            first = sqlite3.connect(path, timeout=0)
+            second = sqlite3.connect(path, timeout=0)
+            try:
+                self.db.backup(first)
+                self.assertEqual(first.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+                for connection in (first, second):
+                    connection.execute("PRAGMA foreign_keys=ON")
+                first.execute("BEGIN IMMEDIATE")
+                post("c1", "b", "credit", 60, 2, first)
+                with self.assertRaises(sqlite3.OperationalError) as busy:
+                    second.execute("BEGIN IMMEDIATE")
+                self.assertEqual(busy.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+                first.commit()
+                second.execute("BEGIN IMMEDIATE")
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "credit exceeds"):
+                    post("c2", "c", "credit", 50, 3, second)
+                second.rollback()
+                self.assertEqual(second.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 2)
+                self.assertEqual(second.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                first.close()
+                second.close()
+
+        with self.db:
             post("c1", "b", "credit", 60, 2)
         with self.assertRaises(sqlite3.IntegrityError):
             with self.db:
@@ -408,6 +441,16 @@ class SchemaReferenceTest(unittest.TestCase):
             reverse("c2", "rc2", 7, date="2026-12-23")
             reverse("rc1", "rrc1", 8, date="2026-12-23")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        # Checked aggregation must reject one unit over int64 without overflow.
+        with self.db:
+            post("big_inv", "1", "invoice", 2**63-1, 9)
+            post("big_c1", "2", "credit", 2**63-2, 10, invoice="big_inv")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "credit exceeds"):
+            with self.db:
+                post("big_c2", "3", "credit", 2, 11, invoice="big_inv")
+        with self.db:
+            post("big_c3", "4", "credit", 1, 11, invoice="big_inv")
+        self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
     def test_candidate_period_locks_block_posts_and_reversals(self):
         self.db.execute("PRAGMA recursive_triggers=OFF")
