@@ -21,6 +21,13 @@ test('accepts a candidate with cited values and unresolved fields', () => {
   assert.equal(validate(valid()), true, JSON.stringify(validate.errors));
 });
 
+test('object validation cannot detect duplicate keys discarded by JSON.parse', () => {
+  const wire = JSON.stringify(valid()).replace('"schema_version":"1"',
+    '"schema_version":"wrong","schema_version":"1"');
+  assert.equal(validate(JSON.parse(wire)), true);
+  // A separate raw-JSON gate is required before parsing; this test does not implement one.
+});
+
 const invalid = [
   ['missing evidence', (d) => { d.documents[0].fields.gross_minor.evidence = []; }],
   ['empty quote', (d) => { d.documents[0].fields.gross_minor.evidence[0].quote = ' '; }],
