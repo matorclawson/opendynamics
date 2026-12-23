@@ -44,8 +44,21 @@ def _audit_snapshot(connection):
     account_types = {(row['company_id'], row['id']): row['type'] for row in
                      connection.execute('SELECT company_id,id,type FROM account')}
     postings = connection.execute('SELECT company_id,document_id,entry_id,kind,vendor_key,original_document_id FROM expense_posting').fetchall()
-    entries = connection.execute('SELECT company_id,id,sequence,reverses_id,accounting_date,currency,scale,base_currency,base_scale,valuation_note FROM journal_entry').fetchall()
-    lines = connection.execute('SELECT company_id,entry_id,number,account_id,currency,scale,side,amount,base_amount FROM journal_line').fetchall()
+    # UNION deduplicates roots and descendants and terminates even if corrupt
+    # history contains a cycle. Keep unrelated journal lines out of memory.
+    chains = '''WITH RECURSIVE chains(company_id, id) AS (
+        SELECT company_id, entry_id FROM expense_posting
+        UNION
+        SELECT journal.company_id, journal.id FROM journal_entry AS journal
+        JOIN chains ON journal.company_id=chains.company_id AND journal.reverses_id=chains.id
+    ) '''
+    entries = connection.execute(chains + '''SELECT journal.company_id,journal.id,journal.sequence,
+        journal.reverses_id,journal.accounting_date,journal.currency,journal.scale,journal.base_currency,
+        journal.base_scale,journal.valuation_note FROM journal_entry AS journal
+        JOIN chains ON journal.company_id=chains.company_id AND journal.id=chains.id''').fetchall()
+    lines = connection.execute(chains + '''SELECT line.company_id,line.entry_id,line.number,line.account_id,
+        line.currency,line.scale,line.side,line.amount,line.base_amount FROM journal_line AS line
+        JOIN chains ON line.company_id=chains.company_id AND line.entry_id=chains.id''').fetchall()
     journals = {(x['company_id'], x['id']): x for x in entries}
     amounts = defaultdict(dict)
     children = defaultdict(list)

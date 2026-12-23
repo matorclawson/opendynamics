@@ -334,6 +334,22 @@ class SchemaReferenceTest(unittest.TestCase):
                 reader.close()
                 writer.close()
 
+    def test_credit_audit_terminates_on_cyclic_reversal_history(self):
+        with self.db:
+            self.post(entry='invoice', account='auditexpense', counter='cash')
+            self.post(entry='reverse', sequence=2, reverses='invoice', flip=True,
+                      account='auditexpense', counter='cash')
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ('c', 'doc', 'a' * 64, 'application/pdf', b'original', 'now'))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ('c', 'doc', 'a' * 64, 1, 'invoice', 'invoice', 'vendor', '1', None))
+        self.db.execute('DROP TRIGGER journal_entry_update')
+        self.db.execute("UPDATE journal_entry SET reverses_id='reverse' WHERE id='invoice'")
+        self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'posting_root_is_reversal'},
+                      audit(self.db))
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")
@@ -481,7 +497,7 @@ class SchemaReferenceTest(unittest.TestCase):
                 wrote = []
 
                 def concurrent_write(sql):
-                    if not wrote and sql.startswith('SELECT company_id,id,sequence'):
+                    if not wrote and sql.startswith('WITH RECURSIVE chains'):
                         wrote.append(True)
                         with writer:
                             writer.execute("""INSERT INTO journal_line
