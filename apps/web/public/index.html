@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenDynamics — expenses</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header><h1>Expenses &amp; invoices</h1>
+  <label class="upload">Add PDF or image<input id="file" type="file" accept="application/pdf,image/png,image/jpeg"></label>
+</header>
+<p id="msg" role="status"></p>
+<main>
+  <nav aria-label="Inbox"><ul id="inbox"></ul></nav>
+  <section id="detail" hidden>
+    <div id="preview"></div>
+    <div>
+    <form id="form">
+      <label>Vendor<input name="vendor" required maxlength="200"></label>
+      <label>Invoice number<input name="number" required maxlength="200"></label>
+      <label>Invoice date<input name="date" type="date" required></label>
+      <label>Currency<select name="currency"><option>SGD</option><option>EUR</option><option>GBP</option><option>USD</option><option>MXN</option></select></label>
+      <label>Total<input name="amount" required inputmode="decimal" pattern="[0-9]{1,17}(\.[0-9]{1,2})?"></label>
+      <label>Category<select name="expenseAccount"></select></label>
+      <button id="save">Save review</button>
+      <button type="button" id="post">Post to ledger</button>
+    </form>
+    <p><label>Reversal date<input id="reversal-date" type="date"></label>
+      <button type="button" id="reverse">Reverse</button></p>
+    </div>
+  </section>
+</main>
+<h2>Trial balance</h2>
+<table><thead><tr><th>Currency</th><th>Account</th><th class="num">Net</th></tr></thead><tbody id="tb"></tbody></table>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
