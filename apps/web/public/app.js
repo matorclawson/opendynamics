@@ -2,8 +2,9 @@
 const $ = (id) => document.getElementById(id);
 const form = $("form");
 let docs = [], selected = null;
-// Counts of operator edits not yet saved. A reload must never overwrite what the operator typed.
-let formEdits = 0, dateEdits = 0;
+// Revision of the operator's unsaved edit (0 = none). Revisions never repeat, so a late response can
+// only clear the exact edit it submitted. A reload must never overwrite what the operator typed.
+let revision = 0, formDirty = 0, dateDirty = 0;
 
 async function api(path, options = {}) {
   const res = await fetch(path, { ...options, headers: { "x-opendynamics": "1", ...options.headers } });
@@ -21,12 +22,12 @@ function buttons() {
   if (!d) return;
   const open = d.status === "received" || d.status === "reviewed";
   for (const f of form.elements) f.disabled = !open;
-  $("post").disabled = d.status !== "reviewed" || formEdits > 0;
+  $("post").disabled = d.status !== "reviewed" || formDirty > 0;
   $("reverse").disabled = $("reversal-date").disabled = d.status !== "posted";
 }
 
 function show(id) {
-  if (id !== selected) formEdits = dateEdits = 0;
+  if (id !== selected) formDirty = dateDirty = 0;
   selected = id;
   const d = current();
   $("detail").hidden = !d;
@@ -36,7 +37,7 @@ function show(id) {
   view.src = src;
   view[view.tagName === "IMG" ? "alt" : "title"] = "Original document";
   $("preview").replaceChildren(view);
-  if (!formEdits) {
+  if (!formDirty) {
     form.reset();
     if (d.review) for (const [k, v] of Object.entries(d.review)) if (form.elements[k]) form.elements[k].value = v;
   }
@@ -44,7 +45,7 @@ function show(id) {
   const original = d.review?.date ?? "";
   const today = new Date().toLocaleDateString("sv");
   $("reversal-date").min = original;
-  if (!dateEdits) $("reversal-date").value = today > original ? today : original;
+  if (!dateDirty) $("reversal-date").value = today > original ? today : original;
   list();
   buttons();
 }
@@ -77,7 +78,10 @@ async function refresh(open) {
 // Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
 const guard = (fn, { reloadOnError = false } = {}) => async (event) => {
   event?.preventDefault();
+  if (document.body.inert) return;
+  document.body.inert = true; // one action at a time: no edits, switching or resubmits while in flight
   try { await fn(); } catch (e) { say(e.message); if (reloadOnError) await refresh(); }
+  finally { document.body.inert = false; }
 };
 
 $("file").onchange = guard(async () => {
@@ -88,12 +92,12 @@ $("file").onchange = guard(async () => {
   say(duplicate ? "That file was already added." : "Added.");
   await refresh(id);
 });
-form.oninput = () => { formEdits++; buttons(); };
-$("reversal-date").oninput = () => { dateEdits++; };
+form.oninput = () => { formDirty = ++revision; buttons(); };
+$("reversal-date").oninput = () => { dateDirty = ++revision; };
 form.onsubmit = guard(async () => {
-  const id = selected, sent = formEdits;
+  const id = selected, sent = formDirty;
   await postJson(`/api/documents/${id}/review`, Object.fromEntries(new FormData(form)));
-  if (selected === id && formEdits === sent) formEdits = 0;
+  if (formDirty === sent) formDirty = 0;
   say("Review saved. Check it against the original, then post.");
   await refresh();
 });
