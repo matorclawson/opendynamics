@@ -6,34 +6,42 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { Books } from "../src/books.ts";
-import { createApp } from "../src/server.ts";
+import { createApp, createPreview } from "../src/server.ts";
 import { businessKey, formatAmount, parseAmount } from "../src/money.ts";
 
 const PDF = (tag: string) => Buffer.from(`%PDF-1.4\n% synthetic ${tag}\n`);
 const fields = { vendor: "Acme Cloud", number: "INV-1", date: "2026-01-31", currency: "SGD", amount: "120.50", expenseAccount: "software" };
 
-async function withApp(fn: (c: { call: (method: string, path: string, body?: unknown, headers?: Record<string, string>) => Promise<{ status: number; data: any }>; dir: string }) => Promise<void>) {
+type Res = { status: number; data: any; headers: Record<string, any> };
+type Call = (method: string, path: string, body?: unknown, headers?: Record<string, string>, target?: "app" | "preview") => Promise<Res>;
+async function withApp(fn: (c: { call: Call; dir: string; port: number; previewPort: number }) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "odapi-"));
   const books = new Books(dir);
-  const server = createApp(books);
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const port = (server.address() as AddressInfo).port;
-  const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
-    new Promise<{ status: number; data: any }>((resolve, reject) => {
+  const listen = async (s: ReturnType<typeof createPreview>) => {
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    return (s.address() as AddressInfo).port;
+  };
+  let port = 0;
+  const preview = createPreview(books, () => port);
+  const previewPort = await listen(preview);
+  const server = createApp(books, () => previewPort);
+  port = await listen(server);
+  const call: Call = (method, path, body, headers = {}, target = "app") =>
+    new Promise<Res>((resolve, reject) => {
       const raw = body === undefined ? undefined : Buffer.isBuffer(body) ? body : Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
-      const req = request({ host: "127.0.0.1", port, method, path, headers: { "x-opendynamics": "1", ...(raw && !Buffer.isBuffer(body) ? { "content-type": "application/json" } : {}), ...headers } }, (res) => {
+      const req = request({ host: "127.0.0.1", port: target === "app" ? port : previewPort, method, path, headers: { "x-opendynamics": "1", ...(raw && !Buffer.isBuffer(body) ? { "content-type": "application/json" } : {}), ...headers } }, (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (c) => chunks.push(c));
         res.on("end", () => {
           const text = Buffer.concat(chunks).toString();
-          resolve({ status: res.statusCode!, data: String(res.headers["content-type"]).startsWith("application/json") ? JSON.parse(text) : text });
+          resolve({ status: res.statusCode!, headers: res.headers, data: String(res.headers["content-type"]).startsWith("application/json") ? JSON.parse(text) : text });
         });
       });
       req.on("error", reject);
       req.end(raw);
     });
-  try { await fn({ call, dir }); }
-  finally { server.closeAllConnections(); server.close(); books.close(); rmSync(dir, { recursive: true }); }
+  try { await fn({ call, dir, port, previewPort }); }
+  finally { for (const s of [server, preview]) { s.closeAllConnections(); s.close(); } books.close(); rmSync(dir, { recursive: true }); }
 }
 
 test("amounts are exact and business keys fold case, width and spacing", () => {
@@ -49,7 +57,7 @@ test("amounts are exact and business keys fold case, width and spacing", () => {
 test("upload, review, post, reverse; the invoice number stays blocked", () => withApp(async ({ call, dir }) => {
   const a = (await call("POST", "/api/documents", PDF("a"))).data;
   assert.equal((await call("POST", "/api/documents", PDF("a"))).data.duplicate, true);
-  assert.equal((await call("GET", `/api/documents/${a.id}/content`)).data, PDF("a").toString());
+  assert.equal((await call("GET", `/documents/${a.id}`, undefined, {}, "preview")).data, PDF("a").toString());
   const v = (await call("POST", `/api/documents/${a.id}/review`, fields)).data.version;
   assert.equal((await call("POST", `/api/documents/${a.id}/post`, { reviewVersion: v })).status, 201);
   assert.deepEqual((await call("GET", "/api/trial-balance")).data.map((r: any) => [r.code, r.net]), [["2000", "-120.50"], ["6100", "120.50"]]);
@@ -94,4 +102,19 @@ test("stale review version, bad input and hostile requests are refused without p
   assert.equal((await call("GET", "/api/documents")).data[0].status, "reviewed");
   assert.deepEqual((await call("GET", "/api/trial-balance")).data, []);
   assert.match((await call("GET", "/")).data, /Trial balance/);
+}));
+
+test("originals are served only from the isolated preview origin", () => withApp(async ({ call, port, previewPort }) => {
+  const { id } = (await call("POST", "/api/documents", PDF("a"))).data;
+  for (const path of [`/api/documents/${id}/content`, `/documents/${id}`]) assert.equal((await call("GET", path)).status, 404, path);
+  const doc = await call("GET", `/documents/${id}`, undefined, {}, "preview");
+  assert.equal(doc.headers["content-type"], "application/pdf");
+  assert.match(doc.headers["content-security-policy"], new RegExp(`frame-ancestors http://127\\.0\\.0\\.1:${port} http://localhost:${port};`));
+  assert.match((await call("GET", "/")).headers["content-security-policy"], new RegExp(`frame-src http://127\\.0\\.0\\.1:${previewPort} `));
+  for (const path of ["/", "/api/documents", "/api/config"]) assert.equal((await call("GET", path, undefined, {}, "preview")).status, 404, path);
+  assert.equal((await call("POST", "/api/documents", PDF("b"), {}, "preview")).status, 404);
+  assert.equal((await call("GET", `/documents/${id}`, undefined, { host: "evil.example" }, "preview")).status, 403);
+  // a script running on the preview origin cannot post to the app
+  const cross = await call("POST", `/api/documents/${id}/reverse`, { date: "2026-01-01" }, { origin: `http://127.0.0.1:${previewPort}` });
+  assert.equal(cross.status, 403);
 }));
