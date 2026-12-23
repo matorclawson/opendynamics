@@ -1,0 +1,9 @@
+{
+  "schema": "zeoerp.demo-products/v1",
+  "synthetic": true,
+  "products": [
+    {"product_id": "tea", "name": "Demo Tea", "currency": "USD", "price_minor": 250, "scale": 2, "stock_total": 12, "active": true},
+    {"product_id": "coffee", "name": "Demo Coffee", "currency": "USD", "price_minor": 400, "scale": 2, "stock_total": 6, "active": true},
+    {"product_id": "mug", "name": "Demo Mug", "currency": "USD", "price_minor": 1200, "scale": 2, "stock_total": 3, "active": true}
+  ]
+}

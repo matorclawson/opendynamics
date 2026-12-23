@@ -1,0 +1,15 @@
+__pycache__/
+.venv/
+.pytest_cache/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+
+.build/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+/dist/

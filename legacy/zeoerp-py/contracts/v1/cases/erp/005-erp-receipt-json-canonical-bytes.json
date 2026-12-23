@@ -1,0 +1,53 @@
+{
+  "contract": "v1",
+  "covers": [
+    "erp_receipt_json_encode",
+    "erp_receipt_json_check"
+  ],
+  "summary": "Encode canonical UTF-8, then check the exact stored bytes and hash after a driver switch.",
+  "steps": [
+    {
+      "op": "erp_receipt_json_encode",
+      "value": {
+        "z": [
+          null,
+          2
+        ],
+        "merchant": "café",
+        "reviewed": false,
+        "amount": "1.20"
+      },
+      "expect": {
+        "canonical": "{\"amount\":\"1.20\",\"merchant\":\"café\",\"reviewed\":false,\"z\":[null,2]}\n",
+        "sha256": "87ab1a6925ece0cb7d07406f2ec4cd7476c8618c4e18d5446414c98b764d0463"
+      }
+    },
+    {
+      "op": "erp_receipt_json_encode",
+      "value": {
+        "amount": "1.20",
+        "reviewed": false,
+        "merchant": "café",
+        "z": [
+          null,
+          2
+        ]
+      },
+      "expect": {
+        "canonical": "{\"amount\":\"1.20\",\"merchant\":\"café\",\"reviewed\":false,\"z\":[null,2]}\n",
+        "sha256": "87ab1a6925ece0cb7d07406f2ec4cd7476c8618c4e18d5446414c98b764d0463"
+      }
+    },
+    {
+      "switch": true
+    },
+    {
+      "op": "erp_receipt_json_check",
+      "stored_hex": "7b22616d6f756e74223a22312e3230222c226d65726368616e74223a22636166c3a9222c227265766965776564223a66616c73652c227a223a5b6e756c6c2c325d7d0a",
+      "expect": {
+        "canonical": "{\"amount\":\"1.20\",\"merchant\":\"café\",\"reviewed\":false,\"z\":[null,2]}\n",
+        "sha256": "87ab1a6925ece0cb7d07406f2ec4cd7476c8618c4e18d5446414c98b764d0463"
+      }
+    }
+  ]
+}

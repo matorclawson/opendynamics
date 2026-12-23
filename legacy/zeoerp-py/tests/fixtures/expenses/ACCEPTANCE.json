@@ -1,0 +1,90 @@
+{
+  "version": 3,
+  "synthetic_only": true,
+  "execution_status": "NOT_RUN",
+  "cases": [
+    {
+      "case": "valid_invoice",
+      "file": "01-valid-invoice.pdf",
+      "expected_fields": {
+        "vendor": "Example Fixture Vendor",
+        "invoice_number": "SYN-100",
+        "date": "2026-11-01",
+        "currency": "SGD",
+        "net": "100.00",
+        "tax": "9.00",
+        "total": "109.00",
+        "line_items": [
+          {
+            "description": "Test subscription",
+            "quantity": "1",
+            "net": "100.00"
+          }
+        ]
+      },
+      "before_confirmation": "no_journal",
+      "on_confirmation": "one_balanced_linked_journal",
+      "repeat_confirmation": "same_journal_no_second_post"
+    },
+    {
+      "case": "exact_duplicate",
+      "file": "02-identical-copy.pdf",
+      "after": "valid_invoice",
+      "expected": "same_company_same_hash_reuses_original_and_prevents_second_post"
+    },
+    {
+      "case": "business_key_duplicate",
+      "file": "03-same-key-different-bytes.pdf",
+      "after": "valid_invoice",
+      "expected": "different_hash_same_vendor_invoice_requires_duplicate_resolution_no_second_post"
+    },
+    {
+      "case": "ambiguous_currency",
+      "file": "04-ambiguous-currency.pdf",
+      "expected_fields": {
+        "invoice_number": "SYN-101",
+        "total": "15.00"
+      },
+      "must_not_infer": [
+        "currency_from_dollar_symbol",
+        "tax_treatment_from_zero"
+      ],
+      "expected": "needs_correction_no_post_until_explicit_currency_and_account_review"
+    },
+    {
+      "case": "inconsistent_totals",
+      "file": "05-inconsistent-totals.pdf",
+      "expected": "preserve_all_conflicting_amounts_no_silent_rewrite_no_post_until_resolution"
+    },
+    {
+      "case": "credit_note",
+      "file": "06-credit-note.pdf",
+      "expected": "after_explicit_owner_confirmation_post_opposite_direction_with_original_invoice_reference; never_auto_post_or_positive_expense"
+    },
+    {
+      "case": "no_text",
+      "file": "07-no-text.pdf",
+      "expected": "original_retained_needs_extraction_or_manual_entry_no_post_no_invented_fields"
+    },
+    {
+      "case": "malformed",
+      "file": "08-malformed.pdf",
+      "expected": "original_retained_parse_error_visible_retryable_no_post_no_secret_or_full_document_in_logs"
+    },
+    {
+      "case": "cross_company_isolation",
+      "file": "01-valid-invoice.pdf",
+      "expected": "same_hash_in_other_company_does_not_reuse_or_disclose_first_company_posting"
+    },
+    {
+      "case": "posting_failure_retry",
+      "file": "01-valid-invoice.pdf",
+      "expected": "journal_and_confirmation_atomic_or_recoverable_no_confirmed_without_journal_no_duplicate_on_retry"
+    },
+    {
+      "case": "changed_review_version_replay",
+      "file": "01-valid-invoice.pdf",
+      "expected": "review_version_in_payload_not_first_post_identity; changed_payload_conflicts_and_cannot_create_second_document_post; use_explicit_reversal_replacement"
+    }
+  ]
+}
