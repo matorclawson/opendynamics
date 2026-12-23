@@ -13,18 +13,26 @@ BEGIN
   WHERE EXISTS (SELECT 1 FROM json_tree(NEW.result) WHERE typeof(key) = 'text' GROUP BY parent, key HAVING count(*) > 1);
 END;
 
--- 2. Identifiers must be 1..64 characters, matching company.id.
-CREATE TRIGGER document_id_bounds BEFORE INSERT ON document WHEN length(NEW.id) NOT BETWEEN 1 AND 64
-BEGIN SELECT RAISE(ABORT, 'identifier length out of bounds'); END;
-CREATE TRIGGER account_id_bounds BEFORE INSERT ON account WHEN length(NEW.id) NOT BETWEEN 1 AND 64
-BEGIN SELECT RAISE(ABORT, 'identifier length out of bounds'); END;
-CREATE TRIGGER journal_entry_id_bounds BEFORE INSERT ON journal_entry WHEN length(NEW.id) NOT BETWEEN 1 AND 64
-BEGIN SELECT RAISE(ABORT, 'identifier length out of bounds'); END;
+-- 2. Identifiers must be 1..64 characters with no NUL. Text length() stops at the first NUL, so NUL is
+--    rejected on the full byte value. Includes company.id, whose table CHECK has the same gap.
+CREATE TRIGGER company_id_bounds BEFORE INSERT ON company
+WHEN length(NEW.id) NOT BETWEEN 1 AND 64 OR instr(CAST(NEW.id AS BLOB), X'00') > 0
+BEGIN SELECT RAISE(ABORT, 'identifier length or content out of bounds'); END;
+CREATE TRIGGER document_id_bounds BEFORE INSERT ON document
+WHEN length(NEW.id) NOT BETWEEN 1 AND 64 OR instr(CAST(NEW.id AS BLOB), X'00') > 0
+BEGIN SELECT RAISE(ABORT, 'identifier length or content out of bounds'); END;
+CREATE TRIGGER account_id_bounds BEFORE INSERT ON account
+WHEN length(NEW.id) NOT BETWEEN 1 AND 64 OR instr(CAST(NEW.id AS BLOB), X'00') > 0
+BEGIN SELECT RAISE(ABORT, 'identifier length or content out of bounds'); END;
+CREATE TRIGGER journal_entry_id_bounds BEFORE INSERT ON journal_entry
+WHEN length(NEW.id) NOT BETWEEN 1 AND 64 OR instr(CAST(NEW.id AS BLOB), X'00') > 0
+BEGIN SELECT RAISE(ABORT, 'identifier length or content out of bounds'); END;
 
 -- Rows written before this migration are not rewritten; refuse to upgrade if any violate the bound.
 CREATE TABLE migration_0004_guard (bad INTEGER NOT NULL CHECK (bad = 0)) STRICT;
 INSERT INTO migration_0004_guard
-  SELECT (SELECT count(*) FROM document WHERE length(id) NOT BETWEEN 1 AND 64)
-       + (SELECT count(*) FROM account WHERE length(id) NOT BETWEEN 1 AND 64)
-       + (SELECT count(*) FROM journal_entry WHERE length(id) NOT BETWEEN 1 AND 64);
+  SELECT count(*) FROM (
+    SELECT id FROM company UNION ALL SELECT id FROM document
+    UNION ALL SELECT id FROM account UNION ALL SELECT id FROM journal_entry)
+  WHERE length(id) NOT BETWEEN 1 AND 64 OR instr(CAST(id AS BLOB), X'00') > 0;
 DROP TABLE migration_0004_guard;

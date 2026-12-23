@@ -4,7 +4,7 @@ import { copyFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openDatabase, migrate } from "../src/index.ts";
+import { openDatabase, migrate, schemaFingerprint } from "../src/index.ts";
 
 const HASH = "a".repeat(64);
 const seed = (db: ReturnType<typeof openDatabase>, id = "d1") => {
@@ -23,7 +23,8 @@ test("empty and over-long identifiers are rejected", () => {
   const db = openDatabase(":memory:");
   migrate(db);
   db.exec("INSERT INTO company VALUES ('c1','SGD')");
-  for (const id of ["", "x".repeat(65)]) {
+  for (const id of ["", "x".repeat(65), "a\0b", "a\0" + "x".repeat(100), "\0"]) {
+    assert.throws(() => db.prepare("INSERT INTO company VALUES (?,'SGD')").run(id), /identifier|CHECK/);
     assert.throws(() => db.prepare("INSERT INTO document VALUES ('c1',?,?,'image/png',1,'t')").run(id, HASH), /identifier/);
     assert.throws(() => db.prepare("INSERT INTO account VALUES ('c1',?,'1','n','asset')").run(id), /identifier/);
     assert.throws(() => db.prepare("INSERT INTO journal_entry VALUES ('c1',?,1,'SGD','2026-01-01','m',NULL)").run(id), /identifier/);
@@ -33,10 +34,20 @@ test("upgrade refuses existing out-of-bounds identifiers and leaves the database
   const src = fileURLToPath(new URL("../migrations/", import.meta.url));
   const old = mkdtempSync(join(tmpdir(), "odb-"));
   for (const f of readdirSync(src).filter((n) => n < "0004")) copyFileSync(join(src, f), join(old, f));
-  const db = openDatabase(":memory:");
-  migrate(db, old);
-  seed(db, "");
-  assert.throws(() => migrate(db), /CHECK/);
-  assert.equal((db.prepare("SELECT count(*) n FROM schema_migration").get() as { n: number }).n, 3);
+  const long = "a\0" + "x".repeat(100);
+  const cases: ((db: ReturnType<typeof openDatabase>) => void)[] = [
+    (db) => seed(db, ""),
+    (db) => seed(db, long),
+    (db) => db.prepare("INSERT INTO company VALUES (?,'SGD')").run(long),
+  ];
+  for (const bad of cases) {
+    const db = openDatabase(":memory:");
+    migrate(db, old);
+    bad(db);
+    const before = schemaFingerprint(db);
+    assert.throws(() => migrate(db), /CHECK/);
+    assert.equal((db.prepare("SELECT count(*) n FROM schema_migration").get() as { n: number }).n, 3);
+    assert.equal(schemaFingerprint(db), before);
+  }
   rmSync(old, { recursive: true });
 });
