@@ -15,6 +15,13 @@ test("balanced journal passes, unbalanced fails", () => {
   assertBalanced([{ account: "exp", debit: m(100n), credit: m(0n) }, { account: "bank", debit: m(0n), credit: m(100n) }]);
   assert.throws(() => assertBalanced([{ account: "exp", debit: m(100n), credit: m(0n) }, { account: "bank", debit: m(0n), credit: m(99n) }]), /unbalanced/);
 });
-test("cross-currency lines must balance per currency", () => {
-  assert.throws(() => assertBalanced([{ account: "a", debit: m(100n), credit: m(0n) }, { account: "b", debit: m(0n, "EUR"), credit: m(100n, "EUR") }]), /unbalanced/);
+test("balanced pairs in two currencies are rejected as mixed", () => {
+  assert.throws(() => assertBalanced([{ account: "a", debit: m(100n), credit: m(0n) }, { account: "b", debit: m(0n), credit: m(100n) }, { account: "c", debit: m(5n, "EUR"), credit: m(0n, "EUR") }, { account: "d", debit: m(0n, "EUR"), credit: m(5n, "EUR") }]), /mixes/);
+});
+test("amount beyond int64 rejected", () => {
+  const big = 2n ** 63n;
+  assert.throws(() => assertBalanced([{ account: "a", debit: m(big), credit: m(0n) }, { account: "b", debit: m(0n), credit: m(big) }]), /64-bit/);
+});
+test("unbalanced across currencies rejected", () => {
+  assert.throws(() => assertBalanced([{ account: "a", debit: m(100n), credit: m(0n) }, { account: "b", debit: m(0n, "EUR"), credit: m(100n, "EUR") }]), /mixes/);
 });
