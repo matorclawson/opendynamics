@@ -16,7 +16,7 @@ CREATE TABLE journal_entry (
   id TEXT NOT NULL,
   seq INTEGER NOT NULL CHECK (seq > 0),
   currency TEXT NOT NULL CHECK (length(currency) = 3 AND currency NOT GLOB '*[^A-Z]*'),
-  accounting_date TEXT NOT NULL CHECK (accounting_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(accounting_date) = accounting_date),
+  accounting_date TEXT NOT NULL CHECK (accounting_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND accounting_date >= '0001-01-01' AND date(accounting_date) IS accounting_date),
   memo TEXT NOT NULL CHECK (length(memo) <= 500),
   reverses_id TEXT,
   PRIMARY KEY (company_id, id),
@@ -28,7 +28,7 @@ CREATE TABLE journal_entry (
 CREATE TABLE journal_line (
   company_id TEXT NOT NULL,
   entry_id TEXT NOT NULL,
-  line_no INTEGER NOT NULL CHECK (line_no > 0),
+  line_no INTEGER NOT NULL CHECK (line_no BETWEEN 1 AND 10000), -- 10000-line cap: product limit needing review
   account_id TEXT NOT NULL,
   debit INTEGER NOT NULL CHECK (debit >= 0),
   credit INTEGER NOT NULL CHECK (credit >= 0),
@@ -72,20 +72,27 @@ BEGIN
   SELECT RAISE(ABORT, 'journal line numbers must be contiguous from 1')
   WHERE (SELECT max(line_no) FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id)
       <> (SELECT count(*) FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id);
+  -- Exact balance without int64 overflow: split each amount into quotient/remainder by 2^32.
+  -- Sums of <=10000 lines of each part fit comfortably; compare the normalized (quotient, remainder).
   SELECT RAISE(ABORT, 'journal is not balanced')
-  WHERE (SELECT sum(debit) FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id)
-     <> (SELECT sum(credit) FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id);
+  WHERE (SELECT sum(debit / 4294967296) + sum(debit % 4294967296) / 4294967296 FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id)
+     <> (SELECT sum(credit / 4294967296) + sum(credit % 4294967296) / 4294967296 FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id)
+     OR (SELECT sum(debit % 4294967296) % 4294967296 FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id)
+     <> (SELECT sum(credit % 4294967296) % 4294967296 FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id);
   SELECT RAISE(ABORT, 'sequence must be next in company')
   WHERE NEW.seq <> COALESCE((SELECT max(seq) FROM journal_entry WHERE company_id = NEW.company_id), 0) + 1;
   SELECT RAISE(ABORT, 'reversal target missing or currency differs')
   WHERE NEW.reverses_id IS NOT NULL AND NOT EXISTS
     (SELECT 1 FROM journal_entry WHERE company_id = NEW.company_id AND id = NEW.reverses_id AND currency = NEW.currency);
-  SELECT RAISE(ABORT, 'reversal must mirror the original lines with debits and credits swapped')
+  SELECT RAISE(ABORT, 'reversal must mirror the original lines positionally with debits and credits swapped')
   WHERE NEW.reverses_id IS NOT NULL AND (
     (SELECT count(*) FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id)
       <> (SELECT count(*) FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.reverses_id)
     OR EXISTS (
-      SELECT account_id, debit, credit FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id
-      EXCEPT
-      SELECT account_id, credit, debit FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.reverses_id));
+      SELECT 1 FROM journal_line r WHERE r.company_id = NEW.company_id AND r.entry_id = NEW.id
+      AND NOT EXISTS (SELECT 1 FROM journal_line o WHERE o.company_id = r.company_id AND o.entry_id = NEW.reverses_id
+                      AND o.line_no = r.line_no AND o.account_id = r.account_id AND o.debit = r.credit AND o.credit = r.debit)));
+  SELECT RAISE(ABORT, 'reversal cannot be dated before the original')
+  WHERE NEW.reverses_id IS NOT NULL AND NEW.accounting_date <
+    (SELECT accounting_date FROM journal_entry WHERE company_id = NEW.company_id AND id = NEW.reverses_id);
 END;

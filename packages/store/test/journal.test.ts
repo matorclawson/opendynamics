@@ -46,12 +46,23 @@ test("orphan lines cannot commit (deferred FK); lines for a posted header reject
   assert.throws(() => db.prepare("INSERT INTO journal_line VALUES ('c1','e1',3,'exp',5,0)").run(), /already posted/);
   assert.equal(count(db, "journal_line"), 2);
 });
-test("int64 boundaries: max posts, overflow aborts", () => {
+test("exact balance beyond int64 totals; near-miss rejected", () => {
   const db = fresh();
   const M = 2n ** 63n - 1n;
-  post(db, "e1", 1, [["exp", M, 0n], ["cash", 0n, M]]);
-  assert.throws(() => post(db, "e2", 2, [["exp", M, 0n], ["exp", 1n, 0n], ["cash", 0n, M], ["cash", 0n, 1n]]));
-  assert.equal(count(db, "journal_entry"), 1);
+  post(db, "e1", 1, [["exp", M, 0n], ["exp", M, 0n], ["cash", 0n, M], ["cash", 0n, M]]);
+  post(db, "e2", 2, [["exp", M, 0n], ["exp", 1n, 0n], ["cash", 0n, M], ["cash", 0n, 1n]]);
+  assert.throws(() => post(db, "e3", 3, [["exp", M, 0n], ["exp", M, 0n], ["cash", 0n, M], ["cash", 0n, M - 1n]]), /not balanced/);
+  assert.throws(() => post(db, "e3", 3, [["exp", 2n ** 32n, 0n], ["cash", 0n, 2n ** 32n - 1n]]), /not balanced/);
+  assert.throws(() => post(db, "e3", 3, [["exp", 4294967295n, 0n], ["exp", 1n, 0n], ["cash", 0n, 4294967296n - 1n], ["cash", 0n, 2n]]), /not balanced/);
+  post(db, "e3", 3, [["exp", 4294967295n, 0n], ["exp", 1n, 0n], ["cash", 0n, 2n ** 32n - 1n], ["cash", 0n, 1n]]);
+  assert.equal(count(db, "journal_entry"), 3);
+});
+test("invalid and year-0000 dates rejected", () => {
+  const db = fresh();
+  for (const d of ["2026-02-30", "0000-01-01", "2026-13-01", "2026-1-01", "abcd-ef-gh", "2026-02-29"]) {
+    assert.throws(() => post(db, "e1", 1, BASE, { date: d }), /CHECK|constraint/i, d);
+  }
+  post(db, "e1", 1, BASE, { date: "2028-02-29" });
 });
 test("lines are one-sided, non-negative and company-scoped", () => {
   const db = fresh();
@@ -76,8 +87,9 @@ test("REPLACE/IGNORE/UPDATE/DELETE cannot alter posted history (recursive trigge
 test("reversal must mirror, match currency, and happen once", () => {
   const db = fresh();
   post(db, "e1", 1, BASE);
-  const mirror: Line[] = [["cash", 100n, 0n], ["exp", 0n, 100n]];
+  const mirror: Line[] = [["exp", 0n, 100n], ["cash", 100n, 0n]];
   assert.throws(() => post(db, "r1", 2, BASE, { rev: "e1" }), /mirror/);
+  assert.throws(() => post(db, "r1", 2, mirror, { rev: "e1", date: "2026-01-30" }), /before the original/);
   assert.throws(() => post(db, "r1", 2, mirror, { rev: "e1", cur: "EUR" }), /currency/);
   assert.throws(() => post(db, "r1", 2, [["cash", 100n, 0n], ["exp", 0n, 99n]], { rev: "e1" }));
   assert.throws(() => post(db, "r1", 2, mirror, { rev: "nope" }));
@@ -91,4 +103,13 @@ test("per-company sequences and integrity checks", () => {
   post(db, "e1", 1, [["cash", 7n, 0n], ["cash", 0n, 7n]], { co: "c2" });
   assert.equal(db.prepare("PRAGMA foreign_key_check").all().length, 0);
   assert.equal((db.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check, "ok");
+});
+test("reversal with repeated identical lines is compared line by line", () => {
+  const db = fresh();
+  post(db, "e1", 1, [["exp", 10n, 0n], ["exp", 5n, 0n], ["exp", 10n, 0n], ["cash", 0n, 25n]]);
+  // same multiset of mirrored lines, wrong positions
+  assert.throws(() => post(db, "r1", 2, [["exp", 0n, 10n], ["exp", 0n, 10n], ["exp", 0n, 5n], ["cash", 25n, 0n]], { rev: "e1" }), /mirror/);
+  // repeated line replaced by a different line, same count
+  assert.throws(() => post(db, "r1", 2, [["exp", 0n, 10n], ["exp", 0n, 5n], ["exp", 0n, 5n], ["cash", 25n, 0n]], { rev: "e1" }));
+  post(db, "r1", 2, [["exp", 0n, 10n], ["exp", 0n, 5n], ["exp", 0n, 10n], ["cash", 25n, 0n]], { rev: "e1" });
 });
