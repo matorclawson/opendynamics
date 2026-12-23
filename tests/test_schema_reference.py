@@ -993,6 +993,47 @@ os._exit(23)
                          ("blob/ref", "delivered", "receipt"))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_outbox_and_journal_recover_together_after_process_exit(self):
+        self.db.executescript((SCHEMA / "0005_candidate_audit_outbox.sql").read_text())
+        child = """
+import os, sqlite3, sys
+connection = sqlite3.connect(sys.argv[1])
+connection.execute('PRAGMA foreign_keys=ON')
+connection.execute('BEGIN IMMEDIATE')
+connection.executemany('INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+    ('c', 'j', 1, 'cash', 'SGD', 2, 'debit', 100, 100),
+    ('c', 'j', 2, 'income', 'SGD', 2, 'credit', 100, 100),
+])
+connection.execute('INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   ('c', 'j', 'j', 'a' * 64, '2026-12-22', 'Entry', '2026-12-22T00:00:00Z',
+                    1, None, 'SGD', 2, 'SGD', 2, None))
+if sys.argv[2] == 'journal':
+    os._exit(23)
+connection.execute('INSERT INTO audit_outbox VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   ('c', 'event', 'journal:j', 1, 'posted', 'b' * 64, 'blob/ref',
+                    '2026-12-22T00:00:00Z', 'pending', None))
+if sys.argv[2] == 'commit':
+    connection.commit()
+os._exit(23)
+"""
+        for mode in ("delete", "wal"):
+            for boundary in ("journal", "outbox", "commit"):
+                with self.subTest(mode=mode, boundary=boundary), tempfile.TemporaryDirectory() as directory:
+                    path = str(Path(directory) / "source.sqlite")
+                    with closing(sqlite3.connect(path)) as initial:
+                        self.db.backup(initial)
+                        self.assertEqual(initial.execute(f"PRAGMA journal_mode={mode}").fetchone()[0], mode)
+                    result = subprocess.run([sys.executable, "-B", "-c", child, path, boundary],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 23, result.stderr)
+                    with closing(sqlite3.connect(path)) as reopened:
+                        expected = 1 if boundary == "commit" else 0
+                        self.assertEqual(reopened.execute("SELECT count(*) FROM journal_entry").fetchone()[0], expected)
+                        self.assertEqual(reopened.execute("SELECT count(*) FROM journal_line").fetchone()[0], expected * 2)
+                        self.assertEqual(reopened.execute("SELECT count(*) FROM audit_outbox").fetchone()[0], expected)
+                        self.assertEqual(reopened.execute("PRAGMA foreign_key_check").fetchall(), [])
+                        self.assertEqual(reopened.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
     def test_candidate_bank_revisions_preserve_scope_and_history(self):
         self.db.execute("PRAGMA recursive_triggers=OFF")
         self.db.executescript((SCHEMA / "0006_candidate_bank_revisions.sql").read_text())
