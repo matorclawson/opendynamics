@@ -1128,13 +1128,15 @@ os._exit(23)
 
     def test_process_exit_mid_migration_preserves_old_schema(self):
         baseline = fingerprint(self.db)
-        migration = str(SCHEMA / "0004_candidate_period_lock.sql")
+        migrations = [SCHEMA / name for name in ("0004_candidate_period_lock.sql",
+                                                   "0005_candidate_audit_outbox.sql",
+                                                   "0006_candidate_bank_revisions.sql")]
         child = """
 import os, sqlite3, sys
 from pathlib import Path
 db = sqlite3.connect(sys.argv[1])
 db.execute('PRAGMA foreign_keys=ON')
-db.executescript('BEGIN IMMEDIATE;\\n' + Path(sys.argv[2]).read_text())
+db.executescript('BEGIN IMMEDIATE;\\n' + '\\n'.join(Path(path).read_text() for path in sys.argv[2:]))
 os._exit(23)
 """
         for mode in ("delete", "wal"):
@@ -1143,13 +1145,17 @@ os._exit(23)
                 with closing(sqlite3.connect(path)) as initial:
                     self.db.backup(initial)
                     self.assertEqual(initial.execute(f"PRAGMA journal_mode={mode}").fetchone()[0], mode)
-                result = subprocess.run([sys.executable, "-B", "-c", child, path, migration],
+                result = subprocess.run([sys.executable, "-B", "-c", child, path, *map(str, migrations)],
                                         capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 23, result.stderr)
                 with closing(sqlite3.connect(path)) as reopened:
                     reopened.execute("PRAGMA foreign_keys=ON")
                     self.assertEqual(fingerprint(reopened), baseline)
                     self.assertEqual(reopened.execute("SELECT count(*) FROM company").fetchone()[0], 2)
+                    reopened.executescript("BEGIN IMMEDIATE;\n" + "\n".join(path.read_text() for path in migrations) + "\nCOMMIT;")
+                    self.assertNotEqual(fingerprint(reopened), baseline)
+                    for table in ("period_lock", "audit_outbox", "bank_transaction_revision", "bank_leg"):
+                        self.assertEqual(reopened.execute("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()[0], 1)
                     self.assertEqual(reopened.execute("PRAGMA foreign_key_check").fetchall(), [])
                     self.assertEqual(reopened.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
