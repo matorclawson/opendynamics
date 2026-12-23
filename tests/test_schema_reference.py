@@ -1164,7 +1164,13 @@ os._exit(23)
                           "0006_candidate_bank_revisions.sql"):
             self.db.executescript((SCHEMA / migration).read_text())
         with self.db:
-            self.post()
+            self.post(account="auditexpense", counter="cash")
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "d" * 64, "application/pdf", b"synthetic-evidence", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "d" * 64, 1, "j", "invoice", "vendor", "1", None))
             self.db.execute("INSERT INTO audit_outbox VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             ("c", "event", "journal:j", 1, "posted", "a" * 64, "blob/event", "2026-12-22T00:00:00Z", "pending", None))
             self.db.execute("INSERT INTO bank_leg VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1199,6 +1205,10 @@ os._exit(23)
                 restored.execute("PRAGMA foreign_keys=ON")
                 self.assertEqual(fingerprint(restored), fingerprint(self.db))
                 self.assertEqual(restored.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 1)
+                self.assertEqual(restored.execute("""SELECT p.entry_id, d.content FROM expense_posting AS p
+                    JOIN expense_document AS d ON d.company_id=p.company_id AND d.id=p.document_id
+                    WHERE p.company_id='c' AND p.document_id='doc'""").fetchone(), ("j", b"synthetic-evidence"))
+                self.assertEqual(audit(restored), [])
                 self.assertEqual(restored.execute("SELECT stream_state,stream_receipt FROM audit_outbox WHERE event_id='event'").fetchone(), ("pending", None))
                 self.assertEqual(restored.execute("SELECT upstream_id,leg_id,amount_minor FROM bank_leg").fetchall(), [("tx", "leg", -100)])
                 self.assertEqual(restored.execute("SELECT upstream_id,leg_count FROM bank_transaction_revision").fetchall(), [("tx", 1)])
