@@ -266,6 +266,23 @@ class SchemaReferenceTest(unittest.TestCase):
             self.assertEqual(result.stdout, '')
             self.assertIn('foreign key violations', result.stderr)
 
+    def test_credit_audit_flags_invalid_historical_event_date(self):
+        with self.db:
+            self.post(entry="invoice", account="auditexpense", counter="cash")
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, 1, "invoice", "invoice", "vendor", "1", None))
+        self.assertEqual(audit(self.db), [])
+        # Simulate a history written with checks and immutability disabled.
+        self.db.execute("DROP TRIGGER journal_entry_update")
+        self.db.execute("PRAGMA ignore_check_constraints=ON")
+        self.db.execute("UPDATE journal_entry SET accounting_date='2026-02-30' WHERE id='invoice'")
+        self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_event_date'},
+                      audit(self.db))
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")

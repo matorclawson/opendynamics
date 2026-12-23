@@ -4,6 +4,7 @@ Not a complete migration audit; findings include company and document IDs.
 """
 import argparse
 from collections import defaultdict
+from datetime import date as CalendarDate
 import json
 from pathlib import Path
 import sqlite3
@@ -116,6 +117,14 @@ def _audit_snapshot(connection):
             chain, seen, previous_entry = journal, set(), None
             while chain is not None:
                 key = (company, chain['id'])
+                try:
+                    event_date = chain['accounting_date']
+                    if not isinstance(event_date, str) or CalendarDate.fromisoformat(event_date).isoformat() != event_date:
+                        raise ValueError('noncanonical date')
+                except ValueError:
+                    finding(company, doc, 'invalid_event_date')
+                    malformed = True
+                    break
                 if (chain['id'] in seen or len(children[key]) > 1
                     or (previous_entry is not None and chain['sequence'] <= previous_entry['sequence'])):
                     finding(company, doc, 'invalid_reversal_chain')
