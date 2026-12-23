@@ -123,8 +123,12 @@ def _audit_snapshot(connection, verify_evidence, verify_review_binding):
         def reject_constant(_value):
             raise sqlite3.DatabaseError('invalid review JSON')
 
-        for row in connection.execute('SELECT company_id,document_id,version,payload FROM expense_review'):
+        for row in connection.execute('SELECT company_id,document_id,version,payload,json_valid(payload) AS valid FROM expense_review'):
             scope['review_json_checked'] += 1
+            # The binding query uses SQLite's parser, which can have different
+            # syntax and nesting limits from Python's parser.
+            if row['valid'] != 1:
+                raise sqlite3.DatabaseError('invalid review JSON')
             duplicate_key = [False]
             try:
                 # This pass only inspects object keys; avoid converting arbitrarily

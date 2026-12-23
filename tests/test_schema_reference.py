@@ -582,8 +582,10 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertNotIn({'company_id': 'c', 'document_id': 'pending', 'code': 'review_duplicate_key',
                           'review_version': 3}, findings)
         self.assertEqual(scope['review_json_checked'], 3)
-        for payload in ('{"x":NaN}', '{"nested":{"x":1,"x":2},"later": }'):
-            with self.subTest(invalid_payload=payload):
+        for label, payload in (('nonfinite', '{"x":NaN}'),
+                               ('duplicate_then_invalid', '{"nested":{"x":1,"x":2},"later": }'),
+                               ('sqlite_nesting_limit', '[' * 2001 + '0' + ']' * 2001)):
+            with self.subTest(invalid_payload=label):
                 self.db.execute('SAVEPOINT invalid_review')
                 self.db.execute('PRAGMA ignore_check_constraints=ON')
                 self.db.execute("INSERT INTO expense_review VALUES ('c','pending',4,1,?,'later')", (payload,))
