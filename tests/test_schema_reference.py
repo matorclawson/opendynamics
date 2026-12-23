@@ -718,6 +718,52 @@ os._exit(23)
                     post("c2", "c", "credit", 50, 3, second)
                 second.rollback()
                 self.assertEqual(second.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 2)
+                # Once the credit has committed, the invoice reversal must fail.
+                second.execute("BEGIN IMMEDIATE")
+                second.execute("""INSERT INTO journal_line
+                    SELECT company_id, 'reverse-inv', number, account_id, currency, scale,
+                           CASE side WHEN 'debit' THEN 'credit' ELSE 'debit' END, amount, base_amount
+                    FROM journal_line WHERE company_id='c' AND entry_id='inv'""")
+                with self.assertRaisesRegex(sqlite3.IntegrityError, 'expense reversal violates'):
+                    second.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   ('c', 'reverse-inv', 'reverse-inv', 'f' * 64, '2026-12-22', 'Reversal',
+                                    '2026-12-22T00:00:00Z', 3, 'inv', 'SGD', 2, 'SGD', 2, None))
+                second.rollback()
+                self.assertEqual(second.execute("SELECT count(*) FROM journal_line WHERE entry_id='reverse-inv'").fetchone()[0], 0)
+                self.assertEqual(second.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                first.close()
+                second.close()
+
+        # In the other order, a credit blocked by a pending invoice reversal
+        # must observe the committed reversal on retry and roll back entirely.
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "reversal-first.sqlite")
+            first = sqlite3.connect(path, timeout=0)
+            second = sqlite3.connect(path, timeout=0)
+            try:
+                self.db.backup(first)
+                self.assertEqual(first.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+                for connection in (first, second):
+                    connection.execute("PRAGMA foreign_keys=ON")
+                first.execute("BEGIN IMMEDIATE")
+                first.execute("""INSERT INTO journal_line
+                    SELECT company_id, 'reverse-inv', number, account_id, currency, scale,
+                           CASE side WHEN 'debit' THEN 'credit' ELSE 'debit' END, amount, base_amount
+                    FROM journal_line WHERE company_id='c' AND entry_id='inv'""")
+                first.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                              ('c', 'reverse-inv', 'reverse-inv', 'f' * 64, '2026-12-22', 'Reversal',
+                               '2026-12-22T00:00:00Z', 2, 'inv', 'SGD', 2, 'SGD', 2, None))
+                with self.assertRaises(sqlite3.OperationalError) as busy:
+                    second.execute("BEGIN IMMEDIATE")
+                self.assertEqual(busy.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+                first.commit()
+                second.execute("BEGIN IMMEDIATE")
+                with self.assertRaisesRegex(sqlite3.IntegrityError, 'credit exceeds active invoice'):
+                    post("c1", "b", "credit", 60, 3, second)
+                second.rollback()
+                self.assertEqual(second.execute("SELECT count(*) FROM journal_entry").fetchone()[0], 2)
+                self.assertEqual(second.execute("SELECT count(*) FROM expense_post_intent WHERE entry_id='c1'").fetchone()[0], 0)
                 self.assertEqual(second.execute("PRAGMA foreign_key_check").fetchall(), [])
             finally:
                 first.close()
