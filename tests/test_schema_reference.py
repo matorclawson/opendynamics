@@ -64,6 +64,14 @@ class SchemaReferenceTest(unittest.TestCase):
         self.db.execute("CREATE TABLE example (id INTEGER PRIMARY KEY) STRICT")
         self.assertNotEqual(fingerprint(self.db), before)
 
+    def test_credit_audit_does_not_commit_callers_transaction(self):
+        self.db.execute("BEGIN")
+        self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")
+        self.assertEqual(audit(self.db), [])
+        self.assertTrue(self.db.in_transaction)
+        self.db.rollback()
+        self.assertEqual(self.db.execute("SELECT name FROM company WHERE id='c'").fetchone()[0], "Company")
+
     def test_unbalanced_or_mismatched_base_rolls_back(self):
         for kwargs in ({"credit": 99}, {"credit_base": 99}):
             with self.subTest(kwargs=kwargs), self.assertRaises(sqlite3.IntegrityError):
@@ -180,6 +188,39 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(amounts, [("credit", 150), ("invoice", 100)])
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertIn('credit_exceeds_active_invoice', [item['code'] for item in audit(self.db)])
+        # A concurrent reversal after the first audit query must not be mixed
+        # into the audit's already established WAL snapshot.
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'snapshot.sqlite')
+            reader = sqlite3.connect(path)
+            writer = sqlite3.connect(path)
+            try:
+                self.db.backup(reader)
+                self.assertEqual(reader.execute('PRAGMA journal_mode=WAL').fetchone()[0], 'wal')
+                writer.execute('PRAGMA foreign_keys=ON')
+                wrote = []
+
+                def concurrent_write(sql):
+                    if not wrote and sql.startswith('SELECT company_id,id,sequence'):
+                        wrote.append(True)
+                        with writer:
+                            writer.execute("""INSERT INTO journal_line
+                                SELECT company_id, 'external_reverse', number, account_id, currency, scale,
+                                       CASE side WHEN 'debit' THEN 'credit' ELSE 'debit' END, amount, base_amount
+                                FROM journal_line WHERE company_id='c' AND entry_id='invoice'""")
+                            writer.execute('INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                                           ('c', 'external_reverse', 'external_reverse', 'd' * 64, '2026-12-22', 'Reversal',
+                                            '2026-12-22T00:00:00Z', 3, 'invoice', 'SGD', 2, 'SGD', 2, None))
+
+                reader.set_trace_callback(concurrent_write)
+                snapshot_codes = [item['code'] for item in audit(reader)]
+                reader.set_trace_callback(None)
+                self.assertTrue(wrote)
+                self.assertNotIn('invoice_reversed_with_active_credits', snapshot_codes)
+                self.assertIn('invoice_reversed_with_active_credits', [item['code'] for item in audit(reader)])
+            finally:
+                reader.close()
+                writer.close()
         with self.db:
             self.db.execute("""INSERT INTO journal_line
                 SELECT company_id, 'reverse_invoice', number, account_id, currency, scale,

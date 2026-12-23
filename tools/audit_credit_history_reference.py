@@ -10,6 +10,17 @@ import sqlite3
 
 
 def audit(connection):
+    """Read one consistent SQLite snapshot without committing caller work."""
+    original_factory = connection.row_factory
+    connection.execute('SAVEPOINT credit_history_audit')
+    try:
+        return _audit_snapshot(connection)
+    finally:
+        connection.row_factory = original_factory
+        connection.execute('RELEASE SAVEPOINT credit_history_audit')
+
+
+def _audit_snapshot(connection):
     connection.row_factory = sqlite3.Row
     postings = connection.execute('SELECT company_id,document_id,entry_id,kind,vendor_key,original_document_id FROM expense_posting').fetchall()
     entries = connection.execute('SELECT company_id,id,sequence,reverses_id,accounting_date,currency,scale FROM journal_entry').fetchall()
