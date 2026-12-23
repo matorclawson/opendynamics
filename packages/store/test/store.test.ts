@@ -16,7 +16,7 @@ const doc = (db: ReturnType<typeof fresh>, verb: string, co: string, id: string,
 
 test("migrate is idempotent, fingerprint stable, FK enforced", () => {
   const db = openDatabase(":memory:");
-  assert.deepEqual(migrate(db), ["0001_documents.sql"]);
+  assert.deepEqual(migrate(db), ["0001_documents.sql", "0002_journal.sql"]);
   const f = schemaFingerprint(db);
   assert.deepEqual(migrate(db), []);
   assert.equal(schemaFingerprint(db), f);
@@ -92,7 +92,7 @@ test("concurrent startup: second migrator is locked out, then sees applied state
   a.exec("BEGIN IMMEDIATE");
   assert.throws(() => migrate(b), /locked|busy/i);
   a.exec("ROLLBACK");
-  assert.deepEqual(migrate(a), ["0001_documents.sql"]);
+  assert.deepEqual(migrate(a), ["0001_documents.sql", "0002_journal.sql"]);
   assert.deepEqual(migrate(b), []);
   a.close(); b.close(); rmSync(dir, { recursive: true });
 });
