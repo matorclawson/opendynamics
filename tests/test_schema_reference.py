@@ -296,6 +296,55 @@ class SchemaReferenceTest(unittest.TestCase):
             post_reviewed(100, "expense")
         self.assertEqual(self.db.execute("SELECT entry_id FROM expense_posting").fetchone()[0], "j")
 
+    def test_candidate_expense_link_process_exit_boundaries(self):
+        for migration in ("0007_candidate_latest_extraction.sql", "0008_candidate_expense_atomic_link.sql",
+                          "0009_candidate_expense_review_binding.sql", "0010_candidate_new_credit_limit.sql",
+                          "0011_candidate_expense_reversal_guard.sql"):
+            self.db.executescript((SCHEMA / migration).read_text())
+        review = {"extraction_version": 1, "kind": "invoice", "accounting_date": "2026-12-22",
+                  "currency": "SGD", "scale": 2, "valuation_note": None, "total": 100,
+                  "base_total": None, "expense_account": "expense", "counter_account": "cash"}
+        with self.db:
+            self.db.execute("INSERT INTO account VALUES ('c','expense','300','Expense','expense',NULL)")
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES (?, ?, 1, 1, ?, 'now')", ("c", "doc", json.dumps(review)))
+        child = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute('PRAGMA foreign_keys=ON')
+db.execute('BEGIN IMMEDIATE')
+db.execute('INSERT INTO expense_post_intent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+           ('c','j','doc','a'*64,1,'invoice','vendor','number',None))
+if sys.argv[2] != 'intent':
+    db.executemany('INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+        ('c','j',1,'expense','SGD',2,'debit',100,100), ('c','j',2,'cash','SGD',2,'credit',100,100)])
+    db.execute('INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+               ('c','j','j','b'*64,'2026-12-22','Entry','2026-12-22T00:00:00Z',1,None,'SGD',2,'SGD',2,None))
+if sys.argv[2] == 'commit':
+    db.commit()
+os._exit(23)
+"""
+        for mode in ("delete", "wal"):
+            for boundary in ("intent", "header", "commit"):
+                with self.subTest(mode=mode, boundary=boundary), tempfile.TemporaryDirectory() as directory:
+                    path = str(Path(directory) / "source.sqlite")
+                    with closing(sqlite3.connect(path)) as initial:
+                        self.db.backup(initial)
+                        self.assertEqual(initial.execute(f"PRAGMA journal_mode={mode}").fetchone()[0], mode)
+                    result = subprocess.run([sys.executable, "-B", "-c", child, path, boundary],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 23, result.stderr)
+                    with closing(sqlite3.connect(path)) as reopened:
+                        reopened.execute("PRAGMA foreign_keys=ON")
+                        expected = 1 if boundary == "commit" else 0
+                        for table in ("expense_post_intent", "journal_entry", "expense_posting"):
+                            self.assertEqual(reopened.execute(f"SELECT count(*) FROM {table}").fetchone()[0], expected)
+                        self.assertEqual(reopened.execute("SELECT count(*) FROM journal_line").fetchone()[0], expected * 2)
+                        self.assertEqual(reopened.execute("PRAGMA foreign_key_check").fetchall(), [])
+                        self.assertEqual(reopened.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
     def test_candidate_expense_binding_handles_foreign_invoice_and_credit(self):
         for migration in ("0007_candidate_latest_extraction.sql", "0008_candidate_expense_atomic_link.sql",
                           "0009_candidate_expense_review_binding.sql"):
