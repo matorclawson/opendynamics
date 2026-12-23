@@ -86,10 +86,14 @@ def _audit_snapshot(connection, verify_evidence, verify_review_binding):
         'posted_and_dismissed_documents': 0,
         'evidence_digests_checked': 0 if verify_evidence else None,
         'review_bindings_checked': len(postings) if verify_review_binding else None,
+        'review_json_checked': 0 if verify_review_binding else None,
     }
 
-    def finding(company, document, code):
-        findings.append({'company_id': company, 'document_id': document, 'code': code})
+    def finding(company, document, code, review_version=None):
+        item = {'company_id': company, 'document_id': document, 'code': code}
+        if review_version is not None:
+            item['review_version'] = review_version
+        findings.append(item)
 
     for row in connection.execute('''SELECT document.company_id,document.id,
         EXISTS(SELECT 1 FROM expense_posting AS p WHERE p.company_id=document.company_id
@@ -116,15 +120,17 @@ def _audit_snapshot(connection, verify_evidence, verify_review_binding):
                 result[key] = value
             return result
 
-        for row in connection.execute('''SELECT p.company_id,p.document_id,r.payload
-            FROM expense_posting AS p JOIN expense_review AS r
-            ON r.company_id=p.company_id AND r.document_id=p.document_id AND r.version=p.version'''):
+        def reject_constant(_value):
+            raise sqlite3.DatabaseError('invalid review JSON')
+
+        for row in connection.execute('SELECT company_id,document_id,version,payload FROM expense_review'):
+            scope['review_json_checked'] += 1
             try:
-                json.loads(row['payload'], object_pairs_hook=unique_object)
+                json.loads(row['payload'], object_pairs_hook=unique_object, parse_constant=reject_constant)
             except json.JSONDecodeError as error:
                 raise sqlite3.DatabaseError('invalid review JSON') from error
             except ValueError:
-                finding(row['company_id'], row['document_id'], 'review_duplicate_key')
+                finding(row['company_id'], row['document_id'], 'review_duplicate_key', row['version'])
 
         # Same narrow two-line model as candidate 0009; this checks stored
         # agreement, not authority or truth of the reviewed payload.
@@ -295,7 +301,8 @@ def _audit_snapshot(connection, verify_evidence, verify_review_binding):
                 else:
                     credit_total -= amount
                     active[doc] = False
-    return sorted(findings, key=lambda item: (item['company_id'], item['document_id'], item['code'])), scope
+    return sorted(findings, key=lambda item: (item['company_id'], item['document_id'], item['code'],
+                                               item.get('review_version', 0))), scope
 
 
 def main():

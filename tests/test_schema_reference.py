@@ -202,7 +202,7 @@ class SchemaReferenceTest(unittest.TestCase):
                 "scope": {"companies": 2, "posted_documents": 0, "stored_documents": 0,
                           "dismissed_documents": 0, "pending_documents": 0,
                           "posted_and_dismissed_documents": 0, "evidence_digests_checked": None,
-                          "review_bindings_checked": None},
+                          "review_bindings_checked": None, "review_json_checked": None},
                 "findings": [],
             })
             missing = Path(directory) / "missing.sqlite"
@@ -433,7 +433,7 @@ class SchemaReferenceTest(unittest.TestCase):
             self.assertEqual(report['scope'], {'companies': 2, 'posted_documents': 1,
                                                'stored_documents': 2, 'dismissed_documents': 0,
                                                'pending_documents': 1, 'posted_and_dismissed_documents': 0,
-                                               'evidence_digests_checked': 2, 'review_bindings_checked': None})
+                                               'evidence_digests_checked': 2, 'review_bindings_checked': None, 'review_json_checked': None})
             self.assertIn('evidence_digest_mismatch', [item['code'] for item in report['findings']])
             self.assertNotIn('altered', result.stdout)
 
@@ -550,6 +550,26 @@ class SchemaReferenceTest(unittest.TestCase):
                             ('{"a":{"x":1},"b":{"x":2},"items":[{"x":3},{"x":4}]}',))
         self.assertEqual(self.db.execute("SELECT count(*) FROM expense_review").fetchone()[0], 1)
         self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+    def test_review_preflight_checks_unposted_review_versions(self):
+        with self.db:
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ('c', 'pending', 'a' * 64, 'application/pdf', b'original', 'now'))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','pending',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','pending',1,1,?,'now')",
+                            ('{"x":1,"x":2}',))
+            self.db.execute("INSERT INTO expense_review VALUES ('c','pending',2,1,?,'later')", ('{}',))
+        findings, scope = audit(self.db, include_scope=True, verify_review_binding=True)
+        self.assertIn({'company_id': 'c', 'document_id': 'pending', 'code': 'review_duplicate_key',
+                       'review_version': 1}, findings)
+        self.assertEqual(scope['review_json_checked'], 2)
+        self.assertEqual(scope['review_bindings_checked'], 0)
+        self.assertEqual(scope['pending_documents'], 1)
+        self.db.execute('PRAGMA ignore_check_constraints=ON')
+        self.db.execute("INSERT INTO expense_review VALUES ('c','pending',3,1,?,'later')", ('{"x":NaN}',))
+        self.db.execute('PRAGMA ignore_check_constraints=OFF')
+        with self.assertRaisesRegex(sqlite3.DatabaseError, 'invalid review JSON'):
+            audit(self.db, verify_review_binding=True)
 
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
@@ -942,7 +962,7 @@ os._exit(23)
         self.assertNotEqual(ambiguous, original)
         self.db.execute("UPDATE expense_review SET payload=? WHERE document_id='inv'", (ambiguous,))
         ambiguous_findings = audit(self.db, verify_review_binding=True)
-        self.assertIn({'company_id': 'c', 'document_id': 'inv', 'code': 'review_duplicate_key'},
+        self.assertIn({'company_id': 'c', 'document_id': 'inv', 'code': 'review_duplicate_key', 'review_version': 1},
                       ambiguous_findings)
         self.assertNotIn('review_posting_mismatch', [item['code'] for item in ambiguous_findings])
         self.db.execute("UPDATE expense_review SET payload=? WHERE document_id='inv'", (original,))
@@ -961,6 +981,7 @@ os._exit(23)
             report = json.loads(result.stdout)
             self.assertTrue(report['checks']['review_bindings'])
             self.assertEqual(report['scope']['review_bindings_checked'], 2)
+            self.assertEqual(report['scope']['review_json_checked'], 2)
             self.assertIn('review_posting_mismatch', [item['code'] for item in report['findings']])
         self.db.execute("UPDATE expense_review SET payload=json_set(payload,'$.total',100) WHERE document_id='inv'")
         # Model a historical credit whose journal and lines agree with each
