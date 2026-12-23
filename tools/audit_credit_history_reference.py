@@ -125,13 +125,17 @@ def _audit_snapshot(connection, verify_evidence):
                 continue
             first, second = root_lines[1], root_lines[2]
             if ((journal['base_currency'], journal['base_scale']) != companies.get(company)
+                or not isinstance(journal['currency'], str)
+                or re.fullmatch(r'[A-Z]{3}', journal['currency']) is None
+                or type(journal['scale']) is not int or not 0 <= journal['scale'] <= 9
                 or first['side'] != 'debit' or second['side'] != 'credit'
                 or first['amount'] <= 0 or first['amount'] != second['amount']
                 or first['base_amount'] <= 0 or first['base_amount'] != second['base_amount']
                 or (journal['currency'] == journal['base_currency'] and (
                     journal['scale'] != journal['base_scale'] or journal['valuation_note'] is not None
                     or first['amount'] != first['base_amount']))
-                or (journal['currency'] != journal['base_currency'] and not journal['valuation_note'])
+                or (journal['currency'] != journal['base_currency'] and (not isinstance(journal['valuation_note'], str)
+                    or not journal['valuation_note'].strip()))
                 or any(line['currency'] != journal['currency'] or line['scale'] != journal['scale']
                        for line in (first, second))):
                 finding(company, doc, 'invalid_posting_lines')

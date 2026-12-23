@@ -464,6 +464,24 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_reversal_content'},
                       audit(self.db))
 
+    def test_credit_audit_flags_invalid_transaction_unit(self):
+        with self.db:
+            self.post(entry='invoice', account='auditexpense', counter='cash')
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ('c', 'doc', 'a' * 64, 'application/pdf', b'original', 'now'))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ('c', 'doc', 'a' * 64, 1, 'invoice', 'invoice', 'vendor', '1', None))
+        self.db.execute('DROP TRIGGER journal_entry_update')
+        self.db.execute('DROP TRIGGER journal_line_update')
+        self.db.execute('PRAGMA ignore_check_constraints=ON')
+        self.db.execute("UPDATE journal_entry SET currency='$$$', valuation_note='rate' WHERE id='invoice'")
+        self.db.execute("UPDATE journal_line SET currency='$$$' WHERE entry_id='invoice'")
+        self.db.execute('PRAGMA ignore_check_constraints=OFF')
+        self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_posting_lines'},
+                      audit(self.db))
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")
