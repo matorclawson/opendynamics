@@ -133,6 +133,8 @@ def _audit_snapshot(connection, verify_evidence, verify_review_binding):
                            parse_constant=reject_constant, parse_int=lambda _value: None)
             except json.JSONDecodeError as error:
                 raise sqlite3.DatabaseError('invalid review JSON') from error
+            except RecursionError as error:
+                raise sqlite3.DatabaseError('review JSON exceeds parser nesting limit') from error
             if duplicate_key[0]:
                 finding(row['company_id'], row['document_id'], 'review_duplicate_key', row['version'])
 

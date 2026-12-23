@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 from tools.audit_credit_history_reference import audit
 from tools.fingerprint_schema_reference import fingerprint
 
@@ -591,6 +592,19 @@ class SchemaReferenceTest(unittest.TestCase):
                     audit(self.db, verify_review_binding=True)
                 self.db.execute('ROLLBACK TO invalid_review')
                 self.db.execute('RELEASE invalid_review')
+
+    def test_review_preflight_fails_closed_on_parser_nesting_limit(self):
+        self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                        ('c', 'nested', 'a' * 64, 'application/pdf', b'original', 'now'))
+        self.db.execute("INSERT INTO expense_extraction VALUES ('c','nested',1,'{}','now')")
+        self.db.execute("INSERT INTO expense_review VALUES ('c','nested',1,1,?,'now')",
+                        ('[' * 200 + '0' + ']' * 200,))
+        # Some Python versions parse deeply nested arrays iteratively; inject
+        # the failure to cover the error path across parser implementations.
+        with patch('tools.audit_credit_history_reference.json.loads', side_effect=RecursionError):
+            with self.assertRaisesRegex(sqlite3.DatabaseError, 'review JSON exceeds parser nesting limit'):
+                audit(self.db, verify_review_binding=True)
+        self.assertTrue(self.db.in_transaction)
 
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
