@@ -28,7 +28,7 @@ CREATE TABLE journal_entry (
 CREATE TABLE journal_line (
   company_id TEXT NOT NULL,
   entry_id TEXT NOT NULL,
-  line_no INTEGER NOT NULL CHECK (line_no BETWEEN 1 AND 10000), -- 10000-line cap: product limit needing review
+  line_no INTEGER NOT NULL CHECK (line_no BETWEEN 1 AND 1000), -- 1000-line cap, aligned to the predecessor limit; any change needs a product decision
   account_id TEXT NOT NULL,
   debit INTEGER NOT NULL CHECK (debit >= 0),
   credit INTEGER NOT NULL CHECK (credit >= 0),
@@ -73,7 +73,7 @@ BEGIN
   WHERE (SELECT max(line_no) FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id)
       <> (SELECT count(*) FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id);
   -- Exact balance without int64 overflow: split each amount into quotient/remainder by 2^32.
-  -- Sums of <=10000 lines of each part fit comfortably; compare the normalized (quotient, remainder).
+  -- Sums of <=1000 lines of each part fit comfortably; compare the normalized (quotient, remainder).
   SELECT RAISE(ABORT, 'journal is not balanced')
   WHERE (SELECT sum(debit / 4294967296) + sum(debit % 4294967296) / 4294967296 FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id)
      <> (SELECT sum(credit / 4294967296) + sum(credit % 4294967296) / 4294967296 FROM journal_line WHERE company_id = NEW.company_id AND entry_id = NEW.id)

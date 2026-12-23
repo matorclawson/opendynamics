@@ -109,7 +109,8 @@ test("reversal with repeated identical lines is compared line by line", () => {
   post(db, "e1", 1, [["exp", 10n, 0n], ["exp", 5n, 0n], ["exp", 10n, 0n], ["cash", 0n, 25n]]);
   // same multiset of mirrored lines, wrong positions
   assert.throws(() => post(db, "r1", 2, [["exp", 0n, 10n], ["exp", 0n, 10n], ["exp", 0n, 5n], ["cash", 25n, 0n]], { rev: "e1" }), /mirror/);
-  // repeated line replaced by a different line, same count
-  assert.throws(() => post(db, "r1", 2, [["exp", 0n, 10n], ["exp", 0n, 5n], ["exp", 0n, 5n], ["cash", 25n, 0n]], { rev: "e1" }));
+  // balanced (20 = 20) but wrong multiplicity: must fail on mirror, not balance
+  assert.throws(() => post(db, "r1", 2, [["exp", 0n, 10n], ["exp", 0n, 5n], ["exp", 0n, 5n], ["cash", 20n, 0n]], { rev: "e1" }), /mirror/);
+  assert.throws(() => post(db, "r9", 2, BASE.concat(Array.from({ length: 1000 }, () => ["exp", 1n, 0n] as Line)).concat([["cash", 0n, 1000n]]), {}), /CHECK|constraint/i);
   post(db, "r1", 2, [["exp", 0n, 10n], ["exp", 0n, 5n], ["exp", 0n, 10n], ["cash", 25n, 0n]], { rev: "e1" });
 });
