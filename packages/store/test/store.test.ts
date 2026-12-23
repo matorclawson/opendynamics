@@ -73,7 +73,7 @@ test("unknown, missing, reordered and altered history rejected", () => {
   assert.throws(() => migrate(db, renamed), /mismatch/);
   const gap = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER) STRICT;", "0002_b.sql": "CREATE TABLE b (x INTEGER) STRICT;", "0000_z.sql": "SELECT 1;" });
   assert.throws(() => migrate(db, gap), /mismatch/);
-  const altered = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER, y) STRICT;", "0002_b.sql": "CREATE TABLE b (x INTEGER) STRICT;" });
+  const altered = dirWith({ "0001_a.sql": "CREATE TABLE a (x INTEGER, y INTEGER) STRICT;", "0002_b.sql": "CREATE TABLE b (x INTEGER) STRICT;" });
   assert.throws(() => migrate(db, altered), /changed after/);
   for (const d of [d1, only1, renamed, gap, altered]) rmSync(d, { recursive: true });
 });
@@ -103,4 +103,31 @@ test("UPSERT conflicts abort and integrity holds", () => {
   assert.equal((db.prepare("SELECT size FROM document WHERE id='d1'").get() as { size: number }).size, 10);
   assert.equal(db.prepare("PRAGMA foreign_key_check").all().length, 0);
   assert.equal((db.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check, "ok");
+});
+
+test("identified DB without metadata, drifted schema, empty set and foreign_keys off are rejected with no mutation", () => {
+  const db = openDatabase(":memory:");
+  migrate(db);
+  db.exec("DROP TRIGGER document_delete");
+  const before = schemaFingerprint(db);
+  assert.throws(() => migrate(db), /does not match/);
+  assert.equal(schemaFingerprint(db), before);
+
+  const db2 = openDatabase(":memory:");
+  migrate(db2);
+  db2.exec("DROP TABLE schema_migration");
+  assert.throws(() => migrate(db2), /missing migration metadata/);
+  assert.equal((db2.prepare("SELECT count(*) n FROM sqlite_schema WHERE name='schema_migration'").get() as { n: number }).n, 0);
+
+  const empty = dirWith({});
+  assert.throws(() => migrate(openDatabase(":memory:"), empty), /empty/);
+  const nofk = new DatabaseSync(":memory:", { enableForeignKeyConstraints: false });
+  assert.throws(() => migrate(nofk), /foreign_keys/);
+  rmSync(empty, { recursive: true });
+});
+test("extra object in an identified database is detected", () => {
+  const db = openDatabase(":memory:");
+  migrate(db);
+  db.exec("CREATE TABLE rogue (x)");
+  assert.throws(() => migrate(db), /does not match/);
 });

@@ -23,6 +23,16 @@ function loadKnown(dir: string): Known[] {
   });
 }
 
+/** Trusted per-version schema fingerprints, derived by replaying the checksummed files in scratch memory. */
+function expectedFingerprints(known: Known[]): string[] {
+  const scratch = new DatabaseSync(":memory:");
+  try {
+    const out = [schemaFingerprint(scratch, true)];
+    for (const k of known) { scratch.exec(k.sql); out.push(schemaFingerprint(scratch, true)); }
+    return out;
+  } finally { scratch.close(); }
+}
+
 /**
  * Fail-closed migrator. Under one IMMEDIATE transaction (the migration lock): establish database
  * identity, verify the entire applied history is an exact ordered prefix of the known set with
@@ -30,6 +40,11 @@ function loadKnown(dir: string): Known[] {
  */
 export function migrate(db: DatabaseSync, dir: string = DIR): string[] {
   const known = loadKnown(dir);
+  if (known.length === 0) throw new Error("migration set is empty");
+  if ((db.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number }).foreign_keys !== 1) {
+    throw new Error("foreign_keys must be ON for the supplied connection");
+  }
+  const expected = expectedFingerprints(known);
   db.exec("BEGIN IMMEDIATE");
   try {
     const appId = (db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id;
@@ -40,6 +55,8 @@ export function migrate(db: DatabaseSync, dir: string = DIR): string[] {
     } else if (appId !== APPLICATION_ID) {
       throw new Error("database application_id is not OpenDynamics");
     }
+    const hasMeta = (db.prepare("SELECT count(*) n FROM sqlite_schema WHERE type='table' AND name='schema_migration'").get() as { n: number }).n === 1;
+    if (appId === APPLICATION_ID && !hasMeta) throw new Error("identified database is missing migration metadata");
     db.exec("CREATE TABLE IF NOT EXISTS schema_migration (seq INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, sha256 TEXT NOT NULL) STRICT");
     const applied = db.prepare("SELECT name, sha256 FROM schema_migration ORDER BY seq").all() as { name: string; sha256: string }[];
     if (applied.length > known.length) throw new Error("database has migrations unknown to this build");
@@ -48,12 +65,15 @@ export function migrate(db: DatabaseSync, dir: string = DIR): string[] {
       if (row.name !== k.name) throw new Error(`migration history mismatch at ${i}: applied ${row.name}, expected ${k.name}`);
       if (row.sha256 !== k.sha) throw new Error(`migration ${k.name} changed after being applied`);
     });
+    const actual = schemaFingerprint(db, true);
+    if (actual !== expected[applied.length]) throw new Error("actual schema does not match the recorded migration history");
     const ran: string[] = [];
     for (const k of known.slice(applied.length)) {
       db.exec(k.sql);
       db.prepare("INSERT INTO schema_migration (name, sha256) VALUES (?, ?)").run(k.name, k.sha);
       ran.push(k.name);
     }
+    if (schemaFingerprint(db, true) !== expected[known.length]) throw new Error("post-migration schema does not match expected fingerprint");
     if (db.prepare("PRAGMA foreign_key_check").all().length !== 0) throw new Error("foreign_key_check failed");
     const ic = db.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
     if (ic.length !== 1 || ic[0]!.integrity_check !== "ok") throw new Error("integrity_check failed");
@@ -66,9 +86,9 @@ export function migrate(db: DatabaseSync, dir: string = DIR): string[] {
 }
 
 /** sqlite-schema-json-v1-sha256 compatible with PR #1's fingerprint algorithm. */
-export function schemaFingerprint(db: DatabaseSync): string {
+export function schemaFingerprint(db: DatabaseSync, excludeMigrationTable = false): string {
   const rows = db.prepare(
-    "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND sql IS NOT NULL",
+    "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND sql IS NOT NULL" + (excludeMigrationTable ? " AND name NOT IN ('schema_migration') AND tbl_name <> 'schema_migration'" : ""),
   ).all() as { type: string; name: string; tbl_name: string; sql: string }[];
   const cmp = (a: string, b: string) => (Buffer.compare(Buffer.from(a), Buffer.from(b)));
   rows.sort((a, b) => cmp(a.type, b.type) || cmp(a.name, b.name));
