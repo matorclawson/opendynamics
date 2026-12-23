@@ -184,6 +184,22 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_posting_lines'},
                       audit(self.db))
 
+    def test_credit_audit_cli_reads_existing_database_without_creating_missing_one(self):
+        script = SCHEMA.parents[1] / "tools" / "audit_credit_history_reference.py"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "books.sqlite"
+            with sqlite3.connect(path) as target:
+                self.db.backup(target)
+            result = subprocess.run([sys.executable, "-B", str(script), str(path)],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {"findings": []})
+            missing = Path(directory) / "missing.sqlite"
+            result = subprocess.run([sys.executable, "-B", str(script), str(missing)],
+                                    capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(missing.exists())
+
     def test_credit_audit_does_not_commit_callers_transaction(self):
         self.db.execute("BEGIN")
         self.db.execute("UPDATE company SET name='temporary' WHERE id='c'")
@@ -308,6 +324,16 @@ class SchemaReferenceTest(unittest.TestCase):
         self.assertEqual(amounts, [("credit", 150), ("invoice", 100)])
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertIn('credit_exceeds_active_invoice', [item['code'] for item in audit(self.db)])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'over-credit.sqlite'
+            with sqlite3.connect(path) as target:
+                self.db.backup(target)
+            script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
+            result = subprocess.run([sys.executable, '-B', str(script), str(path)],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('credit_exceeds_active_invoice',
+                          [item['code'] for item in json.loads(result.stdout)['findings']])
         # A concurrent reversal after the first audit query must not be mixed
         # into the audit's already established WAL snapshot.
         with tempfile.TemporaryDirectory() as directory:
