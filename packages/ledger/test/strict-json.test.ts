@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseStrictJson } from "../src/index.ts";
 
 test("parses ordinary JSON", () => {
-  assert.equal(JSON.stringify(parseStrictJson('{"a":[1,{"b":null}],"c":"x"}')), '{"a":[1,{"b":null}],"c":"x"}');
+  assert.equal(JSON.stringify(parseStrictJson('{"a":[true,{"b":null}],"c":"x"}')), '{"a":[true,{"b":null}],"c":"x"}');
 });
 test("rejects duplicate top-level, nested and escaped keys", () => {
   assert.throws(() => parseStrictJson('{"total":1,"total":2}'), /duplicate/);
@@ -16,4 +16,17 @@ test("same key in sibling objects is fine; malformed input rejected", () => {
   assert.throws(() => parseStrictJson('{"a":1,}'));
   assert.throws(() => parseStrictJson('{"a":1} x'));
   assert.throws(() => parseStrictJson(1 as unknown as string), TypeError);
+});
+test("integers are lossless bigint; fractions and exponents rejected", () => {
+  assert.equal(parseStrictJson("9007199254740993"), 9007199254740993n);
+  assert.equal(parseStrictJson("9223372036854775807"), 9223372036854775807n);
+  assert.equal(parseStrictJson("-5"), -5n);
+  assert.throws(() => parseStrictJson("1e400"), RangeError);
+  assert.throws(() => parseStrictJson("1.5"), RangeError);
+  assert.throws(() => parseStrictJson("1E2"), RangeError);
+});
+test("size and depth limits", () => {
+  assert.throws(() => parseStrictJson("[".repeat(65) + "]".repeat(65)), /deep/);
+  parseStrictJson("[".repeat(64) + "]".repeat(64));
+  assert.throws(() => parseStrictJson('"abcdef"', { maxBytes: 4 }), RangeError);
 });
