@@ -863,6 +863,42 @@ os._exit(23)
             post("c3", "d", "credit", 40, 3)
         self.assertEqual(self.db.execute("SELECT count(*) FROM expense_posting").fetchone()[0], 3)
 
+        child = """
+import os, sqlite3, sys
+connection = sqlite3.connect(sys.argv[1])
+connection.execute('PRAGMA foreign_keys=ON')
+connection.execute('BEGIN IMMEDIATE')
+connection.execute('''INSERT INTO journal_line
+    SELECT company_id, 'crash-reverse', number, account_id, currency, scale,
+           CASE side WHEN 'debit' THEN 'credit' ELSE 'debit' END, amount, base_amount
+    FROM journal_line WHERE company_id='c' AND entry_id='c1' ''')
+if sys.argv[2] == 'lines':
+    os._exit(23)
+connection.execute('INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   ('c', 'crash-reverse', 'crash-reverse', 'f' * 64, '2026-12-22', 'Reversal',
+                    '2026-12-22T00:00:00Z', 4, 'c1', 'SGD', 2, 'SGD', 2, None))
+if sys.argv[2] == 'commit':
+    connection.commit()
+os._exit(23)
+"""
+        for mode in ('delete', 'wal'):
+            for boundary in ('lines', 'header', 'commit'):
+                with self.subTest(mode=mode, boundary=boundary), tempfile.TemporaryDirectory() as directory:
+                    path = str(Path(directory) / 'credit-reversal.sqlite')
+                    with closing(sqlite3.connect(path)) as initial:
+                        self.db.backup(initial)
+                        self.assertEqual(initial.execute(f'PRAGMA journal_mode={mode}').fetchone()[0], mode)
+                    result = subprocess.run([sys.executable, '-B', '-c', child, path, boundary],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 23, result.stderr)
+                    with closing(sqlite3.connect(path)) as recovered:
+                        expected = 1 if boundary == 'commit' else 0
+                        self.assertEqual(recovered.execute("SELECT count(*) FROM journal_entry WHERE id='crash-reverse'").fetchone()[0], expected)
+                        self.assertEqual(recovered.execute("SELECT count(*) FROM journal_line WHERE entry_id='crash-reverse'").fetchone()[0], expected * 2)
+                        self.assertEqual(audit(recovered), [])
+                        self.assertEqual(recovered.execute('PRAGMA foreign_key_check').fetchall(), [])
+                        self.assertEqual(recovered.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+
         def reverse(original, entry, sequence, date="2026-12-22"):
             self.db.execute("""INSERT INTO journal_line
                 SELECT company_id, ?, number, account_id, currency, scale,
