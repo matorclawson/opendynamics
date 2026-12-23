@@ -1,0 +1,125 @@
+"""Read-only credit-family preflight for synthetic predecessor databases.
+
+Not a complete migration audit; findings include company and document IDs.
+"""
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+import sqlite3
+
+
+def audit(connection):
+    connection.row_factory = sqlite3.Row
+    postings = connection.execute('SELECT company_id,document_id,entry_id,kind,vendor_key,original_document_id FROM expense_posting').fetchall()
+    entries = connection.execute('SELECT company_id,id,sequence,reverses_id,accounting_date,currency,scale FROM journal_entry').fetchall()
+    lines = connection.execute('SELECT company_id,entry_id,number,account_id,amount FROM journal_line WHERE number IN (1,2)').fetchall()
+    journals = {(x['company_id'], x['id']): x for x in entries}
+    amounts = defaultdict(dict)
+    children = defaultdict(list)
+    for line in lines:
+        amounts[(line['company_id'], line['entry_id'])][line['number']] = line
+    for entry in entries:
+        if entry['reverses_id'] is not None:
+            children[(entry['company_id'], entry['reverses_id'])].append(entry)
+    docs = {(p['company_id'], p['document_id']): p for p in postings}
+    families = defaultdict(list)
+    findings = []
+
+    def finding(company, document, code):
+        findings.append({'company_id': company, 'document_id': document, 'code': code})
+
+    for p in postings:
+        company, doc = p['company_id'], p['document_id']
+        if p['kind'] == 'invoice' and p['original_document_id'] is None:
+            families[(company, doc)].append(p)
+        elif p['kind'] == 'credit':
+            original = docs.get((company, p['original_document_id']))
+            if original is None or original['kind'] != 'invoice' or original['original_document_id'] is not None:
+                finding(company, doc, 'invalid_original_invoice')
+            else:
+                families[(company, original['document_id'])].append(p)
+        else:
+            finding(company, doc, 'invalid_posting_kind')
+
+    for (company, invoice_id), members in sorted(families.items()):
+        invoice = docs[(company, invoice_id)]
+        if len(members) - 1 > 1000:
+            finding(company, invoice_id, 'candidate_credit_cap_exceeded')
+        root = journals.get((company, invoice['entry_id']))
+        inv_lines = amounts[(company, invoice['entry_id'])]
+        if root is None or set(inv_lines) != {1, 2}:
+            finding(company, invoice_id, 'missing_invoice_journal_or_lines')
+            continue
+        invoice_amount = inv_lines[1]['amount']
+        events = []
+        malformed = False
+        for p in members:
+            doc = p['document_id']
+            journal = journals.get((company, p['entry_id']))
+            root_lines = amounts[(company, p['entry_id'])]
+            if journal is None or set(root_lines) != {1, 2}:
+                finding(company, doc, 'missing_journal_or_lines')
+                malformed = True
+                continue
+            if journal['reverses_id'] is not None:
+                finding(company, doc, 'posting_root_is_reversal')
+                malformed = True
+                continue
+            if p['kind'] == 'credit' and (
+                p['vendor_key'] != invoice['vendor_key'] or journal['currency'] != root['currency']
+                or journal['scale'] != root['scale'] or root_lines[1]['account_id'] != inv_lines[2]['account_id']
+                or root_lines[2]['account_id'] != inv_lines[1]['account_id']
+            ):
+                finding(company, doc, 'credit_identity_mismatch')
+            chain, seen, previous_entry = journal, set(), None
+            while chain is not None:
+                key = (company, chain['id'])
+                if (chain['id'] in seen or len(children[key]) > 1
+                    or (previous_entry is not None and chain['sequence'] <= previous_entry['sequence'])):
+                    finding(company, doc, 'invalid_reversal_chain')
+                    malformed = True
+                    break
+                seen.add(chain['id'])
+                events.append((chain['sequence'], chain['accounting_date'], doc, p['kind'], root_lines[1]['amount']))
+                previous_entry = chain
+                chain = children[key][0] if children[key] else None
+        if malformed:
+            continue
+        active = {p['document_id']: None for p in members}
+        latest_date = None
+        credit_total = 0
+        for _, date, doc, kind, amount in sorted(events):
+            if latest_date is not None and date < latest_date:
+                finding(company, doc, 'family_event_backdated')
+            latest_date = max(latest_date or date, date)
+            previous = active[doc]
+            if kind == 'invoice':
+                if previous is True and credit_total:
+                    finding(company, doc, 'invoice_reversed_with_active_credits')
+                active[doc] = previous is not True
+            else:
+                if previous is not True:
+                    if active[invoice_id] is not True or credit_total + amount > invoice_amount:
+                        finding(company, doc, 'credit_exceeds_active_invoice')
+                    credit_total += amount
+                    active[doc] = True
+                else:
+                    credit_total -= amount
+                    active[doc] = False
+    return findings
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('database', type=Path)
+    args = parser.parse_args()
+    uri = args.database.resolve().as_uri() + '?mode=ro'
+    with sqlite3.connect(uri, uri=True) as db:
+        findings = audit(db)
+    print(json.dumps({'findings': findings}, indent=2))
+    return 1 if findings else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from tools.audit_credit_history_reference import audit
 from tools.fingerprint_schema_reference import fingerprint
 
 SCHEMA = Path(__file__).resolve().parents[1] / "docs" / "schema-reference"
@@ -178,6 +179,16 @@ class SchemaReferenceTest(unittest.TestCase):
         """).fetchall()
         self.assertEqual(amounts, [("credit", 150), ("invoice", 100)])
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertIn('credit_exceeds_active_invoice', [item['code'] for item in audit(self.db)])
+        with self.db:
+            self.db.execute("""INSERT INTO journal_line
+                SELECT company_id, 'reverse_invoice', number, account_id, currency, scale,
+                       CASE side WHEN 'debit' THEN 'credit' ELSE 'debit' END, amount, base_amount
+                FROM journal_line WHERE company_id='c' AND entry_id='invoice'""")
+            self.db.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "reverse_invoice", "reverse_invoice", "c" * 64, "2026-12-22", "Reversal",
+                             "2026-12-22T00:00:00Z", 3, "invoice", "SGD", 2, "SGD", 2, None))
+        self.assertIn('invoice_reversed_with_active_credits', [item['code'] for item in audit(self.db)])
 
     def test_candidate_rejects_posting_a_review_of_stale_extraction(self):
         with self.db:
@@ -500,6 +511,7 @@ os._exit(23)
         with self.db:
             post("big_c3", "4", "credit", 1, 11, invoice="big_inv")
         self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.assertEqual(audit(self.db), [])
 
     def test_candidate_period_locks_block_posts_and_reversals(self):
         self.db.execute("PRAGMA recursive_triggers=OFF")
