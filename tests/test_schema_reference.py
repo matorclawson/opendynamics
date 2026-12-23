@@ -197,10 +197,12 @@ class SchemaReferenceTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout), {
                 "report_version": 1, "sqlite_version": sqlite3.sqlite_version, "schema_fingerprint": None,
-                "checks": {"foreign_keys": True, "schema_fingerprint": False, "evidence_digests": False},
+                "checks": {"foreign_keys": True, "schema_fingerprint": False, "evidence_digests": False,
+                           "review_bindings": False},
                 "scope": {"companies": 2, "posted_documents": 0, "stored_documents": 0,
                           "dismissed_documents": 0, "pending_documents": 0,
-                          "posted_and_dismissed_documents": 0, "evidence_digests_checked": None},
+                          "posted_and_dismissed_documents": 0, "evidence_digests_checked": None,
+                          "review_bindings_checked": None},
                 "findings": [],
             })
             missing = Path(directory) / "missing.sqlite"
@@ -431,7 +433,7 @@ class SchemaReferenceTest(unittest.TestCase):
             self.assertEqual(report['scope'], {'companies': 2, 'posted_documents': 1,
                                                'stored_documents': 2, 'dismissed_documents': 0,
                                                'pending_documents': 1, 'posted_and_dismissed_documents': 0,
-                                               'evidence_digests_checked': 2})
+                                               'evidence_digests_checked': 2, 'review_bindings_checked': None})
             self.assertIn('evidence_digest_mismatch', [item['code'] for item in report['findings']])
             self.assertNotIn('altered', result.stdout)
 
@@ -914,6 +916,25 @@ os._exit(23)
         self.assertEqual(self.db.execute("SELECT count(*) FROM expense_posting").fetchone()[0], 2)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertEqual(audit(self.db), [])
+        self.assertEqual(audit(self.db, verify_review_binding=True), [])
+        self.db.execute("DROP TRIGGER expense_review_update")
+        self.db.execute("UPDATE expense_review SET payload=json_set(payload,'$.total',99) WHERE document_id='inv'")
+        self.assertIn({'company_id': 'c', 'document_id': 'inv', 'code': 'review_posting_mismatch'},
+                      audit(self.db, verify_review_binding=True))
+        self.db.commit()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'review-mismatch.sqlite'
+            with closing(sqlite3.connect(path)) as target:
+                self.db.backup(target)
+            script = SCHEMA.parents[1] / 'tools' / 'audit_credit_history_reference.py'
+            result = subprocess.run([sys.executable, '-B', str(script), str(path), '--verify-review-binding'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertTrue(report['checks']['review_bindings'])
+            self.assertEqual(report['scope']['review_bindings_checked'], 2)
+            self.assertIn('review_posting_mismatch', [item['code'] for item in report['findings']])
+        self.db.execute("UPDATE expense_review SET payload=json_set(payload,'$.total',100) WHERE document_id='inv'")
         # Model a historical credit whose journal and lines agree with each
         # other but use a different currency from the original invoice.
         self.db.execute("DROP TRIGGER journal_entry_update")

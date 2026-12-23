@@ -19,7 +19,7 @@ else:
     from fingerprint_schema_reference import fingerprint
 
 
-def audit(connection, expected_schema_sha256=None, verify_evidence=False, include_scope=False):
+def audit(connection, expected_schema_sha256=None, verify_evidence=False, include_scope=False, verify_review_binding=False):
     """Read one consistent SQLite snapshot without committing caller work."""
     original_factory = connection.row_factory
     connection.execute('SAVEPOINT credit_history_audit')
@@ -29,14 +29,14 @@ def audit(connection, expected_schema_sha256=None, verify_evidence=False, includ
                 raise ValueError('invalid expected schema fingerprint')
             if fingerprint(connection) != expected_schema_sha256:
                 raise sqlite3.DatabaseError('schema fingerprint mismatch')
-        findings, scope = _audit_snapshot(connection, verify_evidence)
+        findings, scope = _audit_snapshot(connection, verify_evidence, verify_review_binding)
         return (findings, scope) if include_scope else findings
     finally:
         connection.row_factory = original_factory
         connection.execute('RELEASE SAVEPOINT credit_history_audit')
 
 
-def _audit_snapshot(connection, verify_evidence):
+def _audit_snapshot(connection, verify_evidence, verify_review_binding):
     connection.row_factory = sqlite3.Row
     companies = {row['id']: (row['base_currency'], row['base_scale']) for row in
                  connection.execute('SELECT id,base_currency,base_scale FROM company')}
@@ -85,6 +85,7 @@ def _audit_snapshot(connection, verify_evidence):
         'pending_documents': 0,
         'posted_and_dismissed_documents': 0,
         'evidence_digests_checked': 0 if verify_evidence else None,
+        'review_bindings_checked': len(postings) if verify_review_binding else None,
     }
 
     def finding(company, document, code):
@@ -103,6 +104,45 @@ def _audit_snapshot(connection, verify_evidence):
             finding(row['company_id'], row['id'], 'posted_and_dismissed')
         elif not row['posted'] and not row['dismissed']:
             scope['pending_documents'] += 1
+
+    if verify_review_binding:
+        # Same narrow two-line model as candidate 0009; this checks stored
+        # agreement, not authority or truth of the reviewed payload.
+        mismatches = connection.execute('''SELECT p.company_id,p.document_id FROM expense_posting AS p
+          JOIN journal_entry AS j ON j.company_id=p.company_id AND j.id=p.entry_id
+          JOIN expense_review AS r ON r.company_id=p.company_id AND r.document_id=p.document_id AND r.version=p.version
+          WHERE NOT EXISTS (
+            SELECT 1 FROM journal_line AS l1 JOIN journal_line AS l2
+              ON l2.company_id=l1.company_id AND l2.entry_id=l1.entry_id AND l2.number=2
+            JOIN account AS expense ON expense.company_id=l1.company_id
+              AND expense.id=CASE p.kind WHEN 'invoice' THEN l1.account_id ELSE l2.account_id END
+            JOIN account AS counter ON counter.company_id=l1.company_id
+              AND counter.id=CASE p.kind WHEN 'invoice' THEN l2.account_id ELSE l1.account_id END
+            WHERE l1.company_id=j.company_id AND l1.entry_id=j.id AND l1.number=1
+              AND j.reverses_id IS NULL
+              AND (SELECT count(*) FROM journal_line AS l WHERE l.company_id=j.company_id AND l.entry_id=j.id)=2
+              AND json_type(r.payload, '$.extraction_version')='integer'
+              AND json_extract(r.payload, '$.extraction_version') IS r.extraction_version
+              AND json_extract(r.payload, '$.kind') IS p.kind
+              AND json_extract(r.payload, '$.accounting_date') IS j.accounting_date
+              AND json_extract(r.payload, '$.currency') IS j.currency
+              AND json_type(r.payload, '$.scale')='integer'
+              AND json_extract(r.payload, '$.scale') IS j.scale
+              AND json_extract(r.payload, '$.valuation_note') IS j.valuation_note
+              AND typeof(json_extract(r.payload, '$.total'))='integer'
+              AND json_extract(r.payload, '$.total') > 0
+              AND (json_type(r.payload, '$.base_total') IS NULL OR json_type(r.payload, '$.base_total')='null'
+                   OR typeof(json_extract(r.payload, '$.base_total'))='integer')
+              AND (j.currency=j.base_currency OR typeof(json_extract(r.payload, '$.base_total'))='integer')
+              AND l1.amount IS json_extract(r.payload, '$.total') AND l2.amount IS l1.amount
+              AND l1.base_amount IS coalesce(json_extract(r.payload, '$.base_total'), json_extract(r.payload, '$.total'))
+              AND l2.base_amount IS l1.base_amount AND l1.side='debit' AND l2.side='credit'
+              AND expense.id IS json_extract(r.payload, '$.expense_account') AND expense.type='expense'
+              AND counter.id IS json_extract(r.payload, '$.counter_account') AND counter.type IN ('asset','liability')
+              AND expense.id<>counter.id
+          )''')
+        for row in mismatches:
+            finding(row['company_id'], row['document_id'], 'review_posting_mismatch')
 
     if verify_evidence:
         for row in connection.execute('''SELECT document.company_id,document.id,document.sha256,document.content
@@ -243,11 +283,13 @@ def main():
     parser.add_argument('database', type=Path)
     parser.add_argument('--expected-schema-sha256', help='required sqlite-schema-json-v1-sha256 fingerprint')
     parser.add_argument('--verify-evidence', action='store_true', help='check all stored expense document bytes against their SHA-256')
+    parser.add_argument('--verify-review-binding', action='store_true', help='check two-line postings against stored reviews')
     args = parser.parse_args()
     try:
         uri = args.database.resolve().as_uri() + '?mode=ro'
         with closing(sqlite3.connect(uri, uri=True)) as db:
-            findings, scope = audit(db, args.expected_schema_sha256, args.verify_evidence, include_scope=True)
+            findings, scope = audit(db, args.expected_schema_sha256, args.verify_evidence, include_scope=True,
+                                    verify_review_binding=args.verify_review_binding)
     except (sqlite3.Error, OSError, ValueError) as error:
         print(f'credit history audit failed: {error}', file=sys.stderr)
         return 2
@@ -262,6 +304,7 @@ def main():
             'foreign_keys': True,
             'schema_fingerprint': args.expected_schema_sha256 is not None,
             'evidence_digests': args.verify_evidence,
+            'review_bindings': args.verify_review_binding,
         },
         'scope': scope,
         'findings': findings,
