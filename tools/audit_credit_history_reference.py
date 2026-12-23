@@ -81,6 +81,10 @@ def _audit_snapshot(connection):
             if (set((first['side'], second['side'])) != {'debit', 'credit'}
                 or first['amount'] <= 0 or first['amount'] != second['amount']
                 or first['base_amount'] <= 0 or first['base_amount'] != second['base_amount']
+                or (journal['currency'] == journal['base_currency'] and (
+                    journal['scale'] != journal['base_scale'] or journal['valuation_note'] is not None
+                    or first['amount'] != first['base_amount']))
+                or (journal['currency'] != journal['base_currency'] and not journal['valuation_note'])
                 or any(line['currency'] != journal['currency'] or line['scale'] != journal['scale']
                        for line in (first, second))):
                 finding(company, doc, 'invalid_posting_lines')
