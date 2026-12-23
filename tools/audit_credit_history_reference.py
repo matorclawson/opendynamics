@@ -78,7 +78,7 @@ def _audit_snapshot(connection):
                 malformed = True
                 continue
             first, second = root_lines[1], root_lines[2]
-            if (set((first['side'], second['side'])) != {'debit', 'credit'}
+            if (first['side'] != 'debit' or second['side'] != 'credit'
                 or first['amount'] <= 0 or first['amount'] != second['amount']
                 or first['base_amount'] <= 0 or first['base_amount'] != second['base_amount']
                 or (journal['currency'] == journal['base_currency'] and (

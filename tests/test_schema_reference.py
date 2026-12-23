@@ -34,12 +34,12 @@ class SchemaReferenceTest(unittest.TestCase):
 
     def post(self, entry="j", sequence=1, debit=100, credit=100,
              debit_base=None, credit_base=None, account="cash", reverses=None,
-             date="2026-12-22", flip=False):
+             date="2026-12-22", flip=False, counter="income"):
         debit_base = debit if debit_base is None else debit_base
         credit_base = credit if credit_base is None else credit_base
         lines = [
             ("c", entry, 1, account, "SGD", 2, "credit" if flip else "debit", debit, debit_base),
-            ("c", entry, 2, "income", "SGD", 2, "debit" if flip else "credit", credit, credit_base),
+            ("c", entry, 2, counter, "SGD", 2, "debit" if flip else "credit", credit, credit_base),
         ]
         self.db.executemany("INSERT INTO journal_line VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", lines)
         self.db.execute("INSERT INTO journal_entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -90,7 +90,7 @@ class SchemaReferenceTest(unittest.TestCase):
         with self.db:
             self.post(entry="invoice", date="2026-12-22")
             self.post(entry="credit", sequence=2, debit=40, credit=40,
-                      date="2026-12-21", flip=True)
+                      date="2026-12-21", account="income", counter="cash")
             for doc, digest in (("inv", "a" * 64), ("cr", "b" * 64)):
                 self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
                                 ("c", doc, digest, "application/pdf", b"original", "now"))
@@ -151,6 +151,20 @@ class SchemaReferenceTest(unittest.TestCase):
         # Both sides remain balanced, but their base amount differs from SGD.
         self.db.execute("DROP TRIGGER journal_line_update")
         self.db.execute("UPDATE journal_line SET base_amount=99 WHERE entry_id='invoice'")
+        self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_posting_lines'},
+                      audit(self.db))
+
+    def test_credit_audit_flags_reversed_root_line_order(self):
+        with self.db:
+            # Balanced, but the candidate predecessor posting protocol puts the
+            # debit on line 1 and credit on line 2 for both invoices and credits.
+            self.post(entry="invoice", flip=True)
+            self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, "application/pdf", b"original", "now"))
+            self.db.execute("INSERT INTO expense_extraction VALUES ('c','doc',1,'{}','now')")
+            self.db.execute("INSERT INTO expense_review VALUES ('c','doc',1,1,'{}','now')")
+            self.db.execute("INSERT INTO expense_posting VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ("c", "doc", "a" * 64, 1, "invoice", "invoice", "vendor", "1", None))
         self.assertIn({'company_id': 'c', 'document_id': 'doc', 'code': 'invalid_posting_lines'},
                       audit(self.db))
 
@@ -260,7 +274,7 @@ class SchemaReferenceTest(unittest.TestCase):
         # Characterize the missing database-level family balance check.
         with self.db:
             self.post(entry="invoice", debit=100, credit=100)
-            self.post(entry="credit", sequence=2, debit=150, credit=150, flip=True)
+            self.post(entry="credit", sequence=2, debit=150, credit=150, account="income", counter="cash")
             for doc, digest in (("inv", "a" * 64), ("cr", "b" * 64)):
                 self.db.execute("INSERT INTO expense_document VALUES (?, ?, ?, ?, ?, ?)",
                                 ("c", doc, digest, "application/pdf", b"original", "now"))
