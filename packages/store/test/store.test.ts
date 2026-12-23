@@ -131,3 +131,15 @@ test("extra object in an identified database is detected", () => {
   db.exec("CREATE TABLE rogue (x)");
   assert.throws(() => migrate(db), /does not match/);
 });
+
+test("metadata table definition drift is detected", () => {
+  const db = openDatabase(":memory:");
+  migrate(db);
+  db.exec("DROP TABLE schema_migration");
+  db.exec("CREATE TABLE schema_migration (seq INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT NOT NULL) STRICT");
+  assert.throws(() => migrate(db), /does not match|mismatch|unknown/);
+  const db2 = openDatabase(":memory:");
+  migrate(db2);
+  db2.exec("CREATE INDEX rogue_idx ON schema_migration(sha256)");
+  assert.throws(() => migrate(db2), /does not match/);
+});
