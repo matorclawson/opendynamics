@@ -24,7 +24,8 @@ function buttons() {
   const open = d.status === "received" || d.status === "reviewed";
   for (const f of form.elements) f.disabled = !open;
   $("post").disabled = d.status !== "reviewed" || formDirty > 0;
-  $("reverse").disabled = $("reversal-date").disabled = d.status !== "posted";
+  $("reverse").disabled = d.status !== "posted";
+  $("reversal-date").disabled = d.status !== "posted" && d.status !== "paid";
 }
 
 function show(id) {
@@ -50,6 +51,7 @@ function show(id) {
   if (!dateDirty) $("reversal-date").value = today > original ? today : original;
   list();
   buttons();
+  showPayment().catch((e) => say(e.message));
 }
 
 function list() {
@@ -61,6 +63,40 @@ function list() {
     li.append(b);
     return li;
   }));
+}
+
+// Payment panel for the selected invoice: confirm one possible bank row, or undo the payment.
+async function showPayment() {
+  const d = current(), box = $("payment");
+  box.replaceChildren();
+  if (d?.status === "paid") {
+    const undo = el("button", "Undo payment");
+    undo.type = "button";
+    undo.onclick = guard(async () => {
+      const date = $("reversal-date").value;
+      if (!date || date < d.paidOn) throw new Error("Set the reversal date to the payment date or later.");
+      if (!confirm(`Undo the payment of ${d.paidOn}, reversal dated ${date}?`)) return;
+      await postJson(`/api/documents/${d.id}/unmatch`, { date });
+      say("Payment undone.");
+      await refresh();
+    });
+    box.append(el("p", `Paid on ${d.paidOn}.`), undo);
+  } else if (d?.status === "posted") {
+    const candidates = await api(`/api/documents/${d.id}/payment-candidates`);
+    if (selected !== d.id) return;
+    box.replaceChildren(el("h3", "Payment"), ...(candidates.length ? [] : [el("p", "No bank row with this exact amount, currency and date range.")]));
+    for (const c of candidates) {
+      const b = el("button", `Match ${c.date} · ${c.currency} ${c.amount} · ${c.description}${c.namesVendor ? " (names vendor)" : ""}`);
+      b.type = "button";
+      b.onclick = guard(async () => {
+        if (!confirm(`Record this bank row as the payment?\n${c.date} ${c.currency} ${c.amount} ${c.description}`)) return;
+        await postJson(`/api/documents/${d.id}/match`, { bankId: c.id, revision: c.revision });
+        say("Payment recorded.");
+        await refresh();
+      }, { reloadOnError: true });
+      box.append(b);
+    }
+  }
 }
 
 async function refresh(open) {
