@@ -37,7 +37,7 @@ function temp() {
 }
 
 test("a credit on an unpaid invoice reduces what is owed, and only the remainder can be paid", () => {
-  const { books, invoice, credit, net, status, candidates, pay, done } = temp();
+  const { dir, books, invoice, credit, net, status, candidates, pay, done } = temp();
   const a = invoice("A1");
   assert.deepEqual(candidates(a), ["full"]);
   const note = credit(a, "30.00");
@@ -50,6 +50,14 @@ test("a credit on an unpaid invoice reduces what is owed, and only the remainder
   // The payment relied on the credit, so the credit cannot go first.
   assert.throws(() => books.reverseCreditNote(note, "2026-02-11"), /undo the payment first/);
   books.unmatch(a, "2026-02-11");
+  // Until the undo date the payment still counted, and it was only the whole amount because of this credit.
+  assert.throws(() => books.reverseCreditNote(note, "2026-02-10"), /before the payment was undone/);
+  const db = new DatabaseSync(join(dir, "books.sqlite"));
+  const entry = String(db.prepare("SELECT entry_id AS e FROM credit_note").get()!["e"]);
+  db.exec("PRAGMA foreign_keys = ON; BEGIN");
+  db.exec(`INSERT INTO journal_line SELECT company_id,'r',line_no,account_id,credit,debit FROM journal_line WHERE entry_id = '${entry}'`);
+  assert.throws(() => db.exec(`INSERT INTO journal_entry SELECT 'dreamhuggers','r',max(seq)+1,'EUR','2026-02-10','credit note reversal','${entry}' FROM journal_entry`), /before the payment was undone/);
+  db.exec("ROLLBACK"); db.close();
   books.reverseCreditNote(note, "2026-02-12");
   assert.equal(net()["2000"], "-100.00");
   assert.equal(status(note), "received");

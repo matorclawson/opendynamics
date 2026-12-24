@@ -94,6 +94,12 @@ BEGIN
   WHERE EXISTS (SELECT 1 FROM credit_note n JOIN bank_match m ON m.company_id = n.company_id AND m.document_id = n.invoice_document_id
     WHERE n.company_id = NEW.company_id AND n.entry_id = NEW.reverses_id AND n.relieves = 'payables'
       AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = m.company_id AND r.reverses_id = m.entry_id));
+  -- an undone payment still counted until its undo date, and may have relied on this credit
+  SELECT RAISE(ABORT, 'credit note cannot be reversed before the payment was undone')
+  WHERE EXISTS (SELECT 1 FROM credit_note n JOIN bank_match m ON m.company_id = n.company_id AND m.document_id = n.invoice_document_id
+    JOIN journal_entry u ON u.company_id = m.company_id AND u.reverses_id = m.entry_id
+    WHERE n.company_id = NEW.company_id AND n.entry_id = NEW.reverses_id AND n.relieves = 'payables'
+      AND u.accounting_date > NEW.accounting_date);
   SELECT RAISE(ABORT, 'a credit note reversal cannot itself be reversed')
   WHERE EXISTS (SELECT 1 FROM journal_entry u JOIN credit_note n ON n.company_id = u.company_id AND n.entry_id = u.reverses_id
     WHERE u.company_id = NEW.company_id AND u.id = NEW.reverses_id);
