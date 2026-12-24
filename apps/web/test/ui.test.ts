@@ -47,7 +47,7 @@ function page(): Map<string, El> {
 }
 
 let instance = 0;
-async function withUi(fn: (ui: Ui) => Promise<void>) {
+async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } = {}) {
   // Anything that can fail comes before the listener or inside the try: an open server hangs the run.
   const ids = page(), $ = (id: string) => ids.get(id) ?? assert.fail(`no element #${id}`);
   const dir = mkdtempSync(join(tmpdir(), "odui-"));
@@ -60,7 +60,7 @@ async function withUi(fn: (ui: Ui) => Promise<void>) {
   try {
     const confirms = { answer: true };
     const stubs = {
-      fetch: (path: string, options?: RequestInit) => realFetch(base + path, options),
+      fetch: (path: string, options?: RequestInit) => path === failing.path ? Promise.reject(new Error("Failed to fetch")) : realFetch(base + path, options),
       document: { getElementById: $, createElement: (tag: string) => new El(tag), body: new El("body") },
       Option: class { constructor(text: string, value: string) { return Object.assign(new El("option"), { own: text, value }); } },
       FormData: class { constructor(form: El) { return form.elements.filter((f: El) => f.name && !f.disabled).map((f: El) => [f.name, f.value]); } },
@@ -134,4 +134,29 @@ test("a failed report does not leave earlier totals or downloads on screen", () 
   assert.equal($("export").hidden, true);
   assert.equal($("pack").hidden, true);
   assert.notEqual($("msg").textContent, "");
+}));
+
+const outage = { path: "/api/trial-balance" as string | undefined };
+test("a failed load says so and shows no empty books until a retry succeeds", () => withUi(async ({ $ }) => {
+  assert.equal($("load-error").hidden, false);
+  assert.equal($("books").hidden, true);
+  assert.equal($("file").disabled, true);
+  delete outage.path;
+  await $("retry").onclick();
+  assert.equal($("load-error").hidden, true);
+  assert.equal($("books").hidden, false);
+  assert.equal($("file").disabled, false);
+  assert.equal($("msg").textContent, "");
+  assert.deepEqual($("form").elements.expenseAccount.children.length > 0, true);
+}, outage));
+
+test("unreviewed documents are told apart, link to their original, and old messages clear", () => withUi(async ({ $, upload, type }) => {
+  await upload("a");
+  await upload("b");
+  const rows = $("inbox").children.map((li) => li.textContent);
+  assert.equal(new Set(rows).size, 2);
+  assert.match($("original").href, /:1\/documents\/[0-9a-f-]{36}$/);
+  assert.notEqual($("msg").textContent, "");
+  type({ vendor: "Typing" });
+  assert.equal($("msg").textContent, "");
 }));

@@ -11,11 +11,14 @@
   <label class="upload">Add PDF or image<input id="file" type="file" accept="application/pdf,image/png,image/jpeg"></label>
 </header>
 <p id="msg" role="status"></p>
+<div id="load-error" role="alert" hidden><p>Your books could not be loaded, so nothing is shown. This does not mean they are empty.</p><button type="button" id="retry">Try again</button></div>
+<div id="books" hidden>
 <main>
   <nav aria-label="Inbox"><ul id="inbox"></ul></nav>
   <section id="detail" hidden>
-    <div id="preview"></div>
+    <div><p><a id="original" target="_blank" rel="noopener">Open original in a new tab</a></p><div id="preview"></div></div>
     <div>
+    <h2 id="doc-title"></h2>
     <form id="form">
       <label>Vendor<input name="vendor" required maxlength="200"></label>
       <label>Invoice number<input name="number" required maxlength="200"></label>
@@ -42,6 +45,7 @@
 <form id="range"><label>From<input name="from" type="date" required></label><label>To<input name="to" type="date" required></label><button>Show</button></form>
 <p><a id="export" hidden download>Download ledger CSV</a> <a id="pack" hidden download>Download accountant pack (ZIP)</a></p>
 <table><thead><tr><th>Source</th><th>Currency</th><th>Category</th><th class="num">Total</th></tr></thead><tbody id="report"></tbody></table>
+</div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

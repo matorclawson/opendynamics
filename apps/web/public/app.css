@@ -13,4 +13,16 @@ label { display: flex; flex-direction: column; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: .25rem .5rem; border-bottom: 1px solid GrayText; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
-@media (max-width: 50rem) { main, #detail { grid-template-columns: 1fr; } }
+#doc-title { font-size: 1rem; margin: 0 0 .5rem; overflow-wrap: anywhere; }
+main > *, #detail > * { min-width: 0; }
+@media (max-width: 50rem) {
+  main, #detail { grid-template-columns: minmax(0, 1fr); }
+  /* Each bank row becomes a block, so Confirm stays on screen beside its own transaction. */
+  table:has(#bank), #bank { display: block; }
+  table:has(#bank) thead { display: none; }
+  #bank tr { display: flex; flex-wrap: wrap; gap: .25rem .75rem; padding: .5rem 0; border-bottom: 1px solid GrayText; }
+  #bank td { border: 0; padding: 0; overflow-wrap: anywhere; }
+  #bank td:nth-child(5)::before { content: "fee "; }
+  #bank td:last-child { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  #bank select { min-width: 0; flex: 1; }
+}
