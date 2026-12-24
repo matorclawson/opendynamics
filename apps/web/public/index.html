@@ -84,13 +84,13 @@
       <p id="tb-empty" class="hint">Nothing has been posted yet.</p></div>
   </section>
   <section id="page-settings" class="page" hidden>
-    <div class="card"><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Updates</dt><dd>Update the source checkout and restart. There is no in-app updater.</dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
+    <div class="card"><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Updates</dt><dd>Update the source checkout and restart. There is no in-app updater.</dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
   </section>
 </div>
 <section id="page-notfound" class="page" hidden><div class="card"><h1>Page not found</h1><p>There is nothing at this address.</p><a class="button" href="/inbox" data-link>Go to Inbox</a></div></section>
 </main>
 </div>
-<dialog id="palette" aria-label="Search"><input id="palette-q" type="search" placeholder="Search pages, documents and bank rows" aria-label="Search" autocomplete="off"><ul id="palette-list"></ul></dialog>
+<dialog id="palette" aria-label="Search"><input id="palette-q" type="search" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" placeholder="Search pages, documents and bank rows" aria-label="Search" autocomplete="off"><ul id="palette-list" role="listbox" aria-label="Results"></ul></dialog>
 <dialog id="help" aria-labelledby="help-title"><h2 id="help-title">Shortcuts</h2><dl><dt><kbd>⌘K</kbd> <kbd>Ctrl K</kbd> <kbd>/</kbd></dt><dd>Search and jump</dd><dt><kbd>Esc</kbd></dt><dd>Close, or leave a document for the inbox</dd><dt><kbd>?</kbd></dt><dd>This list</dd></dl><form method="dialog"><button>Close</button></form></dialog>
 <script type="module" src="/app.js"></script>
 </body>

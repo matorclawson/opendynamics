@@ -9,6 +9,7 @@ import { Books } from "../../api/src/books.ts";
 import { createApp } from "../../api/src/server.ts";
 import { matchRoute, ROUTES } from "../public/shell/routes.js";
 import { search } from "../public/shell/search.js";
+import { createRouter } from "../public/shell/router.js";
 
 test("search ranks word starts first and forgives one slip", () => {
   const items = ["Hetzner Online HZ-1001", "Ryanair FR1234", "Trial balance"].map((text) => ({ text }));
@@ -54,4 +55,20 @@ test("a document's journal shows both legs of its posting and of the reversal", 
     assert.deepEqual(legs.map((l) => [l.date, l.debit, l.credit]), [
       ["2026-01-31", "12.50", ""], ["2026-01-31", "", "12.50"], ["2026-02-01", "", "12.50"], ["2026-02-01", "12.50", ""]]);
   } finally { books.close(); rmSync(dir, { recursive: true }); }
+});
+
+test("refusing Back onto an entry this app did not make keeps every entry and the forward branch", () => {
+  const entries: { url: string; state: any }[] = [{ url: "/elsewhere", state: null }, { url: "/inbox/a", state: { i: 0 } }, { url: "/bank", state: { i: 1 } }];
+  let at = 1;
+  const location = { get pathname() { return entries[at]!.url; }, search: "" };
+  const history = {
+    get state() { return entries[at]!.state; },
+    replaceState(state: any, _: string, url: string) { entries[at] = { url, state }; },
+    pushState(state: any, _: string, url: string) { entries.splice(++at, entries.length, { url, state }); },
+    go(delta: number) { at += delta; },
+  };
+  const router = createRouter({ history, location, hasDraft: () => true, isBusy: () => false, confirmDiscard: () => false, discard: () => assert.fail("kept"), render: () => {} });
+  at = 0;
+  router.popstate(null);
+  assert.deepEqual(entries.map((e) => e.url), ["/inbox/a", "/inbox/a", "/bank"]);
 });

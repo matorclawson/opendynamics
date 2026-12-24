@@ -295,6 +295,12 @@ test("Cmd+K searches documents and jumps to the chosen one", () => withUi(async 
   click("/bank");
   key("k", { metaKey: true });
   assert.equal($("palette").open, true);
+  $("palette-q").value = "go to";
+  $("palette-q").oninput();
+  $("palette-q").onkeydown({ key: "ArrowDown", preventDefault() {} });
+  const options = $("palette-list").children.map((li) => li.children[0]!);
+  assert.equal($("palette-q").getAttribute("aria-activedescendant"), options[1]!.id);
+  assert.deepEqual(options.slice(0, 3).map((o) => o.getAttribute("aria-selected")), ["false", "true", "false"]);
   $("palette-q").value = "acme inv";
   $("palette-q").oninput();
   $("palette-q").onkeydown({ key: "Enter", preventDefault() {} });

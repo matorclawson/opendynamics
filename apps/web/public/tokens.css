@@ -90,4 +90,4 @@
 }
 
 [data-zeo-app="opendynamics"] { --zeo-accent: #0E7C47; }
-[data-zeo-theme="dark"][data-zeo-app="opendynamics"] { --zeo-accent: #22B068; }
+[data-zeo-theme="dark"][data-zeo-app="opendynamics"] { --zeo-accent: #22B068; --zeo-accent-ink: #141413; } /* white on this green is 2.8:1 */

@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { userInfo } from "node:os";
+import { execFileSync } from "node:child_process";
 import { parseStrictJson } from "../../../packages/ledger/src/strict-json.ts";
 import { Books, UserError, type ReviewInput } from "./books.ts";
 import { localConfirm, type ApprovalGate } from "./approval.ts";
@@ -41,6 +42,13 @@ async function json(req: IncomingMessage, keys: readonly string[]): Promise<Reco
   if (Object.keys(o).sort().join() !== [...keys].sort().join()) throw new UserError(`expected fields: ${keys.join(", ")}`);
   return o;
 }
+
+// The commit of this source checkout; empty when the code was not run from one.
+const build = (() => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  if (!existsSync(root + ".git")) return "";
+  try { return execFileSync("git", ["-C", root, "rev-parse", "--short=12", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
+})();
 
 // The signed-in account of this computer: the app has no sign-in of its own.
 const userName = () => { try { return userInfo().username; } catch { return "owner"; } };
@@ -104,7 +112,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           return send(res, file || known ? 200 : 404, TYPES[name.slice(name.lastIndexOf(".") + 1)]!, readFileSync(WEB + name),
             `default-src 'self'; img-src 'self' ${from}; frame-src ${from}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
         }
-        if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, user: userName() });
+        if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, user: userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
         if (path === "/api/accounts") return reply(200, books.accounts());

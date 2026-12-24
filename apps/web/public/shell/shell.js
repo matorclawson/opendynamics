@@ -46,12 +46,19 @@ export function createShell({ records, navigate, isBusy, onDocument }) {
     $("palette-list").replaceChildren(...hits.map((item, i) => {
       const b = el("button", item.text);
       b.type = "button";
+      b.id = `hit-${i}`;
+      b.tabIndex = -1;
+      b.setAttribute("role", "option");
       b.setAttribute("aria-selected", String(i === active));
       b.onclick = () => run(item);
       const li = document.createElement("li");
+      li.setAttribute("role", "none");
       li.append(b);
       return li;
     }));
+    // Focus never leaves the input; this is how assistive technology follows the highlight.
+    $("palette-q").setAttribute("aria-activedescendant", hits.length ? `hit-${active}` : "");
+    $(`palette-list`).children[active]?.scrollIntoView?.({ block: "nearest" });
     if (!hits.length) $("palette-list").replaceChildren(el("li", "Nothing matches.", "empty"));
   };
   const find = () => {
@@ -102,6 +109,7 @@ export function createShell({ records, navigate, isBusy, onDocument }) {
       $("who-name").textContent = config.user;
       $("who-mark").textContent = config.user.slice(0, 2).toUpperCase();
       $("version").textContent = config.version;
+      $("build").textContent = config.build || "unknown (not a source checkout)";
     },
     route(match, current) {
       rail(false);
