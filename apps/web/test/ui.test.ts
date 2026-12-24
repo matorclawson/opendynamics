@@ -396,3 +396,36 @@ test("choosing only the invoice already counts as an unsaved credit note", () =>
   click("/bank");
   assert.equal(nav.url(), at);
 }));
+
+test("an advance is recorded from the bank, applied on the invoice and undone again", () => withUi(async ({ $, books, confirms, upload, type, save, click, nav, unload }) => {
+  await upload("a");
+  type(invoice);
+  await save();
+  await $("post").onclick();
+  const posted = nav.url();
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\ndep,2026-01-05,COMPLETED,Deposit,-60.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  const fields = $("advance-form").elements;
+  fields.row.value = fields.row.children[1]!.value; fields.vendor.value = "  acme CLOUD ";
+  await $("advance-form").onsubmit();
+  assert.match($("advances").textContent, /acme cloud.*SGD 60\.00/);
+  assert.equal(fields.row.children.length, 1); // the row is used
+  click(posted);
+  const panel = $("advance-panel");
+  const amount = panel.find((e) => e.tagName === "INPUT" && !e.type)!;
+  assert.equal(amount.value, "60.00");
+  assert.equal(unload(), false);
+  amount.value = "50.00";
+  assert.equal(unload(), true);
+  confirms.answer = true;
+  await panel.find((e) => e.tagName === "BUTTON" && e.textContent === "Apply advance")!.onclick();
+  assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-70.50");
+  assert.equal($("reversal").hidden, true);
+  assert.match(panel.textContent, /SGD 50\.00 of the advance paid 2026-01-05 applied on 2026-01-31/);
+  await panel.find((e) => e.tagName === "BUTTON" && e.textContent === "Reverse application")!.onclick();
+  assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-120.50");
+  click("/bank");
+  await $("advances").find((e) => e.tagName === "BUTTON" && e.textContent === "Reverse")!.onclick();
+  assert.deepEqual(books.advances(), []);
+}));

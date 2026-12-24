@@ -653,6 +653,7 @@ export class Books {
 
   bankTransactions() {
     return this.latestBank().map((t) => ({
+      usedAs: this.advanceOfRow(t.upstream_id, t.currency) ? "advance" : this.activeMatchOfRow(t.upstream_id, t.currency) ? "payment" : null,
       id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
       fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? suggestCategory(t.description),
       revision: Number(t.revision), changed: !t.category && t.previous !== null,

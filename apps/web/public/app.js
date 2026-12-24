@@ -7,7 +7,7 @@ import { createInbox, label } from "./pages/inbox/page.js";
 import { createBank } from "./pages/bank/page.js";
 import { createReports } from "./pages/reports/page.js";
 
-const state = { docs: [], accounts: [], bank: [], previewPort: 0 };
+const state = { docs: [], accounts: [], bank: [], advances: [], previewPort: 0 };
 let router, loaded = false;
 
 const guard = (fn, { reloadOnError = false } = {}) => async (event) => {
