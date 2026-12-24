@@ -55,15 +55,17 @@ async function withUi(fn: (ui: Ui) => Promise<void>) {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const ids = page(), $ = (id: string) => ids.get(id) ?? assert.fail(`no element #${id}`);
   const confirms = { answer: true };
-  const realFetch = globalThis.fetch;
-  Object.assign(globalThis, {
+  const stubs = {
     fetch: (path: string, options?: RequestInit) => realFetch(base + path, options),
     document: { getElementById: $, createElement: (tag: string) => new El(tag), body: new El("body") },
     Option: class { constructor(text: string, value: string) { return Object.assign(new El("option"), { own: text, value }); } },
     FormData: class { constructor(form: El) { return form.elements.filter((f: El) => f.name && !f.disabled).map((f: El) => [f.name, f.value]); } },
     location: { protocol: "http:", hostname: "127.0.0.1" },
     confirm: () => confirms.answer,
-  });
+  };
+  const before = Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  const realFetch = globalThis.fetch;
+  Object.assign(globalThis, stubs);
   try {
     await import(`../public/app.js?${++instance}`);
     const fields = $("form").elements;
@@ -75,7 +77,7 @@ async function withUi(fn: (ui: Ui) => Promise<void>) {
     };
     await fn(ui);
   } finally {
-    globalThis.fetch = realFetch;
+    for (const [k, d] of before) d ? Object.defineProperty(globalThis, k, d) : delete (globalThis as any)[k];
     server.closeAllConnections(); server.close(); books.close(); rmSync(dir, { recursive: true });
   }
 }
@@ -119,10 +121,12 @@ test("a failed report does not leave earlier totals or downloads on screen", () 
   type(invoice);
   await save();
   await $("post").onclick();
+  const { from, to } = $("range").elements; // not the current-year defaults: the invoice date is fixed
+  from.value = "2026-01-01"; to.value = "2026-12-31";
   await $("range").onsubmit();
   assert.match($("report").textContent, /120\.50/);
   assert.equal($("pack").hidden, false);
-  $("range").elements.from.value = "not-a-date";
+  from.value = "2026-12-31"; to.value = "2026-01-01"; // two valid dates, reversed
   await $("range").onsubmit();
   assert.equal($("report").textContent, "");
   assert.equal($("export").hidden, true);
