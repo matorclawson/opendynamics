@@ -307,3 +307,39 @@ test("Cmd+K searches documents and jumps to the chosen one", () => withUi(async 
   assert.equal($("palette").open, false);
   assert.equal(nav.url(), doc);
 }));
+
+test("an uploaded document can be recorded as a credit note and reversed from the screen", () => withUi(async ({ $, books, confirms, upload, type, save, click, nav }) => {
+  await upload("a");
+  type(invoice);
+  await save();
+  await $("post").onclick();
+  const posted = nav.url();
+  await upload("note");
+  assert.equal($("as-credit").hidden, false);
+  const fields = $("credit-form").elements;
+  const target = fields.invoice.children[1]!;
+  assert.match(target.textContent, /120\.50 left · Acme Cloud INV-1/);
+  fields.invoice.value = target.value; fields.number.value = "CN-1"; fields.date.value = "2026-02-01"; fields.amount.value = "20.50";
+  confirms.answer = false;
+  click("/bank"); // a half-entered credit note is an unsaved edit
+  assert.equal(confirms.asked, 2);
+  await $("credit-form").onsubmit();
+  assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-120.50");
+  confirms.answer = true;
+  await $("credit-form").onsubmit();
+  assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-100.00");
+  assert.equal($("form").hidden, true);
+  assert.equal($("credit-view").hidden, false);
+  assert.match($("doc-title").textContent, /Credit note cn-1 · SGD 20\.50/);
+  assert.match($("credit-text").textContent, /Acme Cloud INV-1/);
+  const note = nav.url();
+  click(posted);
+  assert.match($("credited").textContent, /Credited SGD 20\.50/);
+  assert.equal($("credit-view").hidden, true);
+  assert.equal($("reversal").hidden, true);
+  click(note);
+  await $("credit-reverse").onclick();
+  assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-120.50");
+  assert.equal($("form").hidden, false);
+  assert.equal($("credit-view").hidden, true);
+}));

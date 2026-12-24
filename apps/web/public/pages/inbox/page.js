@@ -1,21 +1,50 @@
 // Inbox and one document: original, review, posting, payment and the journal legs behind it.
 import { $, api, el, postJson, row, say } from "../../shell/dom.js";
 
+// Amounts arrive as decimal strings with two places; compare and subtract them as whole cents.
+const cents = (s) => BigInt(s.replace(".", ""));
+const money = (c) => `${c / 100n}.${String(c % 100n).padStart(2, "0")}`;
+
 // Unreviewed documents have no vendor yet, so arrival time, type and a piece of the ID tell them apart.
 export function label(d) {
+  if (d.creditNote) return `Credit note ${d.creditNote.number} · ${d.creditNote.currency} ${d.creditNote.amount}`;
   if (d.review) return `${d.review.vendor} ${d.review.number} · ${d.review.currency} ${d.review.amount}`;
   const at = new Date(d.receivedAt).toLocaleString("sv").slice(0, 16);
   return `${d.mediaType === "application/pdf" ? "PDF" : "Image"} received ${at} · ${d.id.slice(0, 6)}`;
 }
 
 export function createInbox({ state, guard, refresh }) {
-  const form = $("form");
+  const form = $("form"), credit = $("credit-form");
   // The draft is whatever differs from what was last filled in from the books or saved.
   let selected = null, filledFor = null, shownOriginal = null, baseline = "", dateBaseline = "";
   const current = () => state.docs.find((d) => d.id === selected);
   const values = () => JSON.stringify([...form.elements].filter((f) => f.name).map((f) => f.value));
   const formEdited = () => values() !== baseline;
-  const hasDraft = () => filledFor !== null && filledFor === selected && (formEdited() || $("reversal-date").value !== dateBaseline);
+  const creditEdited = () => ["number", "date", "amount"].some((n) => credit.elements[n].value !== "");
+  const hasDraft = () => filledFor !== null && filledFor === selected && (formEdited() || creditEdited() || $("reversal-date").value !== dateBaseline);
+
+  // A document that is not posted can be the supplier's credit note for one that is.
+  function creditPanel(d, fresh) {
+    const open = d.status === "received" || d.status === "reviewed";
+    const targets = state.docs.filter((x) => (x.status === "posted" || x.status === "paid") && x.review);
+    $("as-credit").hidden = !open || targets.length === 0;
+    if (fresh) { credit.reset(); $("as-credit").open = false; }
+    const chosen = fresh ? "" : credit.elements.invoice.value;
+    credit.elements.invoice.replaceChildren(new Option("— choose invoice —", ""), ...targets.map((x) =>
+      new Option(`${money(cents(x.review.amount) - cents(x.credited ?? "0.00"))} left · ${x.review.vendor} ${x.review.number}`, x.id)));
+    credit.elements.invoice.value = targets.some((x) => x.id === chosen) ? chosen : "";
+    const note = d.creditNote;
+    form.hidden = Boolean(note);
+    $("credit-view").hidden = !note;
+    if (note) {
+      const invoice = state.docs.find((x) => x.id === note.invoice);
+      $("credit-text").textContent = `Credits ${invoice ? label(invoice) : "an invoice"}, dated ${note.date}.`;
+      $("credit-reversal-date").min = note.date;
+      if (fresh || !$("credit-reversal-date").value) $("credit-reversal-date").value = note.date;
+    }
+    $("credited").hidden = !d.credited;
+    if (d.credited) $("credited").textContent = `Credited ${d.review.currency} ${d.credited}. ${d.status === "paid" ? "The invoice was already paid, so the supplier holds this for you." : "Reverse the credit note before reversing this invoice."}`;
+  }
 
   function buttons() {
     const d = current();
@@ -25,7 +54,8 @@ export function createInbox({ state, guard, refresh }) {
     $("post").disabled = d.status !== "reviewed" || formEdited();
     $("reverse").disabled = d.status !== "posted";
     $("reversal-date").disabled = d.status !== "posted" && d.status !== "paid";
-    $("reversal").hidden = d.status !== "posted" && d.status !== "paid";
+    // A credited invoice cannot be reversed until its credit notes are.
+    $("reversal").hidden = d.status !== "paid" && (d.status !== "posted" || Boolean(d.credited));
     $("unsaved").hidden = !formEdited();
   }
 
@@ -35,7 +65,7 @@ export function createInbox({ state, guard, refresh }) {
       a.href = `/inbox/${d.id}`;
       a.setAttribute("data-link", "");
       a.setAttribute("aria-current", d.id === selected ? "page" : "false");
-      a.append(el("span", label(d), "item-name"), el("span", d.status, `stamp ${d.status}`));
+      a.append(el("span", label(d), "item-name"), el("span", d.status.replace("-", " "), `stamp ${d.status}`));
       const li = document.createElement("li");
       li.append(a);
       return li;
@@ -63,7 +93,7 @@ export function createInbox({ state, guard, refresh }) {
     }
     $("original").href = src;
     $("doc-title").textContent = label(d);
-    $("doc-status").textContent = d.status;
+    $("doc-status").textContent = d.status.replace("-", " ");
     $("doc-status").className = `stamp ${d.status}`;
     const fresh = filledFor !== d.id;
     // A reload must never overwrite what the operator typed.
@@ -79,6 +109,7 @@ export function createInbox({ state, guard, refresh }) {
     $("reversal-date").min = d.status === "paid" ? d.paidOn : original;
     if (fresh || $("reversal-date").value === dateBaseline)
       $("reversal-date").value = dateBaseline = d.status === "paid" ? d.paidOn : today > original ? today : original;
+    creditPanel(d, fresh);
     filledFor = d.id;
     buttons();
     payment().catch((e) => say(e.message));
@@ -105,7 +136,7 @@ export function createInbox({ state, guard, refresh }) {
     } else if (d?.status === "posted") {
       const candidates = await api(`/api/documents/${d.id}/payment-candidates`);
       if (selected !== d.id) return;
-      box.replaceChildren(el("h3", "Payment"), ...(candidates.length ? [] : [el("p", "No bank row with this exact amount and currency, dated from the invoice date (rows before an earlier undo are excluded).", "hint")]));
+      box.replaceChildren(el("h3", "Payment"), ...(candidates.length ? [] : [el("p", "No bank row for exactly what is still owed, in this currency, dated from the invoice date and any credit note (rows before an earlier undo are excluded).", "hint")]));
       for (const c of candidates) {
         const b = el("button", `Match ${c.date} · ${c.currency} ${c.amount} · ${c.description}${c.namesVendor ? " (names vendor)" : ""}`, "wide");
         b.type = "button";
@@ -134,6 +165,24 @@ export function createInbox({ state, guard, refresh }) {
   }
 
   form.oninput = () => { say(""); buttons(); };
+  credit.oninput = () => say("");
+  credit.onsubmit = guard(async () => {
+    const id = selected, body = Object.fromEntries([...credit.elements].filter((f) => f.name).map((f) => [f.name, f.value]));
+    const invoice = state.docs.find((x) => x.id === body.invoice);
+    if (!invoice) throw new Error("Choose the invoice this credit note is for.");
+    if (!confirm(`Record credit note ${body.number} for ${invoice.review.currency} ${body.amount} against ${label(invoice)}?`)) return;
+    await postJson(`/api/documents/${id}/credit-note`, body);
+    if (selected === id) credit.reset();
+    say("Credit note recorded.");
+    await refresh();
+  }, { reloadOnError: false });
+  $("credit-reverse").onclick = guard(async () => {
+    const date = $("credit-reversal-date").value;
+    if (!confirm(`Reverse this credit note, dated ${date}?`)) return;
+    await postJson(`/api/documents/${selected}/credit-note/reverse`, { date });
+    say("Credit note reversed.");
+    await refresh();
+  });
   form.onsubmit = guard(async () => {
     const id = selected, sent = values();
     await postJson(`/api/documents/${id}/review`, Object.fromEntries(new FormData(form)));

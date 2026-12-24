@@ -55,6 +55,18 @@
           <p id="unsaved" class="stamp warn" hidden>Unsaved changes: save before posting</p>
           <div class="actions"><button id="save">Save review</button><button type="button" id="post" class="primary">Post to ledger</button></div>
         </form>
+        <details id="as-credit" hidden><summary>This is a supplier credit note</summary>
+          <form id="credit-form">
+            <label>Credits invoice<select name="invoice"></select></label>
+            <label>Credit note number<input name="number" required maxlength="200"></label>
+            <div class="pair"><label>Date<input name="date" type="date" required></label>
+            <label>Amount<input name="amount" required inputmode="decimal" pattern="[0-9]{1,17}(\.[0-9]{1,2})?"></label></div>
+            <div class="actions"><button class="primary">Record credit note</button></div>
+          </form>
+        </details>
+        <div id="credit-view" hidden><p id="credit-text"></p>
+          <div class="actions"><label>Reversal date<input id="credit-reversal-date" type="date"></label><button type="button" id="credit-reverse">Reverse credit note</button></div></div>
+        <p id="credited" class="hint" hidden></p>
         <div id="reversal" class="actions" hidden><label>Reversal date<input id="reversal-date" type="date"></label><button type="button" id="reverse">Reverse</button></div>
         <div id="payment"></div>
       </div>
