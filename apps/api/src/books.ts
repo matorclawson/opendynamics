@@ -554,6 +554,21 @@ export class Books {
     });
   }
 
+  /** Every journal leg behind a document: its posting, payments, and the reversals of either. */
+  documentJournal(id: string) {
+    this.document(id);
+    return this.all<{ date: string; memo: string; code: string; name: string; debit: bigint; credit: bigint }>(
+      `WITH own(entry_id) AS (
+         SELECT entry_id FROM expense_link WHERE company_id = ?1 AND document_id = ?2
+         UNION SELECT entry_id FROM bank_match WHERE company_id = ?1 AND document_id = ?2)
+       SELECT e.accounting_date AS date, e.memo, a.code, a.name, l.debit, l.credit FROM journal_entry e
+       JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id
+       JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id
+       WHERE e.company_id = ?1 AND (e.id IN (SELECT entry_id FROM own) OR e.reverses_id IN (SELECT entry_id FROM own))
+       ORDER BY e.seq, l.line_no`, this.company, id)
+      .map((l) => ({ ...l, debit: l.debit ? formatAmount(l.debit) : "", credit: l.credit ? formatAmount(l.credit) : "" }));
+  }
+
   /** Net (debit - credit) per currency and account, summed in BigInt. */
   trialBalance() {
     const rows = this.all<{ currency: string; code: string; name: string; debit: bigint; credit: bigint }>(

@@ -1,18 +1,25 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { userInfo } from "node:os";
+import { execFileSync } from "node:child_process";
 import { parseStrictJson } from "../../../packages/ledger/src/strict-json.ts";
 import { Books, UserError, type ReviewInput } from "./books.ts";
 import { localConfirm, type ApprovalGate } from "./approval.ts";
 import { propose } from "./proposal.ts";
 import type { ExtractionRunner } from "../../../packages/extractor/src/index.ts";
+import { matchRoute } from "../../web/public/shell/routes.js";
 
 const WEB = fileURLToPath(new URL("../../web/public/", import.meta.url));
-const STATIC: Record<string, [string, string]> = {
-  "/": ["index.html", "text/html; charset=utf-8"],
-  "/app.js": ["app.js", "text/javascript; charset=utf-8"],
-  "/app.css": ["app.css", "text/css; charset=utf-8"],
-};
+// An explicit list: there is no path-to-file fallback.
+const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", woff2: "font/woff2" };
+const STATIC = new Map([
+  "app.js", "app.css", "tokens.css", "fonts.css",
+  "shell/dom.js", "shell/router.js", "shell/routes.js", "shell/search.js", "shell/shell.js",
+  "pages/inbox/page.js", "pages/bank/page.js", "pages/reports/page.js",
+  ...["instrumentsans", "spacegrotesk", "splinesansmono"].flatMap((f) => [`fonts/${f}-latin.woff2`, `fonts/${f}-latin-ext.woff2`]),
+].map((f) => [`/${f}`, f]));
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 
 async function body(req: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -35,6 +42,16 @@ async function json(req: IncomingMessage, keys: readonly string[]): Promise<Reco
   if (Object.keys(o).sort().join() !== [...keys].sort().join()) throw new UserError(`expected fields: ${keys.join(", ")}`);
   return o;
 }
+
+// The commit of this source checkout; empty when the code was not run from one.
+const build = (() => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  if (!existsSync(root + ".git")) return "";
+  try { return execFileSync("git", ["-C", root, "rev-parse", "--short=12", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
+})();
+
+// The signed-in account of this computer: the app has no sign-in of its own.
+const userName = () => { try { return userInfo().username; } catch { return "owner"; } };
 
 const loopback = (port: number) => `http://127.0.0.1:${port} http://localhost:${port}`;
 const hostAllowed = (req: IncomingMessage) =>
@@ -85,13 +102,19 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
       const path = url.pathname;
       const range = () => [url.searchParams.get("from") ?? "", url.searchParams.get("to") ?? ""] as const;
       if (req.method === "GET") {
-        const file = STATIC[path];
-        if (file) {
+        const file = STATIC.get(path);
+        // Page addresses get the app; an unknown page gets it too, as a styled 404. Assets and the API never do.
+        const known = matchRoute(path) !== null;
+        const page = !file && (known || (!path.startsWith("/api/") && !/\.[^/]*$/.test(path) && (req.headers.accept ?? "").includes("text/html")));
+        if (file || page) {
+          const name = file ?? "index.html";
           const from = loopback(previewPort());
-          return send(res, 200, file[1], readFileSync(WEB + file[0]),
+          return send(res, file || known ? 200 : 404, TYPES[name.slice(name.lastIndexOf(".") + 1)]!, readFileSync(WEB + name),
             `default-src 'self'; img-src 'self' ${from}; frame-src ${from}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
         }
-        if (path === "/api/config") return reply(200, { previewPort: previewPort() });
+        if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, user: userName() });
+        const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
+        if (j) return reply(200, books.documentJournal(j[1]!));
         if (path === "/api/accounts") return reply(200, books.accounts());
         if (path === "/api/documents") return reply(200, books.documents());
         if (path === "/api/trial-balance") return reply(200, books.trialBalance());

@@ -1,51 +1,97 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-zeo-app="opendynamics" data-zeo-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenDynamics — expenses</title>
+<title>OpenDynamics</title>
+<link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header><h1>Expenses &amp; invoices</h1>
-  <label class="upload">Add PDF or image<input id="file" type="file" accept="application/pdf,image/png,image/jpeg"></label>
+<aside id="rail">
+  <div class="brand"><span class="emblem"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 3h12M8 3v11M4.5 7h1.5M10 7h1.5M4.5 10h1.5"/></svg></span><span><b>OPENDYNAMICS</b><small>ZEO-OD // LEDGER</small></span></div>
+  <p class="eyebrow">Modules</p>
+  <nav aria-label="Modules"><ul>
+      <li><a id="nav-inbox" href="/inbox" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 9h3.5l1 2h3l1-2H14M2 9l2-6h8l2 6v4H2z"/></svg>Inbox</a></li>
+      <li><a id="nav-bank" href="/bank" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 6l6-3.5L14 6M3.5 7v5M8 7v5M12.5 7v5M2 13.5h12"/></svg>Bank</a></li>
+      <li><a id="nav-reports" href="/reports" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M3 2h10v12H3zM6 11V8M8 11V5M10 11V9"/></svg>Reports</a></li>
+      <li><a id="nav-settings" href="/settings/about" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 4h12M2 12h12M5 2v4M11 10v4"/></svg>Settings</a></li>
+  </ul></nav>
+  <div class="foot">
+    <button type="button" id="shortcuts">Shortcuts <kbd>?</kbd></button>
+    <details class="who"><summary><span id="who-mark" class="mark"></span><span><b id="who-name"></b><small>Local owner · this computer</small></span></summary>
+      <a href="/settings/about" data-link>Settings and About</a></details>
+  </div>
+</aside>
+<button type="button" id="scrim" aria-label="Close navigation" tabindex="-1"></button>
+<div class="stage">
+<header class="topbar">
+  <button type="button" id="menu" aria-controls="rail" aria-expanded="false" aria-label="Navigation"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
+  <nav aria-label="Breadcrumb"><ol id="crumbs"></ol></nav>
+  <button type="button" id="search" aria-label="Search"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.5 10.5L14 14"/></svg><span>Search</span> <kbd>⌘K</kbd></button>
+  <button type="button" id="theme">Theme: light</button>
+  <label class="button primary upload"><span>Add <span>document</span></span><input id="file" type="file" accept="application/pdf,image/png,image/jpeg"></label>
 </header>
-<p id="msg" role="status"></p>
-<div id="load-error" role="alert" hidden><p>Your books could not be loaded, so nothing is shown. This does not mean they are empty.</p><button type="button" id="retry">Try again</button></div>
-<div id="books" hidden>
 <main>
-  <nav aria-label="Inbox"><ul id="inbox"></ul></nav>
-  <section id="detail" hidden>
-    <div><p><a id="original" target="_blank" rel="noopener">Open original in a new tab</a></p><div id="preview"></div></div>
-    <div>
-    <h2 id="doc-title"></h2>
-    <form id="form">
-      <label>Vendor<input name="vendor" required maxlength="200"></label>
-      <label>Invoice number<input name="number" required maxlength="200"></label>
-      <label>Invoice date<input name="date" type="date" required></label>
-      <label>Currency<select name="currency"><option>SGD</option><option>EUR</option><option>GBP</option><option>USD</option><option>MXN</option></select></label>
-      <label>Total<input name="amount" required inputmode="decimal" pattern="[0-9]{1,17}(\.[0-9]{1,2})?"></label>
-      <label>Category<select name="expenseAccount"></select></label>
-      <button id="save">Save review</button>
-      <button type="button" id="post">Post to ledger</button>
-    </form>
-    <p><label>Reversal date<input id="reversal-date" type="date"></label>
-      <button type="button" id="reverse">Reverse</button></p>
-    <div id="payment"></div>
-    </div>
+<p id="msg" role="status"></p>
+<div id="load-error" class="card alert" role="alert" hidden><p>Your books could not be loaded, so nothing is shown. This does not mean they are empty.</p><button type="button" id="retry">Try again</button></div>
+<div id="books" hidden>
+  <section id="page-inbox" class="page" hidden>
+    <nav class="card" aria-label="Inbox"><h2>Inbox</h2><ul id="inbox"></ul><p id="inbox-empty" class="hint">No documents yet. Add a PDF or an image of an invoice to start.</p></nav>
+    <p id="pick" class="card hint">Choose a document from the inbox to review it against its original.</p>
+    <div id="missing" class="card" hidden><p>That document is not in these books.</p><a class="button" href="/inbox" data-link>Back to Inbox</a></div>
+    <section id="detail" hidden>
+      <div class="card original"><div class="card-head"><h2>Original</h2><a id="original" class="button" target="_blank" rel="noopener">Open original</a></div><div id="preview"></div></div>
+      <div class="card inspector">
+        <div class="card-head"><h1 id="doc-title"></h1><span id="doc-status" class="stamp"></span></div>
+        <form id="form">
+          <label>Vendor<input name="vendor" required maxlength="200"></label>
+          <label>Invoice number<input name="number" required maxlength="200"></label>
+          <label>Invoice date<input name="date" type="date" required></label>
+          <div class="pair"><label>Currency<select name="currency"><option>SGD</option><option>EUR</option><option>GBP</option><option>USD</option><option>MXN</option></select></label>
+          <label>Total<input name="amount" required inputmode="decimal" pattern="[0-9]{1,17}(\.[0-9]{1,2})?"></label></div>
+          <label>Category<select name="expenseAccount"></select></label>
+          <p id="unsaved" class="stamp warn" hidden>Unsaved changes: save before posting</p>
+          <div class="actions"><button id="save">Save review</button><button type="button" id="post" class="primary">Post to ledger</button></div>
+        </form>
+        <div id="reversal" class="actions" hidden><label>Reversal date<input id="reversal-date" type="date"></label><button type="button" id="reverse">Reverse</button></div>
+        <div id="payment"></div>
+      </div>
+      <div id="legs-box" class="card wide-card" hidden><h2>Journal legs</h2><div class="scroll"><table class="ledger"><thead><tr><th>Date</th><th>Account</th><th>Memo</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody id="legs"></tbody></table></div></div>
+    </section>
   </section>
-</main>
-<h2>Trial balance</h2>
-<table><thead><tr><th>Currency</th><th>Account</th><th class="num">Net</th></tr></thead><tbody id="tb"></tbody></table>
-<h2>Bank transactions (Revolut CSV)</h2>
-<label class="upload">Import CSV<input id="csv" type="file" accept=".csv,text/csv"></label>
-<table><thead><tr><th>Date</th><th>Description</th><th>State</th><th class="num">Amount</th><th class="num">Fee</th><th>Category</th></tr></thead><tbody id="bank"></tbody></table>
-<h2>Expense report</h2>
-<p>Working view only: no GST treatment and no SGD conversion. Ledger and bank figures overlap; do not add them.</p>
-<form id="range"><label>From<input name="from" type="date" required></label><label>To<input name="to" type="date" required></label><button>Show</button></form>
-<p><a id="export" hidden download>Download ledger CSV</a> <a id="pack" hidden download>Download accountant pack (ZIP)</a></p>
-<table><thead><tr><th>Source</th><th>Currency</th><th>Category</th><th class="num">Total</th></tr></thead><tbody id="report"></tbody></table>
+  <section id="page-bank" class="page" hidden>
+    <div class="card"><div class="card-head"><h1>Bank transactions</h1><label class="button upload">Import CSV<input id="csv" type="file" accept=".csv,text/csv"></label></div>
+      <p class="hint">Revolut Business CSV export.</p>
+      <table class="ledger stack"><thead><tr><th>Date</th><th>Description</th><th>State</th><th class="num">Amount</th><th class="num">Fee</th><th>Category</th></tr></thead><tbody id="bank"></tbody></table>
+      <p id="bank-empty" class="hint">No bank rows yet. Import a CSV to match payments.</p></div>
+  </section>
+  <section id="page-reports" class="page" hidden>
+    <div class="card"><h1>Reports</h1><p class="actions"><a class="button" href="/reports/expenses" data-link>Expense report</a><a class="button" href="/reports/trial-balance" data-link>Trial balance</a></p></div>
+  </section>
+  <section id="page-expenses" class="page" hidden>
+    <div class="card"><h1>Expense report</h1>
+      <p class="hint">Working view only: no GST treatment and no SGD conversion. Ledger and bank figures overlap; do not add them.</p>
+      <form id="range"><label>From<input name="from" type="date" required></label><label>To<input name="to" type="date" required></label><button class="primary">Show</button></form>
+      <p class="actions"><a id="export" class="button" hidden download>Download ledger CSV</a><a id="pack" class="button" hidden download>Download accountant pack (ZIP)</a></p>
+      <table class="ledger"><thead><tr><th>Source</th><th>Currency</th><th>Category</th><th class="num">Total</th></tr></thead><tbody id="report"></tbody></table>
+      <p id="report-empty" class="hint" hidden>No expenses or outflows in this period.</p></div>
+  </section>
+  <section id="page-tb" class="page" hidden>
+    <div class="card"><h1>Trial balance</h1><p class="hint">Net is debit minus credit, per currency.</p>
+      <table class="ledger"><thead><tr><th>Currency</th><th>Account</th><th class="num">Net</th></tr></thead><tbody id="tb"></tbody></table>
+      <p id="tb-empty" class="hint">Nothing has been posted yet.</p></div>
+  </section>
+  <section id="page-settings" class="page" hidden>
+    <div class="card"><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Updates</dt><dd>Update the source checkout and restart. There is no in-app updater.</dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
+  </section>
 </div>
+<section id="page-notfound" class="page" hidden><div class="card"><h1>Page not found</h1><p>There is nothing at this address.</p><a class="button" href="/inbox" data-link>Go to Inbox</a></div></section>
+</main>
+</div>
+<dialog id="palette" aria-label="Search"><input id="palette-q" type="search" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" placeholder="Search pages, documents and bank rows" aria-label="Search" autocomplete="off"><ul id="palette-list" role="listbox" aria-label="Results"></ul></dialog>
+<dialog id="help" aria-labelledby="help-title"><h2 id="help-title">Shortcuts</h2><dl><dt><kbd>⌘K</kbd> <kbd>Ctrl K</kbd> <kbd>/</kbd></dt><dd>Search and jump</dd><dt><kbd>Esc</kbd></dt><dd>Close, or leave a document for the inbox</dd><dt><kbd>?</kbd></dt><dd>This list</dd></dl><form method="dialog"><button>Close</button></form></dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>
