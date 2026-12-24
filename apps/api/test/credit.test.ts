@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { Books } from "../src/books.ts";
 import { createApp } from "../src/server.ts";
+import { migrate } from "../../../packages/store/src/index.ts";
 
 const CSV = "ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n" +
   "full,2026-01-20,COMPLETED,Acme,-100.00,0.00,EUR\nearly,2026-01-20,COMPLETED,Acme,-70.00,0.00,EUR\n" +
@@ -263,4 +264,24 @@ test("only a payable invoice can be credited, and numbers have one spelling", ()
   w.close();
   assert.throws(() => credit(a, "30.00", "2026-02-01", "NC-É"), /plain letters/);
   done();
+});
+
+test("credit notes work in UTF-16 books, and a NUL is still refused there", () => {
+  for (const encoding of ["UTF-16le", "UTF-16be"]) {
+    const dir = mkdtempSync(join(tmpdir(), "odcn16-"));
+    const empty = new DatabaseSync(join(dir, "books.sqlite"));
+    empty.exec(`PRAGMA encoding = '${encoding}'`);
+    migrate(empty);
+    empty.close();
+    const books = new Books(dir);
+    const upload = (s: string) => books.addDocument(Buffer.from(`%PDF-1.4\n% ${s}\n`)).id;
+    const a = upload("invoice"), note = upload("note"), spare = upload("spare");
+    books.review(a, { vendor: "Acme", number: "A1", date: "2026-01-10", currency: "EUR", amount: "100.00", expenseAccount: "software" });
+    books.post(a, 1n);
+    books.creditNote(note, { invoice: a, number: "CN-1", date: "2026-02-01", amount: "30.00" });
+    const db = new DatabaseSync(join(dir, "books.sqlite"));
+    assert.equal(db.prepare("PRAGMA encoding").get()!["encoding"], encoding);
+    assert.throws(() => db.exec(`INSERT INTO credit_note VALUES ('dreamhuggers','z','${spare}','${a}','acme','cn-2' || char(0) || 'x',1,'payables','me','now')`), /CHECK constraint/);
+    db.close(); books.close(); rmSync(dir, { recursive: true });
+  }
 });
