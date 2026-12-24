@@ -7,6 +7,9 @@ Status: early M2. A local expense-invoice intake works end to end (add a PDF or 
 ## Run
 `npm start` (Node >= 24, no dependencies), then open http://127.0.0.1:4173. Uploaded originals are previewed from a second loopback port (4174, `OPENDYNAMICS_PREVIEW_PORT`) so they cannot reach the API. Data goes to `~/.opendynamics` (override with `OPENDYNAMICS_DATA`); originals are stored **unencrypted**. Single user, loopback only.
 
+## Back up
+`npm run books -- backup <new-dir>` copies the database and originals with checksums and verifies the result (safe while the app runs). `npm run books -- verify <dir>` rechecks it; `npm run books -- restore <dir> <new-data-dir>` restores into an empty folder. Backups are **unencrypted**; keep them somewhere private.
+
 The predecessor Python code is preserved unchanged under `legacy/zeoerp-py/` (MIT-derived; see its docs).
 
 ## Test
