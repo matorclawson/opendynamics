@@ -180,3 +180,24 @@ test("a mistaken credit reversed on its own date does not block the real payment
   assert.deepEqual(candidates(a), ["full"]);
   done();
 });
+
+test("the same evidence or supplier number never counts twice on one day", () => {
+  const { dir, books, invoice, upload, done } = temp();
+  const a = invoice("A1"), b = invoice("B1"), note = upload(), other = upload();
+  const record = (document: string, of: string, date: string, number = "CN-X") => books.creditNote(document, { invoice: of, number, date, amount: "30.00" });
+  record(note, a, "2026-02-01");
+  books.reverseCreditNote(note, "2026-03-01");
+  assert.throws(() => record(note, b, "2026-02-15"), /still counted until 2026-03-01/);
+  assert.throws(() => record(note, b, "2026-02-15", "CN-Y"), /still counted/);
+  assert.throws(() => record(other, b, "2026-02-15"), /still counted/);
+  books.review(note, { vendor: "Acme", number: "INV-9", date: "2026-02-15", currency: "EUR", amount: "5.00", expenseAccount: "software" });
+  assert.throws(() => books.post(note, 1n), /counted as a credit note until/);
+  const db = new DatabaseSync(join(dir, "books.sqlite"));
+  db.exec("PRAGMA foreign_keys = ON; BEGIN");
+  db.exec(`INSERT INTO journal_line VALUES ('dreamhuggers','d',1,'payables',3000,0), ('dreamhuggers','d',2,'software',0,3000);
+    INSERT INTO credit_note VALUES ('dreamhuggers','d','${other}','${b}','acme','cn-x',3000,'payables','me','now')`);
+  assert.throws(() => db.exec("INSERT INTO journal_entry SELECT 'dreamhuggers','d',max(seq)+1,'EUR','2026-02-15','supplier credit note',NULL FROM journal_entry"), /still counted/);
+  db.exec("ROLLBACK"); db.close();
+  record(note, b, "2026-03-01");
+  done();
+});

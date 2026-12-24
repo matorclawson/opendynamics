@@ -163,6 +163,9 @@ export class Books {
         "SELECT * FROM expense_review WHERE company_id = ? AND document_id = ? ORDER BY version DESC LIMIT 1", this.company, id);
       if (!r || r.version !== reviewVersion) throw new UserError("review changed or missing; reload and confirm again", 409);
       this.assertNumberFree(r.vendor_key, r.number_key);
+      // Only the document matters here: invoice and credit note numbers are separate sequences.
+      const used = this.evidenceUsedUntil(id, "", "");
+      if (r.accounting_date < used) throw new UserError(`this document counted as a credit note until ${used}; the invoice cannot be dated before that`, 409);
       const entry = randomUUID();
       this.run("INSERT INTO journal_line VALUES (?,?,1,?,?,0)", this.company, entry, r.expense_account_id, r.amount);
       this.run("INSERT INTO journal_line VALUES (?,?,2,?,0,?)", this.company, entry, r.counter_account_id, r.amount);
@@ -209,6 +212,16 @@ export class Books {
       .reduce((sum, n) => (!relieves || n.relieves === relieves ? sum + n.amount : sum), 0n);
   }
 
+  /** The last day a reversed credit still counted this document or supplier number, or "" if never. */
+  private evidenceUsedUntil(documentId: string, vendor: string, number: string): string {
+    return this.one<{ d: string | null }>(
+      `SELECT max(r.accounting_date) AS d FROM credit_note o
+       JOIN journal_entry e ON e.company_id = o.company_id AND e.id = o.entry_id
+       JOIN journal_entry r ON r.company_id = o.company_id AND r.reverses_id = o.entry_id
+       WHERE o.company_id = ? AND r.accounting_date > e.accounting_date AND (o.document_id = ? OR (o.vendor_key = ? AND o.number_key = ?))`,
+      this.company, documentId, vendor, number)!.d ?? "";
+  }
+
   /** The earliest day a payment may be dated, given the credits it has to account for. */
   private paymentFloor(invoiceId: string): string {
     return this.one<{ d: string | null }>(
@@ -253,6 +266,8 @@ export class Books {
       const relieves = paid ? "supplier-credits" : "payables";
       const earliest = [v.accounting_date, this.lastCreditReversal(input.invoice), paid?.date ?? this.lastUndo("m.document_id = ?", input.invoice)].sort().at(-1)!;
       if (input.date < earliest) throw new UserError(`credit note cannot be dated before ${earliest}`);
+      const used = this.evidenceUsedUntil(documentId, v.vendor_key, number);
+      if (input.date < used) throw new UserError(`this document or number still counted until ${used}; date the credit note from then`);
       const entry = randomUUID();
       this.run("INSERT INTO journal_line VALUES (?,?,1,?,?,0)", this.company, entry, relieves, amount);
       this.run("INSERT INTO journal_line VALUES (?,?,2,?,0,?)", this.company, entry, v.expense_account_id, amount);

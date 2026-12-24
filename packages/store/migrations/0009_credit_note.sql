@@ -172,3 +172,18 @@ BEGIN
       AND ((r.id IS NULL AND NEW.accounting_date < e.accounting_date)
         OR (r.accounting_date > e.accounting_date AND NEW.accounting_date < r.accounting_date)));
 END;
+
+-- One piece of evidence, or one supplier credit note number, counts once on any day. A reversed credit
+-- still counted until its reversal date, so whatever uses either again is dated on or after that day.
+CREATE TRIGGER journal_entry_evidence_reuse BEFORE INSERT ON journal_entry
+WHEN NEW.reverses_id IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'this document or credit note number still counted on that date')
+  WHERE EXISTS (SELECT 1 FROM credit_note o
+    JOIN journal_entry e ON e.company_id = o.company_id AND e.id = o.entry_id
+    JOIN journal_entry r ON r.company_id = o.company_id AND r.reverses_id = o.entry_id
+    WHERE o.company_id = NEW.company_id AND r.accounting_date > e.accounting_date AND NEW.accounting_date < r.accounting_date
+      AND (EXISTS (SELECT 1 FROM credit_note n WHERE n.company_id = NEW.company_id AND n.entry_id = NEW.id
+              AND (n.document_id = o.document_id OR (n.vendor_key = o.vendor_key AND n.number_key = o.number_key)))
+        OR EXISTS (SELECT 1 FROM expense_link k WHERE k.company_id = NEW.company_id AND k.entry_id = NEW.id AND k.document_id = o.document_id)));
+END;
