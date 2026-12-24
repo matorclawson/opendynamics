@@ -142,11 +142,15 @@ async function refreshBank() {
   }));
 }
 
-async function report(q) {
-  // Hide first: a failed request must not leave old totals looking current.
+// Totals and download links belong to one period; nothing stays on screen once that may have changed.
+function clearReport() {
   shownRange = null;
   $("report").replaceChildren();
   $("export").hidden = $("pack").hidden = true;
+}
+
+async function report(q) {
+  clearReport(); // a failed request must not leave old totals looking current
   const r = await api(`/api/reports/expenses?${q}`);
   const rows = [...r.ledger.map((x) => ["Ledger", x]), ...r.bankOutflows.map((x) => ["Bank outflow", x])];
   $("report").replaceChildren(...rows.map(([source, x]) => {
@@ -184,6 +188,7 @@ $("csv").onchange = guard(async () => {
   say(`Imported ${added} new or changed rows; ${unchanged} unchanged.`);
   await refresh();
 });
+$("range").oninput = clearReport;
 $("range").onsubmit = guard(() => report(new URLSearchParams(new FormData($("range"))).toString()));
 form.oninput = () => { formDirty = ++revision; buttons(); };
 $("reversal-date").oninput = () => { dateDirty = ++revision; };

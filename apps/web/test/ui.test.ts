@@ -135,3 +135,21 @@ test("a failed report does not leave earlier totals or downloads on screen", () 
   assert.equal($("pack").hidden, true);
   assert.notEqual($("msg").textContent, "");
 }));
+
+test("editing the period withdraws the totals and downloads of the previous one", () => withUi(async ({ $, upload, type, save }) => {
+  await upload("a");
+  type(invoice);
+  await save();
+  await $("post").onclick();
+  const { from, to } = $("range").elements;
+  from.value = "2026-01-01"; to.value = "2026-01-31";
+  await $("range").onsubmit();
+  assert.equal($("pack").hidden, false);
+  to.value = "2026-02-28";
+  $("range").oninput();
+  assert.equal($("report").textContent, "");
+  assert.equal($("export").hidden, true);
+  assert.equal($("pack").hidden, true);
+  await upload("b"); // a reload must not bring the old period back
+  assert.equal($("pack").hidden, true);
+}));
