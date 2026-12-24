@@ -49,7 +49,7 @@ test("pack holds period ledger, cumulative balance, linked originals, exceptions
   books.categorize("z", "EUR", 1n, "software");
   assert.match(unzip(books.accountantPack("2026-01-01", "2026-12-31")).get("unresolved.csv")!.toString(), /"bank_unreconciled","z",.*category software/);
   assert.match(files.get("README.txt")!.toString(), /only the one-to-one payment matches you confirmed/);
-  assert.match(files.get("README.txt")!.toString(), /Rows dated outside the period are not listed/);
+  assert.match(files.get("README.txt")!.toString(), /Other rows dated outside the period are not listed/);
   const other = unzip(books.accountantPack("2027-01-01", "2027-12-31"));
   assert.doesNotMatch(other.get("unresolved.csv")!.toString(), /"bank_unreconciled","z"/);
   assert.match(files.get("trial-balance.csv")!.toString(), /"EUR","2000","Accounts payable","-20.00"/);

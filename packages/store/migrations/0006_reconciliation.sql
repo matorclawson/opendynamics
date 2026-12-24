@@ -1,6 +1,8 @@
 -- M3 slice 1: owner-confirmed, one-to-one payment of a posted invoice by one bank leg.
 -- Protocol (one transaction): journal lines (debit payables, credit bank), bank_match, then the header.
 -- A match is ACTIVE while its payment entry has no reversal. Undo = reverse the payment entry.
+-- The ledger is read by accounting date, so an undo takes effect on ITS date: a later payment of the same
+-- row or invoice, or a reversal of the invoice, may not be dated before it.
 -- Not covered: partial or combined payments, fees, FX, refunds.
 CREATE TABLE bank_match (
   company_id TEXT NOT NULL,
@@ -63,7 +65,18 @@ BEGIN
          AND c.account_id = m.bank_account_id AND c.credit = v.amount);
 END;
 
--- A paid invoice cannot be reversed until its payment is reversed.
+CREATE TRIGGER journal_entry_match_order BEFORE INSERT ON journal_entry
+WHEN EXISTS (SELECT 1 FROM bank_match WHERE company_id = NEW.company_id AND entry_id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'payment would be dated before an earlier payment of this row or invoice was undone')
+  WHERE EXISTS (SELECT 1 FROM bank_match n
+    JOIN bank_match m ON m.company_id = n.company_id AND m.entry_id <> n.entry_id AND (m.document_id = n.document_id
+      OR (m.provider = n.provider AND m.upstream_id = n.upstream_id AND m.currency = n.currency))
+    JOIN journal_entry u ON u.company_id = m.company_id AND u.reverses_id = m.entry_id
+    WHERE n.company_id = NEW.company_id AND n.entry_id = NEW.id AND u.accounting_date > NEW.accounting_date);
+END;
+
+-- A paid invoice cannot be reversed until its payment is reversed, nor dated before that reversal.
 CREATE TRIGGER journal_entry_paid_invoice BEFORE INSERT ON journal_entry
 WHEN NEW.reverses_id IS NOT NULL
 BEGIN
@@ -71,6 +84,10 @@ BEGIN
   WHERE EXISTS (SELECT 1 FROM expense_link k JOIN bank_match m ON m.company_id = k.company_id AND m.document_id = k.document_id
     WHERE k.company_id = NEW.company_id AND k.entry_id = NEW.reverses_id
       AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = m.company_id AND r.reverses_id = m.entry_id));
+  SELECT RAISE(ABORT, 'invoice reversal cannot be dated before its payment was undone')
+  WHERE EXISTS (SELECT 1 FROM expense_link k JOIN bank_match m ON m.company_id = k.company_id AND m.document_id = k.document_id
+    JOIN journal_entry u ON u.company_id = m.company_id AND u.reverses_id = m.entry_id
+    WHERE k.company_id = NEW.company_id AND k.entry_id = NEW.reverses_id AND u.accounting_date > NEW.accounting_date);
 END;
 
 -- Reversing an undo would pay the invoice again with no active match on record. Re-match instead.

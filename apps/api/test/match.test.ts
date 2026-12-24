@@ -45,9 +45,9 @@ test("match pays the invoice once; reversal is blocked until the payment is undo
   assert.throws(() => t.books.match(b, "p", 1n), /no longer/);
   assert.throws(() => t.books.reverse(a, "2026-03-20"), /undo the payment/);
   assert.throws(() => t.books.unmatch(a, "2026-03-11"), /before the payment/);
-  t.books.unmatch(a, "2026-03-13");
+  t.books.unmatch(a, "2026-03-12");
   assert.deepEqual(t.net(), { "1000": "0.00", "2000": "-20.00", "6100": "20.00" });
-  assert.throws(() => t.books.unmatch(a, "2026-03-13"), /no payment/);
+  assert.throws(() => t.books.unmatch(a, "2026-03-12"), /no payment/);
   t.books.match(b, "p", 1n);
   t.books.reverse(a, "2026-03-20");
   t.done();
@@ -93,5 +93,51 @@ test("database refuses a forged or mutated match", () => {
   db.exec("ROLLBACK");
   assert.throws(() => db.exec("UPDATE OR REPLACE bank_match SET revision = 1"), /immutable/);
   db.close();
+  t.done();
+});
+
+test("an undo takes effect on its date: no double count, early reversal or rewritten history", () => {
+  const t = temp();
+  const a = t.invoice("1"), b = t.invoice("2");
+  t.books.importRevolut(csv("p,2026-03-12,COMPLETED,Acme,-10.00,0,EUR", "q,2026-03-20,COMPLETED,Acme,-10.00,0,EUR"));
+  t.books.match(a, "p", 1n);
+  const march = () => t.books.accountantPack("2026-03-01", "2026-03-31").toString("latin1");
+  const before = march();
+  t.books.unmatch(a, "2026-04-01");
+  assert.ok(march() === before, "a later undo leaves the March pack byte-identical");
+  assert.match(t.books.accountantPack("2026-04-01", "2026-04-30").toString("latin1"), new RegExp(`"invoice_without_payment","${a}"`));
+  assert.throws(() => t.books.match(b, "p", 1n), /no longer/, "same row cannot pay twice in March");
+  assert.throws(() => t.books.match(a, "q", 1n), /no longer/, "same invoice cannot be paid twice in March");
+  assert.throws(() => t.books.reverse(a, "2026-03-15"), /before the payment was undone/);
+  const db = openDatabase(join(t.dir, "books.sqlite"));
+  const forge = (doc: string, row: string, date: string) => `BEGIN;
+    INSERT INTO journal_line VALUES ('dreamhuggers','f',1,'payables',1000,0),('dreamhuggers','f',2,'bank',0,1000);
+    INSERT INTO bank_match VALUES ('dreamhuggers','f','${doc}','revolut-csv','${row}','EUR',1,'bank','x','t');
+    INSERT INTO journal_entry VALUES ('dreamhuggers','f',5,'EUR','${date}','m',NULL); COMMIT`;
+  for (const [doc, row, date] of [[b, "p", "2026-03-12"], [a, "q", "2026-03-20"]] as const) {
+    assert.throws(() => db.exec(forge(doc, row, date)), /before an earlier payment/);
+    db.exec("ROLLBACK");
+  }
+  const original = (db.prepare("SELECT entry_id AS id FROM expense_link WHERE document_id = ?").get(a) as { id: string }).id;
+  assert.throws(() => db.exec(`BEGIN; INSERT INTO journal_line VALUES ('dreamhuggers','r',1,'software',0,1000),('dreamhuggers','r',2,'payables',1000,0);
+    INSERT INTO journal_entry VALUES ('dreamhuggers','r',5,'EUR','2026-03-15','m','${original}'); COMMIT`), /before its payment was undone/);
+  db.exec("ROLLBACK");
+  db.close();
+  t.books.reverse(a, "2026-04-01");
+  // undone on the payment date, the row is free again
+  const c = t.invoice("3");
+  t.books.match(b, "q", 1n);
+  t.books.unmatch(b, "2026-03-20");
+  t.books.match(c, "q", 1n);
+  t.done();
+});
+
+test("a matched row redated outside the period is still flagged", () => {
+  const t = temp();
+  const id = t.invoice("1");
+  t.books.importRevolut(csv("p,2026-03-12,COMPLETED,Acme,-10.00,0,EUR"));
+  t.books.match(id, "p", 1n);
+  t.books.importRevolut(csv("p,2026-05-01,COMPLETED,Acme,-10.00,0,EUR"));
+  assert.match(t.books.accountantPack("2026-03-01", "2026-03-31").toString("latin1"), /"bank_changed_after_match","p"/);
   t.done();
 });

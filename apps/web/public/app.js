@@ -48,7 +48,9 @@ function show(id) {
   const original = d.review?.date ?? "";
   const today = new Date().toLocaleDateString("sv");
   $("reversal-date").min = original;
-  if (!dateDirty) $("reversal-date").value = today > original ? today : original;
+  // Undoing a payment defaults to the payment date (a correction), which leaves the row free to match again.
+  if (d.status === "paid") $("reversal-date").min = d.paidOn;
+  if (!dateDirty) $("reversal-date").value = d.status === "paid" ? d.paidOn : today > original ? today : original;
   list();
   buttons();
   showPayment().catch((e) => say(e.message));
@@ -84,7 +86,7 @@ async function showPayment() {
   } else if (d?.status === "posted") {
     const candidates = await api(`/api/documents/${d.id}/payment-candidates`);
     if (selected !== d.id) return;
-    box.replaceChildren(el("h3", "Payment"), ...(candidates.length ? [] : [el("p", "No bank row with this exact amount, currency and date range.")]));
+    box.replaceChildren(el("h3", "Payment"), ...(candidates.length ? [] : [el("p", "No bank row with this exact amount, currency and date range (rows dated before an earlier undo are excluded).")]));
     for (const c of candidates) {
       const b = el("button", `Match ${c.date} · ${c.currency} ${c.amount} · ${c.description}${c.namesVendor ? " (names vendor)" : ""}`);
       b.type = "button";

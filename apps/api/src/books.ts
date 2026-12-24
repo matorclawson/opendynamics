@@ -179,6 +179,8 @@ export class Books {
       const o = this.one<{ currency: string; accounting_date: string }>("SELECT currency, accounting_date FROM journal_entry WHERE company_id = ? AND id = ?", this.company, k.entry_id)!;
       if (this.payment(id)) throw new UserError("this invoice has a payment; undo the payment first", 409);
       if (date < o.accounting_date) throw new UserError("reversal cannot be dated before the original");
+      const undone = this.lastUndo("m.document_id = ?", id);
+      if (date < undone) throw new UserError(`reversal cannot be dated before the payment was undone (${undone})`);
       return { entryId: this.mirror(k.entry_id, o.currency, date, "reversal") };
     });
   }
@@ -207,6 +209,32 @@ export class Books {
       this.company, upstreamId, currency);
   }
 
+  /** Latest effective date of any payment undo matching the condition, or "" if none. */
+  private lastUndo(where: "m.document_id = ?" | "m.upstream_id = ? AND m.currency = ?", ...args: string[]): string {
+    return this.one<{ d: string | null }>(
+      `SELECT max(u.accounting_date) AS d FROM bank_match m JOIN journal_entry u ON u.company_id = m.company_id AND u.reverses_id = m.entry_id
+       WHERE m.company_id = ? AND ${where}`, this.company, ...args)!.d ?? "";
+  }
+
+  /** Matches in effect at the end of a day: paid on or before it and not undone on or before it. */
+  private matchesAsOf(asOf: string) {
+    return this.all<{ document_id: string; upstream_id: string; currency: string; revision: bigint; date: string }>(
+      `SELECT m.document_id, m.upstream_id, m.currency, m.revision, e.accounting_date AS date FROM bank_match m
+       JOIN journal_entry e ON e.company_id = m.company_id AND e.id = m.entry_id
+       WHERE m.company_id = ? AND e.accounting_date <= ? AND NOT EXISTS (SELECT 1 FROM journal_entry u
+         WHERE u.company_id = m.company_id AND u.reverses_id = m.entry_id AND u.accounting_date <= ?)`,
+      this.company, asOf, asOf);
+  }
+
+  /** Posted invoices dated on or before a day and not reversed by it. */
+  private invoicesAsOf(asOf: string): Set<string> {
+    return new Set(this.all<{ document_id: string }>(
+      `SELECT k.document_id FROM expense_link k JOIN journal_entry e ON e.company_id = k.company_id AND e.id = k.entry_id
+       WHERE k.company_id = ? AND e.accounting_date <= ? AND NOT EXISTS (SELECT 1 FROM journal_entry r
+         WHERE r.company_id = k.company_id AND r.reverses_id = k.entry_id AND r.accounting_date <= ?)`,
+      this.company, asOf, asOf).map((r) => r.document_id));
+  }
+
   /**
    * Bank rows that could have paid this invoice: same currency, exact amount, no fee, booked from 7 days
    * before to 60 days after the invoice date. Suggestions only; the owner confirms one.
@@ -221,9 +249,11 @@ export class Books {
        WHERE l.company_id = ? AND l.document_id = ?`, this.company, documentId)!;
     const day = (offset: number) => new Date(Date.parse(`${v.accounting_date}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
     const from = day(-7), to = day(60);
+    const invoiceUndone = this.lastUndo("m.document_id = ?", documentId);
     return this.latestBank()
       .filter((t) => t.state === "COMPLETED" && t.fee === 0n && t.amount === -v.amount && t.currency === v.currency &&
-        t.booked_date! >= from && t.booked_date! <= to && !this.activeMatchOfRow(t.upstream_id, t.currency))
+        t.booked_date! >= from && t.booked_date! <= to && !this.activeMatchOfRow(t.upstream_id, t.currency) &&
+        t.booked_date! >= invoiceUndone && t.booked_date! >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency))
       .map((t) => ({ id: t.upstream_id, currency: t.currency, revision: Number(t.revision), date: t.booked_date!,
         amount: formatAmount(t.amount), description: t.description, namesVendor: businessKey(t.description).includes(v.vendor_key) }));
   }
@@ -405,11 +435,21 @@ export class Books {
         v.net += r.debit - r.credit;
         balance.set(key, v);
       }
+      // Reconciliation is reported as of the period end, like the trial balance. Bank row versions are
+      // always the latest imported; there is no history of them by date.
+      const matched = this.matchesAsOf(to), open = this.invoicesAsOf(to), bank = this.latestBank();
+      const paid = new Set(matched.map((m) => m.document_id));
+      const rowKey = (id: string, currency: string) => JSON.stringify([id, currency]);
+      const rows = new Map(bank.map((t) => [rowKey(t.upstream_id, t.currency), t]));
+      const matchOf = new Map(matched.map((m) => [rowKey(m.upstream_id, m.currency), m]));
+      const inPeriod = (date: string | null) => date === null || (date >= from && date <= to);
+      const describe = (t: (typeof bank)[number]) =>
+        `${t.booked_date ?? "undated"} ${t.state} ${t.currency} ${formatAmount(t.amount)} fee ${formatAmount(t.fee)} category ${t.category ?? "none"}`;
       const originals = new Set(this.ledgerRows(from, to).flatMap((r) => (r.sha256 ? [r.sha256] : [])));
       const docs = this.all<{ id: string; sha256: string; media_type: string }>(
         "SELECT id, sha256, media_type FROM document WHERE company_id = ? ORDER BY sha256", this.company);
       const files: Entry[] = [
-        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion, no opening balances.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nReconciliation is only the one-to-one payment matches you confirmed; no fees, FX, partial payments or statement balance check. A category is not a match: unresolved.csv lists every unmatched or changed bank row dated in this period and every undated row. Rows dated outside the period are not listed.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
+        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion, no opening balances.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nReconciliation is only the one-to-one payment matches you confirmed; no fees, FX, partial payments or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
         { name: "ledger.csv", data: Buffer.from(this.ledgerCsv(from, to)) },
         { name: "trial-balance.csv", data: csv("currency,account_code,account_name,net_debit_as_of_end", [...balance.values()]
           .sort((a, b) => (a.currency + a.code < b.currency + b.code ? -1 : 1)).map((v) => [v.currency, v.code, v.name, formatAmount(v.net)]), 3) },
@@ -418,14 +458,17 @@ export class Books {
           ...report.bankOutflows.map((r) => ["bank_outflow", r.currency, r.account, r.total])], 3) },
         { name: "unresolved.csv", data: csv("kind,reference,detail", [
           ...docs.filter((d) => !this.link(d.id)).map((d) => ["document_not_posted", d.id, d.sha256]),
-          ...docs.filter((d) => { const k = this.link(d.id); return k && !k.reversal && !this.payment(d.id); })
-            .map((d) => ["invoice_without_payment", d.id, d.sha256]),
-          // A category is not a match. A leg counts as reconciled only while an active match names its
-          // CURRENT revision. Undated (not completed) legs cannot be placed in a period and are always listed.
-          ...this.latestBank().filter((t) => (t.booked_date === null || (t.booked_date >= from && t.booked_date <= to))
-              && this.activeMatchOfRow(t.upstream_id, t.currency)?.revision !== t.revision)
-            .map((t) => [this.activeMatchOfRow(t.upstream_id, t.currency) ? "bank_changed_after_match" : "bank_unreconciled", t.upstream_id,
-              `${t.booked_date ?? "undated"} ${t.state} ${t.currency} ${formatAmount(t.amount)} fee ${formatAmount(t.fee)} category ${t.category ?? "none"}`])]) },
+          ...docs.filter((d) => open.has(d.id) && !paid.has(d.id)).map((d) => ["invoice_without_payment", d.id, d.sha256]),
+          // A category is not a match. Changed rows are listed if the row OR its payment falls in the period.
+          ...bank.flatMap((t) => {
+            const m = matchOf.get(rowKey(t.upstream_id, t.currency));
+            return !m && inPeriod(t.booked_date) ? [["bank_unreconciled", t.upstream_id, describe(t)]] : [];
+          }),
+          ...matched.flatMap((m) => {
+            const t = rows.get(rowKey(m.upstream_id, m.currency))!;
+            return m.revision !== t.revision && (inPeriod(t.booked_date) || inPeriod(m.date))
+              ? [["bank_changed_after_match", t.upstream_id, describe(t)]] : [];
+          })]) },
       ];
       const extension: Record<string, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" };
       // content() re-hashes each original, so a damaged file fails the export instead of shipping.
