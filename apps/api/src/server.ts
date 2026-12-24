@@ -125,9 +125,9 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           return reply(201, books.setOpeningBalances({ date: o["date"], currency: o["currency"], balances: balances as Record<string, string> }));
         }
         if (path === "/api/opening-balances/reverse") {
-          const { currency } = await json(req, ["currency"]);
-          if (typeof currency !== "string") throw new UserError("currency must be a string");
-          return reply(201, books.reverseOpeningBalances(currency));
+          const { entryId } = await json(req, ["entryId"]);
+          if (typeof entryId !== "string") throw new UserError("entryId must be a string");
+          return reply(201, books.reverseOpeningBalances(entryId));
         }
         if (path === "/api/bank/category") {
           const o = await json(req, ["id", "currency", "revision", "account"]);

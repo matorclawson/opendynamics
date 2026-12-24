@@ -228,32 +228,35 @@ export class Books {
   }
 
   /** The active opening balances, amounts in each account's natural sense. */
-  openingBalances(): { currency: string; date: string; balances: Record<string, string> }[] {
-    const rows = this.all<{ currency: string; date: string; account: string; type: string; debit: bigint; credit: bigint }>(
-      `SELECT o.currency, e.accounting_date AS date, a.id AS account, a.type, l.debit, l.credit FROM opening_balance o
+  openingBalances(): { entryId: string; currency: string; date: string; balances: Record<string, string> }[] {
+    const rows = this.all<{ entry: string; currency: string; date: string; account: string; type: string; debit: bigint; credit: bigint }>(
+      `SELECT o.entry_id AS entry, o.currency, e.accounting_date AS date, a.id AS account, a.type, l.debit, l.credit FROM opening_balance o
        JOIN journal_entry e ON e.company_id = o.company_id AND e.id = o.entry_id
        JOIN journal_line l ON l.company_id = o.company_id AND l.entry_id = o.entry_id
        JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id
        WHERE o.company_id = ? AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = o.company_id AND r.reverses_id = o.entry_id)
        ORDER BY o.currency, a.code`, this.company);
-    const out = new Map<string, { currency: string; date: string; balances: Record<string, string> }>();
+    const out = new Map<string, { entryId: string; currency: string; date: string; balances: Record<string, string> }>();
     for (const r of rows) {
-      const o = out.get(r.currency) ?? { currency: r.currency, date: r.date, balances: {} };
+      const o = out.get(r.currency) ?? { entryId: r.entry, currency: r.currency, date: r.date, balances: {} };
       o.balances[r.account] = formatAmount(r.type === "asset" ? r.debit - r.credit : r.credit - r.debit);
       out.set(r.currency, o);
     }
     return [...out.values()];
   }
 
-  /** Cancels the active opening balances on their own date, so they can be entered again. */
-  reverseOpeningBalances(currency: string): { entryId: string } {
+  /**
+   * Cancels opening balances on their own date, so they can be entered again. The caller names the entry
+   * it saw, so a repeated or delayed request never cancels the replacement.
+   */
+  reverseOpeningBalances(entryId: string): { entryId: string } {
     return this.tx(() => {
-      const o = this.one<{ entry_id: string; date: string }>(
-        `SELECT o.entry_id, e.accounting_date AS date FROM opening_balance o JOIN journal_entry e ON e.company_id = o.company_id AND e.id = o.entry_id
-         WHERE o.company_id = ? AND o.currency = ? AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = o.company_id AND r.reverses_id = o.entry_id)`,
-        this.company, currency);
-      if (!o) throw new UserError("there are no opening balances in this currency", 409);
-      return { entryId: this.mirror(o.entry_id, currency, o.date, "opening balance reversal") };
+      const o = this.one<{ entry_id: string; currency: string; date: string }>(
+        `SELECT o.entry_id, o.currency, e.accounting_date AS date FROM opening_balance o JOIN journal_entry e ON e.company_id = o.company_id AND e.id = o.entry_id
+         WHERE o.company_id = ? AND o.entry_id = ? AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = o.company_id AND r.reverses_id = o.entry_id)`,
+        this.company, entryId);
+      if (!o) throw new UserError("those opening balances are no longer active; reload before reversing", 409);
+      return { entryId: this.mirror(o.entry_id, o.currency, o.date, "opening balance reversal") };
     });
   }
 

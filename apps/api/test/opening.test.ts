@@ -26,7 +26,7 @@ test("opening balances balance against equity and add to later activity", () => 
   const { books, post, done } = temp();
   books.setOpeningBalances(opening);
   assert.deepEqual(net(books), { "1000": "1000.00", "2000": "-45.00", "3000": "-955.00" });
-  assert.deepEqual(books.openingBalances(), [{ currency: "EUR", date: "2025-12-31", balances: { bank: "1000.00", payables: "45.00", "opening-equity": "955.00" } }]);
+  assert.deepEqual(books.openingBalances().map(({ entryId: _, ...o }) => o), [{ currency: "EUR", date: "2025-12-31", balances: { bank: "1000.00", payables: "45.00", "opening-equity": "955.00" } }]);
   post("1", "2026-01-01");
   assert.equal(net(books)["2000"], "-55.00");
   assert.match(books.ledgerCsv("2025-12-31", "2025-12-31"), /Opening balance equity/);
@@ -65,10 +65,11 @@ test("a correction reverses on the same date and enters new balances, once", () 
   const { dir, books, post, done } = temp();
   const first = books.setOpeningBalances(opening).entryId;
   post("1", "2026-02-01");
-  const reversal = books.reverseOpeningBalances("EUR").entryId;
+  const reversal = books.reverseOpeningBalances(first).entryId;
   assert.deepEqual(books.openingBalances(), []);
-  assert.throws(() => books.reverseOpeningBalances("EUR"), /no opening balances/);
+  assert.throws(() => books.reverseOpeningBalances(first), /no longer active/);
   books.setOpeningBalances({ ...opening, balances: { bank: "900.00" } });
+  assert.throws(() => books.reverseOpeningBalances(first), /no longer active/); // a replayed request
   assert.deepEqual(net(books), { "1000": "900.00", "2000": "-10.00", "3000": "-900.00", "6100": "10.00" });
   // the database holds the rules even without the service
   const db = new DatabaseSync(join(dir, "books.sqlite"));
@@ -99,7 +100,11 @@ test("the API takes amount strings and refuses anything else", async () => {
     assert.equal((await post({ ...opening, balances: ["1"] })).status, 400);
     assert.equal((await post(opening)).status, 201);
     assert.equal((await post(opening)).status, 409);
+    const [{ entryId }] = await (await fetch(base)).json() as [{ entryId: string }];
+    assert.equal((await post({ currency: "EUR" }, "/reverse")).status, 400);
+    assert.equal((await post({ entryId }, "/reverse")).status, 201);
+    assert.equal((await post(opening)).status, 201);
+    assert.equal((await post({ entryId }, "/reverse")).status, 409);
     assert.equal((await (await fetch(base)).json() as unknown[]).length, 1);
-    assert.equal((await post({ currency: "EUR" }, "/reverse")).status, 201);
   } finally { server.closeAllConnections(); server.close(); done(); }
 });
