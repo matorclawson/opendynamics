@@ -48,25 +48,27 @@ function page(): Map<string, El> {
 
 let instance = 0;
 async function withUi(fn: (ui: Ui) => Promise<void>) {
+  // Anything that can fail comes before the listener or inside the try: an open server hangs the run.
+  const ids = page(), $ = (id: string) => ids.get(id) ?? assert.fail(`no element #${id}`);
   const dir = mkdtempSync(join(tmpdir(), "odui-"));
   const books = new Books(dir);
   const server = createApp(books, () => 1);
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const ids = page(), $ = (id: string) => ids.get(id) ?? assert.fail(`no element #${id}`);
-  const confirms = { answer: true };
-  const stubs = {
-    fetch: (path: string, options?: RequestInit) => realFetch(base + path, options),
-    document: { getElementById: $, createElement: (tag: string) => new El(tag), body: new El("body") },
-    Option: class { constructor(text: string, value: string) { return Object.assign(new El("option"), { own: text, value }); } },
-    FormData: class { constructor(form: El) { return form.elements.filter((f: El) => f.name && !f.disabled).map((f: El) => [f.name, f.value]); } },
-    location: { protocol: "http:", hostname: "127.0.0.1" },
-    confirm: () => confirms.answer,
-  };
-  const before = Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
   const realFetch = globalThis.fetch;
-  Object.assign(globalThis, stubs);
+  const before: (readonly [string, PropertyDescriptor | undefined])[] = [];
   try {
+    const confirms = { answer: true };
+    const stubs = {
+      fetch: (path: string, options?: RequestInit) => realFetch(base + path, options),
+      document: { getElementById: $, createElement: (tag: string) => new El(tag), body: new El("body") },
+      Option: class { constructor(text: string, value: string) { return Object.assign(new El("option"), { own: text, value }); } },
+      FormData: class { constructor(form: El) { return form.elements.filter((f: El) => f.name && !f.disabled).map((f: El) => [f.name, f.value]); } },
+      location: { protocol: "http:", hostname: "127.0.0.1" },
+      confirm: () => confirms.answer,
+    };
+    before.push(...Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const));
+    Object.assign(globalThis, stubs);
     await import(`../public/app.js?${++instance}`);
     const fields = $("form").elements;
     const ui: Ui = {
