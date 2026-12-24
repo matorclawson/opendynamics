@@ -18,6 +18,10 @@ class El {
   append(...c: El[]) { this.children.push(...c); if (this.tagName === "SELECT" && !this.value) this.value = c[0]?.value ?? ""; }
   replaceChildren(...c: El[]) { this.children = []; this.own = ""; this.append(...c); }
   setAttribute(k: string, v: string) { this.attributes[k] = v; }
+  getAttribute(k: string) { return this.attributes[k] ?? null; }
+  focus() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   reset() { for (const f of this.elements) f.value = f.tagName === "SELECT" ? f.initial || f.children[0]?.value || "" : f.initial; }
   find(match: (e: El) => boolean): El | undefined { return match(this) ? this : this.children.map((c) => c.find(match)).find(Boolean); }
 }
@@ -47,7 +51,21 @@ function page(): Map<string, El> {
 }
 
 let instance = 0;
-async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } = {}) {
+/** Session history with real positions, so a refused Back can be checked entry by entry. */
+function browser(url: string, popped: (state: unknown) => void) {
+  const entries: { url: string; state: unknown }[] = [{ url, state: null }];
+  let at = 0;
+  const location = { protocol: "http:", hostname: "127.0.0.1", get pathname() { return entries[at]!.url.split("?")[0]!; }, get search() { const q = entries[at]!.url.split("?")[1]; return q ? `?${q}` : ""; } };
+  const history = {
+    get state() { return entries[at]!.state; },
+    replaceState(state: unknown, _: string, to: string) { entries[at] = { url: to, state }; },
+    pushState(state: unknown, _: string, to: string) { entries.splice(++at, entries.length, { url: to, state }); },
+    go(delta: number) { if (entries[at + delta]) { at += delta; popped(entries[at]!.state); } },
+  };
+  return { location, history, url: () => entries[at]!.url, length: () => entries.length };
+}
+
+async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } = {}, start: { url?: string } = {}) {
   // Anything that can fail comes before the listener or inside the try: an open server hangs the run.
   const ids = page(), $ = (id: string) => ids.get(id) ?? assert.fail(`no element #${id}`);
   const dir = mkdtempSync(join(tmpdir(), "odui-"));
@@ -58,21 +76,29 @@ async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } 
   const realFetch = globalThis.fetch;
   const before: (readonly [string, PropertyDescriptor | undefined])[] = [];
   try {
-    const confirms = { answer: true };
+    const confirms = { answer: true, asked: 0 };
+    const listeners: Record<string, ((e: any) => void)[]> = {};
+    const nav = browser(start.url ?? "/", (state) => { for (const fn of listeners["popstate"] ?? []) fn({ state }); });
     const stubs = {
       fetch: (path: string, options?: RequestInit) => path === failing.path ? Promise.reject(new Error("Failed to fetch")) : realFetch(base + path, options),
-      document: { getElementById: $, createElement: (tag: string) => new El(tag), body: new El("body") },
+      document: { getElementById: $, createElement: (tag: string) => new El(tag), body: new El("body"), documentElement: new El("html"), title: "" },
+      history: nav.history,
+      addEventListener: (type: string, fn: (e: any) => void) => { (listeners[type] ??= []).push(fn); },
+      localStorage: { getItem: () => null, setItem: () => {} },
       Option: class { constructor(text: string, value: string) { return Object.assign(new El("option"), { own: text, value }); } },
       FormData: class { constructor(form: El) { return form.elements.filter((f: El) => f.name && !f.disabled).map((f: El) => [f.name, f.value]); } },
-      location: { protocol: "http:", hostname: "127.0.0.1" },
-      confirm: () => confirms.answer,
+      location: nav.location,
+      confirm: () => { confirms.asked++; return confirms.answer; },
     };
     before.push(...Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const));
     Object.assign(globalThis, stubs);
     await import(`../public/app.js?${++instance}`);
     const fields = $("form").elements;
     const ui: Ui = {
-      $, books, confirms,
+      $, books, confirms, nav,
+      click(href) { let stopped = false; for (const fn of listeners["click"] ?? []) fn({ button: 0, preventDefault: () => { stopped = true; }, target: { closest: () => ({ getAttribute: () => href }) } }); return stopped; },
+      key(key, more = {}) { for (const fn of listeners["keydown"] ?? []) fn({ key, preventDefault() {}, target: new El("body"), ...more }); },
+      unload() { let held = false; for (const fn of listeners["beforeunload"] ?? []) fn({ preventDefault: () => { held = true; } }); return held; },
       async upload(tag) { $("file").files = [Buffer.from(`%PDF-1.4\n% synthetic ${tag}\n`)]; await $("file").onchange(); },
       type(values) { for (const [k, v] of Object.entries(values)) fields[k].value = v; $("form").oninput(); },
       save: () => $("form").onsubmit(),
@@ -83,7 +109,7 @@ async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } 
     server.closeAllConnections(); server.close(); books.close(); rmSync(dir, { recursive: true });
   }
 }
-interface Ui { $: (id: string) => El; books: Books; confirms: { answer: boolean }; upload(tag: string): Promise<void>; type(v: Record<string, string>): void; save(): Promise<void> }
+interface Ui { nav: ReturnType<typeof browser>; click(href: string): boolean; key(k: string, more?: object): void; unload(): boolean; $: (id: string) => El; books: Books; confirms: { answer: boolean; asked: number }; upload(tag: string): Promise<void>; type(v: Record<string, string>): void; save(): Promise<void> }
 
 const invoice = { vendor: "Acme Cloud", number: "INV-1", date: "2026-01-31", amount: "120.50", expenseAccount: "software" };
 
@@ -201,4 +227,77 @@ test("editing the report period or a bank category clears the last message", () 
   $("msg").textContent = "Imported.";
   $("bank").find((e) => e.tagName === "SELECT")!.onchange();
   assert.equal($("msg").textContent, "");
+}));
+
+test("every in-app exit asks before dropping an unsaved edit, and Stay leaves history as it was", () => withUi(async ({ $, nav, confirms, upload, type, click, key, unload }) => {
+  await upload("a");
+  const a = nav.url();
+  await upload("b");
+  const b = nav.url(), length = nav.length();
+  assert.equal(unload(), false);
+  type({ vendor: "Half typed" });
+  assert.equal(unload(), true);
+  confirms.answer = false;
+  assert.equal(click("/bank"), true);
+  key("Escape");
+  nav.history.go(-1); // Back
+  assert.equal(confirms.asked, 3);
+  assert.equal(nav.url(), b);
+  assert.equal(nav.length(), length);
+  assert.equal($("form").elements.vendor.value, "Half typed");
+  confirms.answer = true;
+  nav.history.go(-1);
+  assert.equal(nav.url(), a);
+  assert.equal($("form").elements.vendor.value, "");
+  assert.equal(unload(), false);
+  nav.history.go(1);
+  assert.equal(nav.url(), b);
+  assert.equal($("form").elements.vendor.value, "");
+  assert.equal(confirms.asked, 4);
+}));
+
+test("typing and then undoing it is not an unsaved edit", () => withUi(async ({ confirms, upload, type, click }) => {
+  await upload("a");
+  type({ vendor: "x" });
+  type({ vendor: "" });
+  click("/bank");
+  assert.equal(confirms.asked, 0);
+}));
+
+test("the address restores the page: a document, a report period, and a missing document", () => withUi(async ({ $, nav, upload, click }) => {
+  await upload("a");
+  const doc = nav.url();
+  assert.match(doc, /^\/inbox\/[0-9a-f-]{36}$/);
+  click("/bank");
+  assert.equal($("page-bank").hidden, false);
+  assert.equal($("page-inbox").hidden, true);
+  nav.history.go(-1);
+  assert.equal($("detail").hidden, false);
+  click("/inbox/00000000-0000-0000-0000-000000000000");
+  assert.equal($("missing").hidden, false);
+  assert.equal($("detail").hidden, true);
+  click("/nowhere");
+  assert.equal($("page-notfound").hidden, false);
+  click("/reports/expenses");
+  const { from, to } = $("range").elements;
+  from.value = "2026-01-01"; to.value = "2026-01-31";
+  await $("range").onsubmit();
+  assert.equal(nav.url(), "/reports/expenses?from=2026-01-01&to=2026-01-31");
+  assert.equal($("pack").hidden, false);
+}));
+
+test("Cmd+K searches documents and jumps to the chosen one", () => withUi(async ({ $, nav, upload, type, save, click, key }) => {
+  await upload("a");
+  type(invoice);
+  await save();
+  const doc = nav.url();
+  assert.match($("crumbs").textContent, /Acme Cloud INV-1/);
+  click("/bank");
+  key("k", { metaKey: true });
+  assert.equal($("palette").open, true);
+  $("palette-q").value = "acme inv";
+  $("palette-q").oninput();
+  $("palette-q").onkeydown({ key: "Enter", preventDefault() {} });
+  assert.equal($("palette").open, false);
+  assert.equal(nav.url(), doc);
 }));

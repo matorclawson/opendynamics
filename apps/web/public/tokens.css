@@ -1,0 +1,93 @@
+/* ZEO Design System v1.2 — "ZEO Hardware Lab"
+ * Light Putty Desk (#EFECE4) + Option D1 "Pure Inverted Chalk Print" Dark Mode (#181715 + #EFECE4 offsets).
+ * Self-host Space Grotesk, Instrument Sans, Spline Sans Mono (+ Newsreader for editorial prose) as local .woff2!
+ * Zero external Google Fonts CDN calls in production apps.
+ */
+
+:root {
+  /* Light Mode (Default across ALL 7 products, including Broadcasting Studio) */
+  --zeo-bg: #EFECE4;
+  --zeo-surface: #F9F8F4;
+  --zeo-card: #FFFFFF;
+  --zeo-inset: #E5E1D6;
+  --zeo-border-hair: #C9C3B4;
+  --zeo-border-ink: #141413;
+  --zeo-ink: #141413;
+  --zeo-ink-2: #4F4D46;
+  --zeo-ink-3: #7E7A70;
+
+  /* Dark Instrument Rail */
+  --zeo-rail-bg: #1B1A18;
+  --zeo-rail-edge: #141413;
+  --zeo-rail-border: #2E2C28;
+  --zeo-rail-ink: #F4F1EA;
+  --zeo-rail-muted: #9E998E;
+  --zeo-rail-active: #2B2925;
+
+  /* Tactile Offset Shadows (India Ink on Putty Paper) */
+  --zeo-shadow-switch: 2px 2px 0 #141413;
+  --zeo-shadow-switch-active: 1px 1px 0 #141413;
+  --zeo-shadow-card: 2px 2px 0 #141413;
+
+  /* Status Stamps */
+  --zeo-ok-bg: #DCEFE3;
+  --zeo-ok-ink: #115E34;
+  --zeo-warn-bg: #FBF0D6;
+  --zeo-warn-ink: #8A5208;
+  --zeo-err-bg: #FADCD9;
+  --zeo-err-ink: #A12018;
+
+  /* Default Marker Accent (overridden per data-zeo-app) */
+  --zeo-accent: #EA4B00;
+  --zeo-accent-ink: #FFFFFF;
+
+  /* Geometry & Uniform Control Sizing */
+  --zeo-r-sm: 3px;
+  --zeo-r-md: 4px;
+  --zeo-ctrl-h: 32px;
+  --zeo-ctrl-h-mobile: 36px;
+  --zeo-rail-w: 216px;
+  --zeo-topbar-h: 48px;
+
+  /* Typography (load via local @font-face .woff2) */
+  --zeo-font-display: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+  --zeo-font-sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --zeo-font-mono: 'Spline Sans Mono', ui-monospace, SFMono-Regular, monospace;
+  --zeo-font-serif: 'Newsreader', Georgia, serif;
+}
+
+/* ============================================================================
+ * ZEO DARK MODE — OPTION D1 LOCKED ("PURE INVERTED CHALK PRINT")
+ * 1:1 mirror of Light Mode: crisp #EFECE4 putty-chalk borders & 2.5px #EFECE4
+ * hard offset shadows on deep matte carbon (#181715). Zero dead black shadows.
+ * ============================================================================ */
+[data-zeo-theme="dark"] {
+  --zeo-bg: #181715;
+  --zeo-surface: #1F1E1B;
+  --zeo-card: #1F1E1B;
+  --zeo-inset: #131210;
+  --zeo-border-hair: #3A3731;
+  --zeo-border-ink: #EFECE4;
+  --zeo-ink: #F7F4EC;
+  --zeo-ink-2: #C7C1B4;
+  --zeo-ink-3: #969083;
+
+  --zeo-rail-bg: #11100E;
+  --zeo-rail-edge: #EFECE4;
+  --zeo-rail-border: #35322C;
+  --zeo-rail-active: #292723;
+
+  --zeo-shadow-switch: 2.5px 2.5px 0 #EFECE4;
+  --zeo-shadow-switch-active: 1px 1px 0 #EFECE4;
+  --zeo-shadow-card: 2.5px 2.5px 0 #EFECE4;
+
+  --zeo-ok-bg: #142E20;
+  --zeo-ok-ink: #7CE8AA;
+  --zeo-warn-bg: #36280E;
+  --zeo-warn-ink: #F5C26B;
+  --zeo-err-bg: #3C1614;
+  --zeo-err-ink: #FF948A;
+}
+
+[data-zeo-app="opendynamics"] { --zeo-accent: #0E7C47; }
+[data-zeo-theme="dark"][data-zeo-app="opendynamics"] { --zeo-accent: #22B068; }
