@@ -209,6 +209,15 @@ export class Books {
       .reduce((sum, n) => (!relieves || n.relieves === relieves ? sum + n.amount : sum), 0n);
   }
 
+  /** The earliest day a payment may be dated, given the credits it has to account for. */
+  private paymentFloor(invoiceId: string): string {
+    return this.one<{ d: string | null }>(
+      `SELECT max(CASE WHEN r.id IS NULL THEN e.accounting_date WHEN r.accounting_date > e.accounting_date THEN r.accounting_date END) AS d
+       FROM credit_note n JOIN journal_entry e ON e.company_id = n.company_id AND e.id = n.entry_id
+       LEFT JOIN journal_entry r ON r.company_id = n.company_id AND r.reverses_id = n.entry_id
+       WHERE n.company_id = ? AND n.invoice_document_id = ? AND n.relieves = 'payables'`, this.company, invoiceId)!.d ?? "";
+  }
+
   private lastCreditReversal(invoiceId: string, relieves = "%"): string {
     return this.one<{ d: string | null }>(
       `SELECT max(r.accounting_date) AS d FROM credit_note n JOIN journal_entry r ON r.company_id = n.company_id AND r.reverses_id = n.entry_id
@@ -392,8 +401,9 @@ export class Books {
     const from = v.accounting_date, to = day(60);
     const invoiceUndone = this.lastUndo("m.document_id = ?", documentId);
     const due = v.amount - this.credited(documentId, "payables");
+    const floor = this.paymentFloor(documentId);
     return this.latestBank()
-      .filter((t) => t.state === "COMPLETED" && t.fee === 0n && due > 0n && t.amount === -due && t.currency === v.currency &&
+      .filter((t) => t.state === "COMPLETED" && t.fee === 0n && due > 0n && t.amount === -due && t.booked_date! >= floor && t.currency === v.currency &&
         t.booked_date! >= from && t.booked_date! <= to && !this.activeMatchOfRow(t.upstream_id, t.currency) &&
         t.booked_date! >= invoiceUndone && t.booked_date! >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency))
       .map((t) => ({ id: t.upstream_id, currency: t.currency, revision: Number(t.revision), date: t.booked_date!,

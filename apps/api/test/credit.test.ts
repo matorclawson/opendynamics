@@ -9,7 +9,8 @@ import { Books } from "../src/books.ts";
 import { createApp } from "../src/server.ts";
 
 const CSV = "ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n" +
-  "full,2026-01-20,COMPLETED,Acme,-100.00,0.00,EUR\nrest,2026-01-20,COMPLETED,Acme,-70.00,0.00,EUR\n";
+  "full,2026-01-20,COMPLETED,Acme,-100.00,0.00,EUR\nearly,2026-01-20,COMPLETED,Acme,-70.00,0.00,EUR\n" +
+  "rest,2026-02-10,COMPLETED,Acme,-70.00,0.00,EUR\n";
 
 function temp() {
   const dir = mkdtempSync(join(tmpdir(), "odcn-"));
@@ -47,13 +48,13 @@ test("a credit on an unpaid invoice reduces what is owed, and only the remainder
   pay(a, "rest");
   assert.equal(net()["2000"], "0.00");
   // The payment relied on the credit, so the credit cannot go first.
-  assert.throws(() => books.reverseCreditNote(note, "2026-02-02"), /undo the payment first/);
-  books.unmatch(a, "2026-02-02");
-  books.reverseCreditNote(note, "2026-02-03");
+  assert.throws(() => books.reverseCreditNote(note, "2026-02-11"), /undo the payment first/);
+  books.unmatch(a, "2026-02-11");
+  books.reverseCreditNote(note, "2026-02-12");
   assert.equal(net()["2000"], "-100.00");
   assert.equal(status(note), "received");
-  assert.throws(() => books.reverse(a, "2026-02-02"), /before its credit note was reversed/);
-  books.reverse(a, "2026-02-03");
+  assert.throws(() => books.reverse(a, "2026-02-11"), /before its credit note was reversed/);
+  books.reverse(a, "2026-02-12");
   done();
 });
 
@@ -144,4 +145,30 @@ test("the API records and reverses a credit note", async () => {
     assert.equal(await post(`/api/documents/${note}/credit-note/reverse`, { date: "2026-02-02" }), 201);
     assert.equal(net()["2000"], "-100.00");
   } finally { server.closeAllConnections(); server.close(); done(); }
+});
+
+test("a payment never relies on a credit that did not yet count on its date", () => {
+  const { dir, books, invoice, credit, candidates, done } = temp();
+  const a = invoice("A1");
+  const note = credit(a, "30.00"); // 1 February; the 70.00 row of 20 January would leave 30.00 owed that month
+  assert.deepEqual(candidates(a), ["rest"]);
+  const db = new DatabaseSync(join(dir, "books.sqlite"));
+  db.exec("PRAGMA foreign_keys = ON; BEGIN");
+  db.exec(`INSERT INTO journal_line VALUES ('dreamhuggers','p',1,'payables',7000,0), ('dreamhuggers','p',2,'bank',0,7000);
+    INSERT INTO bank_match SELECT 'dreamhuggers','p','${a}','revolut-csv',upstream_id,currency,revision,'bank','me','now' FROM bank_transaction WHERE upstream_id = 'early'`);
+  assert.throws(() => db.exec("INSERT INTO journal_entry SELECT 'dreamhuggers','p',max(seq)+1,'EUR','2026-01-20','invoice payment',NULL FROM journal_entry"), /before a credit note/);
+  db.exec("ROLLBACK"); db.close();
+  assert.match(books.accountantPack("2026-01-01", "2026-01-31").toString("latin1"), new RegExp(`invoice_without_payment","${a}`));
+  // Reversed later: the full payment of 20 January would have overpaid while the credit stood.
+  books.reverseCreditNote(note, "2026-03-01");
+  assert.deepEqual(candidates(a), []);
+  done();
+});
+
+test("a mistaken credit reversed on its own date does not block the real payment", () => {
+  const { books, invoice, credit, candidates, done } = temp();
+  const a = invoice("A1");
+  books.reverseCreditNote(credit(a, "30.00"), "2026-02-01");
+  assert.deepEqual(candidates(a), ["full"]);
+  done();
 });

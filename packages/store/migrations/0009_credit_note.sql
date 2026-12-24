@@ -3,7 +3,9 @@
 -- expense account), credit_note, then the header. ACTIVE while its entry has no reversal.
 -- `relieves` is payables while the invoice is unpaid. Once it is paid there is nothing left to relieve,
 -- so the credit is a claim on the supplier (supplier-credits).
--- Active credits never exceed the invoice. A payment then covers the invoice less its payables credits.
+-- Active credits never exceed the invoice. A payment then covers the invoice less its payables credits,
+-- and is dated on or after every one of them: an earlier day would show it paid while still owing, or
+-- (after a credit was reversed on a later day) overpaid while the credit stood.
 -- Not covered: using or refunding a claim, partial payments, advances, FX.
 CREATE TABLE credit_note (
   company_id TEXT NOT NULL,
@@ -149,4 +151,18 @@ BEGIN
          AND t.currency = v.currency AND NEW.currency = v.currency AND NEW.accounting_date = t.booked_date
          AND d.account_id = v.counter_account_id AND d.debit = -t.amount
          AND c.account_id = m.bank_account_id AND c.credit = -t.amount);
+END;
+
+CREATE TRIGGER journal_entry_match_after_credit BEFORE INSERT ON journal_entry
+WHEN EXISTS (SELECT 1 FROM bank_match WHERE company_id = NEW.company_id AND entry_id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'payment is dated before a credit note it has to account for')
+  WHERE EXISTS (SELECT 1 FROM bank_match m
+    JOIN credit_note n ON n.company_id = m.company_id AND n.invoice_document_id = m.document_id AND n.relieves = 'payables'
+    JOIN journal_entry e ON e.company_id = n.company_id AND e.id = n.entry_id
+    LEFT JOIN journal_entry r ON r.company_id = n.company_id AND r.reverses_id = n.entry_id
+    WHERE m.company_id = NEW.company_id AND m.entry_id = NEW.id
+      -- a credit reversed on its own date was never in effect at the end of any day
+      AND ((r.id IS NULL AND NEW.accounting_date < e.accounting_date)
+        OR (r.accounting_date > e.accounting_date AND NEW.accounting_date < r.accounting_date)));
 END;
