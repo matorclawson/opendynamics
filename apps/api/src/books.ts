@@ -23,6 +23,7 @@ const CHART: [string, string, string, string][] = [
   ["office", "6300", "Office", "expense"],
   ["professional", "6400", "Professional fees", "expense"],
   ["payables", "2000", "Accounts payable", "liability"],
+  ["bank", "1000", "Bank (no opening balance)", "asset"],
 ];
 
 function sniff(b: Buffer): string | undefined {
@@ -49,10 +50,11 @@ export class Books {
     this.db = openDatabase(join(dataDir, "books.sqlite"));
     migrate(this.db);
     this.tx(() => {
-      if (!this.one("SELECT 1 FROM company WHERE id = ?", this.company)) {
-        this.run("INSERT INTO company VALUES (?, 'SGD')", this.company);
-        for (const [id, code, name, type] of CHART) this.run("INSERT INTO account VALUES (?,?,?,?,?)", this.company, id, code, name, type);
-      }
+      if (!this.one("SELECT 1 FROM company WHERE id = ?", this.company)) this.run("INSERT INTO company VALUES (?, 'SGD')", this.company);
+      // Books created by an earlier version gain any account added since.
+      for (const [id, code, name, type] of CHART)
+        if (!this.one("SELECT 1 FROM account WHERE company_id = ? AND id = ?", this.company, id))
+          this.run("INSERT INTO account VALUES (?,?,?,?,?)", this.company, id, code, name, type);
     });
   }
 
@@ -175,11 +177,111 @@ export class Books {
       if (!k) throw new UserError("document is not posted", 409);
       if (k.reversal) throw new UserError("already reversed", 409);
       const o = this.one<{ currency: string; accounting_date: string }>("SELECT currency, accounting_date FROM journal_entry WHERE company_id = ? AND id = ?", this.company, k.entry_id)!;
+      if (this.payment(id)) throw new UserError("this invoice has a payment; undo the payment first", 409);
       if (date < o.accounting_date) throw new UserError("reversal cannot be dated before the original");
+      const undone = this.lastUndo("m.document_id = ?", id);
+      if (date < undone) throw new UserError(`reversal cannot be dated before the payment was undone (${undone})`);
+      return { entryId: this.mirror(k.entry_id, o.currency, date, "reversal") };
+    });
+  }
+
+  private mirror(original: string, currency: string, date: string, memo: string): string {
+    const entry = randomUUID();
+    this.run(`INSERT INTO journal_line SELECT company_id, ?, line_no, account_id, credit, debit FROM journal_line WHERE company_id = ? AND entry_id = ?`, entry, this.company, original);
+    this.run("INSERT INTO journal_entry VALUES (?,?,?,?,?,?,?)", this.company, entry, this.nextSeq(), currency, date, memo, original);
+    return entry;
+  }
+
+  /** The active (not undone) payment of a document, if any. */
+  private payment(documentId: string) {
+    return this.one<{ entry_id: string; upstream_id: string; currency: string; revision: bigint; date: string }>(
+      `SELECT m.entry_id, m.upstream_id, m.currency, m.revision, e.accounting_date AS date FROM bank_match m
+       JOIN journal_entry e ON e.company_id = m.company_id AND e.id = m.entry_id
+       WHERE m.company_id = ? AND m.document_id = ?
+         AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = m.company_id AND r.reverses_id = m.entry_id)`,
+      this.company, documentId);
+  }
+
+  private activeMatchOfRow(upstreamId: string, currency: string) {
+    return this.one<{ revision: bigint }>(
+      `SELECT m.revision FROM bank_match m WHERE m.company_id = ? AND m.provider = 'revolut-csv' AND m.upstream_id = ? AND m.currency = ?
+         AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = m.company_id AND r.reverses_id = m.entry_id)`,
+      this.company, upstreamId, currency);
+  }
+
+  /** Latest effective date of any payment undo matching the condition, or "" if none. */
+  private lastUndo(where: "m.document_id = ?" | "m.upstream_id = ? AND m.currency = ?", ...args: string[]): string {
+    return this.one<{ d: string | null }>(
+      `SELECT max(u.accounting_date) AS d FROM bank_match m JOIN journal_entry u ON u.company_id = m.company_id AND u.reverses_id = m.entry_id
+       WHERE m.company_id = ? AND ${where}`, this.company, ...args)!.d ?? "";
+  }
+
+  /** Matches in effect at the end of a day: paid on or before it and not undone on or before it. */
+  private matchesAsOf(asOf: string) {
+    return this.all<{ document_id: string; upstream_id: string; currency: string; revision: bigint; date: string }>(
+      `SELECT m.document_id, m.upstream_id, m.currency, m.revision, e.accounting_date AS date FROM bank_match m
+       JOIN journal_entry e ON e.company_id = m.company_id AND e.id = m.entry_id
+       WHERE m.company_id = ? AND e.accounting_date <= ? AND NOT EXISTS (SELECT 1 FROM journal_entry u
+         WHERE u.company_id = m.company_id AND u.reverses_id = m.entry_id AND u.accounting_date <= ?)`,
+      this.company, asOf, asOf);
+  }
+
+  /** Posted invoices dated on or before a day and not reversed by it. */
+  private invoicesAsOf(asOf: string): Set<string> {
+    return new Set(this.all<{ document_id: string }>(
+      `SELECT k.document_id FROM expense_link k JOIN journal_entry e ON e.company_id = k.company_id AND e.id = k.entry_id
+       WHERE k.company_id = ? AND e.accounting_date <= ? AND NOT EXISTS (SELECT 1 FROM journal_entry r
+         WHERE r.company_id = k.company_id AND r.reverses_id = k.entry_id AND r.accounting_date <= ?)`,
+      this.company, asOf, asOf).map((r) => r.document_id));
+  }
+
+  /**
+   * Bank rows that could have paid this invoice: same currency, exact amount, no fee, booked from 7 days
+   * before to 60 days after the invoice date. Suggestions only; the owner confirms one.
+   */
+  paymentCandidates(documentId: string) {
+    this.document(documentId);
+    const k = this.link(documentId);
+    if (!k || k.reversal || this.payment(documentId)) return [];
+    const v = this.one<{ vendor_key: string; currency: string; amount: bigint; accounting_date: string }>(
+      `SELECT r.vendor_key, r.currency, r.amount, r.accounting_date FROM expense_link l JOIN expense_review r
+         ON r.company_id = l.company_id AND r.document_id = l.document_id AND r.version = l.review_version
+       WHERE l.company_id = ? AND l.document_id = ?`, this.company, documentId)!;
+    const day = (offset: number) => new Date(Date.parse(`${v.accounting_date}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+    const from = day(-7), to = day(60);
+    const invoiceUndone = this.lastUndo("m.document_id = ?", documentId);
+    return this.latestBank()
+      .filter((t) => t.state === "COMPLETED" && t.fee === 0n && t.amount === -v.amount && t.currency === v.currency &&
+        t.booked_date! >= from && t.booked_date! <= to && !this.activeMatchOfRow(t.upstream_id, t.currency) &&
+        t.booked_date! >= invoiceUndone && t.booked_date! >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency))
+      .map((t) => ({ id: t.upstream_id, currency: t.currency, revision: Number(t.revision), date: t.booked_date!,
+        amount: formatAmount(t.amount), description: t.description, namesVendor: businessKey(t.description).includes(v.vendor_key) }));
+  }
+
+  /** The caller names the bank row revision it saw. */
+  match(documentId: string, upstreamId: string, revision: bigint): { entryId: string } {
+    return this.tx(() => {
+      const c = this.paymentCandidates(documentId).find((x) => x.id === upstreamId && BigInt(x.revision) === revision);
+      if (!c) throw new UserError("that bank row is no longer a possible payment; reload and choose again", 409);
+      const amount = -this.latestBank().find((t) => t.upstream_id === upstreamId && t.currency === c.currency)!.amount;
       const entry = randomUUID();
-      this.run(`INSERT INTO journal_line SELECT company_id, ?, line_no, account_id, credit, debit FROM journal_line WHERE company_id = ? AND entry_id = ?`, entry, this.company, k.entry_id);
-      this.run("INSERT INTO journal_entry VALUES (?,?,?,?,?,?,?)", this.company, entry, this.nextSeq(), o.currency, date, "reversal", k.entry_id);
+      this.run("INSERT INTO journal_line VALUES (?,?,1,'payables',?,0)", this.company, entry, amount);
+      this.run("INSERT INTO journal_line VALUES (?,?,2,'bank',0,?)", this.company, entry, amount);
+      this.run("INSERT INTO bank_match VALUES (?,?,?,'revolut-csv',?,?,?,'bank',?,?)",
+        this.company, entry, documentId, upstreamId, c.currency, revision, this.reviewer, new Date().toISOString());
+      this.run("INSERT INTO journal_entry VALUES (?,?,?,?,?,?,NULL)", this.company, entry, this.nextSeq(), c.currency, c.date, "invoice payment");
       return { entryId: entry };
+    });
+  }
+
+  /** Undo a payment match by reversing its journal; the history stays. */
+  unmatch(documentId: string, date: string): { entryId: string } {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new UserError("date must be YYYY-MM-DD");
+    return this.tx(() => {
+      const p = this.payment(documentId);
+      if (!p) throw new UserError("document has no payment to undo", 409);
+      if (date < p.date) throw new UserError("reversal cannot be dated before the payment");
+      return { entryId: this.mirror(p.entry_id, p.currency, date, "payment reversal") };
     });
   }
 
@@ -196,9 +298,11 @@ export class Books {
            ON x.company_id = r.company_id AND x.document_id = r.document_id AND x.version = r.extraction_version
          WHERE r.company_id = ? AND r.document_id = ? ORDER BY r.version DESC LIMIT 1`, this.company, d.id);
       const k = this.link(d.id);
+      const paid = k ? this.payment(d.id) : undefined;
       return {
         id: d.id, mediaType: d.media_type, receivedAt: d.received_at,
-        status: k ? (k.reversal ? "reversed" : "posted") : r ? "reviewed" : "received",
+        status: k ? (k.reversal ? "reversed" : paid ? "paid" : "posted") : r ? "reviewed" : "received",
+        paidOn: paid?.date ?? null,
         review: r ? { version: Number(r.version), vendor: r.vendor, number: r.number, date: r.accounting_date, currency: r.currency, amount: formatAmount(r.amount), expenseAccount: r.expense_account_id } : null,
       };
     });
@@ -274,7 +378,8 @@ export class Books {
        FROM journal_entry e
        JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id
        JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id
-       LEFT JOIN expense_link k ON k.company_id = e.company_id AND k.entry_id = COALESCE(e.reverses_id, e.id)
+       LEFT JOIN expense_link k ON k.company_id = e.company_id AND (k.entry_id = COALESCE(e.reverses_id, e.id) OR k.document_id =
+         (SELECT m.document_id FROM bank_match m WHERE m.company_id = e.company_id AND m.entry_id = COALESCE(e.reverses_id, e.id)))
        LEFT JOIN document d ON d.company_id = k.company_id AND d.id = k.document_id
        WHERE e.company_id = ? AND e.accounting_date BETWEEN ? AND ?
        ORDER BY e.accounting_date, e.seq, l.line_no`, this.company, from, to);
@@ -330,11 +435,21 @@ export class Books {
         v.net += r.debit - r.credit;
         balance.set(key, v);
       }
+      // Reconciliation is reported as of the period end, like the trial balance. Bank row versions are
+      // always the latest imported; there is no history of them by date.
+      const matched = this.matchesAsOf(to), open = this.invoicesAsOf(to), bank = this.latestBank();
+      const paid = new Set(matched.map((m) => m.document_id));
+      const rowKey = (id: string, currency: string) => JSON.stringify([id, currency]);
+      const rows = new Map(bank.map((t) => [rowKey(t.upstream_id, t.currency), t]));
+      const matchOf = new Map(matched.map((m) => [rowKey(m.upstream_id, m.currency), m]));
+      const inPeriod = (date: string | null) => date === null || (date >= from && date <= to);
+      const describe = (t: (typeof bank)[number]) =>
+        `${t.booked_date ?? "undated"} ${t.state} ${t.currency} ${formatAmount(t.amount)} fee ${formatAmount(t.fee)} category ${t.category ?? "none"}`;
       const originals = new Set(this.ledgerRows(from, to).flatMap((r) => (r.sha256 ? [r.sha256] : [])));
       const docs = this.all<{ id: string; sha256: string; media_type: string }>(
         "SELECT id, sha256, media_type FROM document WHERE company_id = ? ORDER BY sha256", this.company);
       const files: Entry[] = [
-        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion, no opening balances.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nBank reconciliation is NOT performed. A category is not a match: unresolved.csv lists every bank row dated in this period and every undated row. Rows dated outside the period are not listed.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
+        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion, no opening balances.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nReconciliation is only the one-to-one payment matches you confirmed; no fees, FX, partial payments or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
         { name: "ledger.csv", data: Buffer.from(this.ledgerCsv(from, to)) },
         { name: "trial-balance.csv", data: csv("currency,account_code,account_name,net_debit_as_of_end", [...balance.values()]
           .sort((a, b) => (a.currency + a.code < b.currency + b.code ? -1 : 1)).map((v) => [v.currency, v.code, v.name, formatAmount(v.net)]), 3) },
@@ -343,11 +458,17 @@ export class Books {
           ...report.bankOutflows.map((r) => ["bank_outflow", r.currency, r.account, r.total])], 3) },
         { name: "unresolved.csv", data: csv("kind,reference,detail", [
           ...docs.filter((d) => !this.link(d.id)).map((d) => ["document_not_posted", d.id, d.sha256]),
-          // No bank matching exists yet, so EVERY bank leg is unreconciled, categorized or not. Undated
-          // (not completed) legs cannot be placed in a period and are always listed.
-          ...this.latestBank().filter((t) => t.booked_date === null || (t.booked_date >= from && t.booked_date <= to))
-            .map((t) => ["bank_unreconciled", t.upstream_id,
-              `${t.booked_date ?? "undated"} ${t.state} ${t.currency} ${formatAmount(t.amount)} fee ${formatAmount(t.fee)} category ${t.category ?? "none"}`])]) },
+          ...docs.filter((d) => open.has(d.id) && !paid.has(d.id)).map((d) => ["invoice_without_payment", d.id, d.sha256]),
+          // A category is not a match. Changed rows are listed if the row OR its payment falls in the period.
+          ...bank.flatMap((t) => {
+            const m = matchOf.get(rowKey(t.upstream_id, t.currency));
+            return !m && inPeriod(t.booked_date) ? [["bank_unreconciled", t.upstream_id, describe(t)]] : [];
+          }),
+          ...matched.flatMap((m) => {
+            const t = rows.get(rowKey(m.upstream_id, m.currency))!;
+            return m.revision !== t.revision && (inPeriod(t.booked_date) || inPeriod(m.date))
+              ? [["bank_changed_after_match", t.upstream_id, describe(t)]] : [];
+          })]) },
       ];
       const extension: Record<string, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" };
       // content() re-hashes each original, so a damaged file fails the export instead of shipping.

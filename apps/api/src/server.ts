@@ -96,6 +96,8 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/documents") return reply(200, books.documents());
         if (path === "/api/trial-balance") return reply(200, books.trialBalance());
         if (path === "/api/bank") return reply(200, books.bankTransactions());
+        const c = /^\/api\/documents\/([0-9a-f-]{36})\/payment-candidates$/.exec(path);
+        if (c) return reply(200, books.paymentCandidates(c[1]!));
         if (path === "/api/reports/expenses") return reply(200, books.expenseReport(...range()));
         if (path === "/api/reports/pack.zip") {
           const pack = books.accountantPack(...range());
@@ -126,7 +128,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           const c = books.content(s[1]!);
           return reply(200, { verified: false, proposal: await propose(runner, c.bytes, c.mediaType) });
         }
-        const m = /^\/api\/documents\/([0-9a-f-]{36})\/(review|post|reverse)$/.exec(path);
+        const m = /^\/api\/documents\/([0-9a-f-]{36})\/(review|post|reverse|match|unmatch)$/.exec(path);
         if (m) {
           const id = m[1]!;
           if (m[2] === "review") {
@@ -141,9 +143,15 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
             if (!(await gate.approve({ documentId: id, reviewVersion })).approved) throw new UserError("posting not approved", 403);
             return reply(201, books.post(id, reviewVersion));
           }
+          if (m[2] === "match") {
+            const o = await json(req, ["bankId", "revision"]);
+            if (typeof o["bankId"] !== "string" || typeof o["revision"] !== "bigint") throw new UserError("bankId must be a string and revision an integer");
+            if (!(await gate.approve({ documentId: id, reviewVersion: o["revision"] })).approved) throw new UserError("payment not approved", 403);
+            return reply(201, books.match(id, o["bankId"], o["revision"]));
+          }
           const { date } = await json(req, ["date"]);
           if (typeof date !== "string") throw new UserError("date must be a string");
-          return reply(201, books.reverse(id, date));
+          return reply(201, m[2] === "unmatch" ? books.unmatch(id, date) : books.reverse(id, date));
         }
       }
       throw new UserError("not found", 404);
