@@ -86,7 +86,7 @@ async function showPayment() {
   } else if (d?.status === "posted") {
     const candidates = await api(`/api/documents/${d.id}/payment-candidates`);
     if (selected !== d.id) return;
-    box.replaceChildren(el("h3", "Payment"), ...(candidates.length ? [] : [el("p", "No bank row with this exact amount, currency and date range (rows dated before an earlier undo are excluded).")]));
+    box.replaceChildren(el("h3", "Payment"), ...(candidates.length ? [] : [el("p", "No bank row with this exact amount and currency, dated from the invoice date (rows before an earlier undo are excluded).")]));
     for (const c of candidates) {
       const b = el("button", `Match ${c.date} · ${c.currency} ${c.amount} · ${c.description}${c.namesVendor ? " (names vendor)" : ""}`);
       b.type = "button";

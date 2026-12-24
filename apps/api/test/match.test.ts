@@ -141,3 +141,30 @@ test("a matched row redated outside the period is still flagged", () => {
   assert.match(t.books.accountantPack("2026-03-01", "2026-03-31").toString("latin1"), /"bank_changed_after_match","p"/);
   t.done();
 });
+
+test("a payment booked before the invoice is neither offered nor accepted by the database", () => {
+  const t = temp();
+  const id = t.invoice("1"); // dated 2026-03-10
+  t.books.importRevolut(csv("p,2026-03-09,COMPLETED,Acme,-10.00,0,EUR", "s,2026-03-10,COMPLETED,Acme,-10.00,0,EUR"));
+  assert.deepEqual(t.books.paymentCandidates(id).map((c) => c.id), ["s"]);
+  assert.throws(() => t.books.match(id, "p", 1n), /no longer/);
+  const db = openDatabase(join(t.dir, "books.sqlite"));
+  assert.throws(() => db.exec(`BEGIN;
+    INSERT INTO journal_line VALUES ('dreamhuggers','f',1,'payables',1000,0),('dreamhuggers','f',2,'bank',0,1000);
+    INSERT INTO bank_match VALUES ('dreamhuggers','f','${id}','revolut-csv','p','EUR',1,'bank','x','t');
+    INSERT INTO journal_entry VALUES ('dreamhuggers','f',2,'EUR','2026-03-09','m',NULL); COMMIT`), /before the invoice/);
+  db.exec("ROLLBACK");
+  db.close();
+  t.done();
+});
+
+test("cross-period: a late-March outflow cannot settle an April invoice", () => {
+  const t = temp();
+  const { id } = t.books.addDocument(Buffer.from("%PDF-1.4\n% april\n"));
+  t.books.review(id, { vendor: "Acme", number: "A", date: "2026-04-03", currency: "EUR", amount: "10.00", expenseAccount: "software" });
+  t.books.post(id, 1n);
+  t.books.importRevolut(csv("p,2026-03-31,COMPLETED,Acme,-10.00,0,EUR"));
+  assert.deepEqual(t.books.paymentCandidates(id), []);
+  assert.match(t.books.accountantPack("2026-03-01", "2026-03-31").toString("latin1"), /"bank_unreconciled","p"/);
+  t.done();
+});
