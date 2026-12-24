@@ -1,7 +1,7 @@
 // All server and document text is rendered with textContent only.
 const $ = (id) => document.getElementById(id);
 const form = $("form");
-let docs = [], selected = null, expenseAccounts = [];
+let docs = [], selected = null, expenseAccounts = [], previewPort;
 let shownRange = null; // query of the report currently on screen
 // Revision of the operator's unsaved edit (0 = none). Revisions never repeat, so a late response can
 // only clear the exact edit it submitted. A reload must never overwrite what the operator typed.
@@ -37,7 +37,10 @@ function show(id) {
   // Originals come from a separate origin so their content cannot reach the API.
   const src = `${location.protocol}//${location.hostname}:${previewPort}/documents/${d.id}`;
   const view = document.createElement(d.mediaType === "application/pdf" ? "iframe" : "img");
-  view.src = src;
+  // Fit the page to the frame and keep the thumbnail rail shut, so the invoice is what fills the view.
+  view.src = view.tagName === "IFRAME" ? `${src}#navpanes=0&view=FitH` : src;
+  $("original").href = src;
+  $("doc-title").textContent = label(d);
   view[view.tagName === "IMG" ? "alt" : "title"] = "Original document";
   $("preview").replaceChildren(view);
   if (!formDirty) {
@@ -56,11 +59,18 @@ function show(id) {
   showPayment().catch((e) => say(e.message));
 }
 
+// Unreviewed documents have no vendor yet, so arrival time, type and a piece of the ID tell them apart.
+function label(d) {
+  if (d.review) return `${d.review.vendor} ${d.review.number} · ${d.review.currency} ${d.review.amount}`;
+  const at = new Date(d.receivedAt).toLocaleString("sv").slice(0, 16);
+  return `${d.mediaType === "application/pdf" ? "PDF" : "Image"} received ${at} · ${d.id.slice(0, 6)}`;
+}
+
 function list() {
   $("inbox").replaceChildren(...docs.map((d) => {
-    const b = el("button", d.review ? `${d.review.vendor} · ${d.review.currency} ${d.review.amount} · ${d.status}` : `${d.receivedAt.slice(0, 10)} · ${d.status}`);
+    const b = el("button", `${label(d)} · ${d.status}`);
     b.setAttribute("aria-current", String(d.id === selected));
-    b.onclick = () => show(d.id);
+    b.onclick = () => { say(""); show(d.id); };
     const li = document.createElement("li");
     li.append(b);
     return li;
@@ -124,7 +134,7 @@ function categoryCell(t) {
   select.value = t.category ?? t.suggestion ?? "";
   select.setAttribute("aria-label", `Category for ${t.description}`);
   const sync = () => { save.disabled = !select.value || select.value === t.category; };
-  select.onchange = sync;
+  select.onchange = () => { say(""); sync(); };
   sync();
   save.onclick = guard(async () => {
     await postJson("/api/bank/category", { id: t.id, currency: t.currency, revision: t.revision, account: select.value });
@@ -172,6 +182,7 @@ const guard = (fn, { reloadOnError = false } = {}) => async (event) => {
   event?.preventDefault();
   if (document.body.inert) return;
   document.body.inert = true; // one action at a time: no edits, switching or resubmits while in flight
+  say(""); // the last action's outcome must not read as this one's
   try { await fn(); } catch (e) { say(e.message); if (reloadOnError) await refresh(); }
   finally { document.body.inert = false; }
 };
@@ -192,9 +203,9 @@ $("csv").onchange = guard(async () => {
   say(`Imported ${added} new or changed rows; ${unchanged} unchanged.`);
   await refresh();
 });
-$("range").oninput = clearReport;
+$("range").oninput = () => { say(""); clearReport(); };
 $("range").onsubmit = guard(() => report(new URLSearchParams(new FormData($("range"))).toString()));
-form.oninput = () => { formDirty = ++revision; buttons(); };
+form.oninput = () => { formDirty = ++revision; say(""); buttons(); };
 $("reversal-date").oninput = () => { dateDirty = ++revision; };
 form.onsubmit = guard(async () => {
   const id = selected, sent = formDirty;
@@ -223,10 +234,24 @@ $("reverse").onclick = () => {
   return reverse();
 };
 
-const { previewPort } = await api("/api/config");
-expenseAccounts = (await api("/api/accounts")).filter((a) => a.type === "expense");
-for (const a of expenseAccounts) form.elements.expenseAccount.append(new Option(a.name, a.id));
+// A failed load hides the books: empty tables would read as lost data.
+async function load() {
+  $("load-error").hidden = true;
+  $("file").disabled = true; // nothing can be added to books that are not on screen
+  try {
+    ({ previewPort } = await api("/api/config"));
+    expenseAccounts = (await api("/api/accounts")).filter((a) => a.type === "expense");
+    form.elements.expenseAccount.replaceChildren(...expenseAccounts.map((a) => new Option(a.name, a.id)));
+    await refresh();
+    $("books").hidden = false;
+    $("file").disabled = false;
+  } catch (e) {
+    say(`Load failed: ${e.message}`);
+    $("load-error").hidden = false;
+  }
+}
 const year = new Date().getFullYear();
 $("range").elements.from.value = `${year}-01-01`;
 $("range").elements.to.value = `${year}-12-31`;
-await refresh();
+$("retry").onclick = guard(load);
+await load();
