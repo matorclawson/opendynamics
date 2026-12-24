@@ -236,8 +236,8 @@ export class Books {
   }
 
   /**
-   * Bank rows that could have paid this invoice: same currency, exact amount, no fee, booked from 7 days
-   * before to 60 days after the invoice date. Suggestions only; the owner confirms one.
+   * Bank rows that could have paid this invoice: same currency, exact amount, no fee, booked from the
+   * invoice date to 60 days after it (advance payments are not supported). Suggestions only; the owner confirms one.
    */
   paymentCandidates(documentId: string) {
     this.document(documentId);
@@ -248,7 +248,7 @@ export class Books {
          ON r.company_id = l.company_id AND r.document_id = l.document_id AND r.version = l.review_version
        WHERE l.company_id = ? AND l.document_id = ?`, this.company, documentId)!;
     const day = (offset: number) => new Date(Date.parse(`${v.accounting_date}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
-    const from = day(-7), to = day(60);
+    const from = v.accounting_date, to = day(60);
     const invoiceUndone = this.lastUndo("m.document_id = ?", documentId);
     return this.latestBank()
       .filter((t) => t.state === "COMPLETED" && t.fee === 0n && t.amount === -v.amount && t.currency === v.currency &&
@@ -459,6 +459,14 @@ export class Books {
         { name: "unresolved.csv", data: csv("kind,reference,detail", [
           ...docs.filter((d) => !this.link(d.id)).map((d) => ["document_not_posted", d.id, d.sha256]),
           ...docs.filter((d) => open.has(d.id) && !paid.has(d.id)).map((d) => ["invoice_without_payment", d.id, d.sha256]),
+          ...this.all<{ document_id: string; upstream_id: string }>(
+            `SELECT m.document_id, m.upstream_id FROM bank_match m
+             JOIN journal_entry p ON p.company_id = m.company_id AND p.id = m.entry_id
+             JOIN expense_link k ON k.company_id = m.company_id AND k.document_id = m.document_id
+             JOIN journal_entry i ON i.company_id = k.company_id AND i.id = k.entry_id
+             WHERE m.company_id = ? AND p.accounting_date < i.accounting_date AND p.accounting_date <= ?
+               AND NOT EXISTS (SELECT 1 FROM journal_entry u WHERE u.company_id = m.company_id AND u.reverses_id = m.entry_id AND u.accounting_date <= ?)`,
+            this.company, to, to).map((m) => ["payment_before_invoice", m.document_id, m.upstream_id]),
           // A category is not a match. Changed rows are listed if the row OR its payment falls in the period.
           ...bank.flatMap((t) => {
             const m = matchOf.get(rowKey(t.upstream_id, t.currency));
