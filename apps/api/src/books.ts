@@ -482,6 +482,8 @@ export class Books {
         id: d.id, mediaType: d.media_type, receivedAt: d.received_at,
         status: note ? "credit-note" : k ? (k.reversal ? "reversed" : paid ? "paid" : full ? "credited" : "posted") : r ? "reviewed" : "received",
         credited: credited ? formatAmount(credited) : null,
+        // Only credits given after payment are money the supplier holds; earlier ones reduced what was paid.
+        supplierHolds: credited && this.credited(d.id, "supplier-credits") ? formatAmount(this.credited(d.id, "supplier-credits")) : null,
         creditNote: note ? { invoice: note.invoice_document_id, number: note.number_key, amount: formatAmount(note.amount), currency: noteEntry!.currency, date: noteEntry!.date } : null,
         paidOn: paid?.date ?? null,
         review: r ? { version: Number(r.version), vendor: r.vendor, number: r.number, date: r.accounting_date, currency: r.currency, amount: formatAmount(r.amount), expenseAccount: r.expense_account_id } : null,

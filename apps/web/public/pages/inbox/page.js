@@ -20,18 +20,19 @@ export function createInbox({ state, guard, refresh }) {
   const current = () => state.docs.find((d) => d.id === selected);
   const values = () => JSON.stringify([...form.elements].filter((f) => f.name).map((f) => f.value));
   const formEdited = () => values() !== baseline;
-  const creditEdited = () => ["number", "date", "amount"].some((n) => credit.elements[n].value !== "");
+  const creditEdited = () => ["invoice", "number", "date", "amount"].some((n) => credit.elements[n].value !== "");
   const hasDraft = () => filledFor !== null && filledFor === selected && (formEdited() || creditEdited() || $("reversal-date").value !== dateBaseline);
 
   // A document that is not posted can be the supplier's credit note for one that is.
   function creditPanel(d, fresh) {
     const open = d.status === "received" || d.status === "reviewed";
-    const targets = state.docs.filter((x) => (x.status === "posted" || x.status === "paid") && x.review);
+    const left = (x) => cents(x.review.amount) - cents(x.credited ?? "0.00");
+    const targets = state.docs.filter((x) => (x.status === "posted" || x.status === "paid") && x.review && left(x) > 0n);
     $("as-credit").hidden = !open || targets.length === 0;
     if (fresh) { credit.reset(); $("as-credit").open = false; }
     const chosen = fresh ? "" : credit.elements.invoice.value;
     credit.elements.invoice.replaceChildren(new Option("— choose invoice —", ""), ...targets.map((x) =>
-      new Option(`${money(cents(x.review.amount) - cents(x.credited ?? "0.00"))} left · ${x.review.vendor} ${x.review.number}`, x.id)));
+      new Option(`${money(left(x))} left · ${x.review.vendor} ${x.review.number}`, x.id)));
     credit.elements.invoice.value = targets.some((x) => x.id === chosen) ? chosen : "";
     const note = d.creditNote;
     form.hidden = Boolean(note);
@@ -43,7 +44,9 @@ export function createInbox({ state, guard, refresh }) {
       if (fresh || !$("credit-reversal-date").value) $("credit-reversal-date").value = note.date;
     }
     $("credited").hidden = !d.credited;
-    if (d.credited) $("credited").textContent = `Credited ${d.review.currency} ${d.credited}. ${d.status === "paid" ? "The invoice was already paid, so the supplier holds this for you." : "Reverse the credit note before reversing this invoice."}`;
+    if (d.credited) $("credited").textContent = [`Credited ${d.review.currency} ${d.credited}.`,
+      d.supplierHolds && `${d.review.currency} ${d.supplierHolds} came after payment, so the supplier holds it for you.`,
+      d.status !== "paid" && "Reverse the credit note before reversing this invoice."].filter(Boolean).join(" ");
   }
 
   function buttons() {
