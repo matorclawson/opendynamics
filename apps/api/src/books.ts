@@ -23,7 +23,8 @@ const CHART: [string, string, string, string][] = [
   ["office", "6300", "Office", "expense"],
   ["professional", "6400", "Professional fees", "expense"],
   ["payables", "2000", "Accounts payable", "liability"],
-  ["bank", "1000", "Bank (no opening balance)", "asset"],
+  ["bank", "1000", "Bank", "asset"],
+  ["opening-equity", "3000", "Opening balance equity", "equity"],
 ];
 
 function sniff(b: Buffer): string | undefined {
@@ -190,6 +191,73 @@ export class Books {
     this.run(`INSERT INTO journal_line SELECT company_id, ?, line_no, account_id, credit, debit FROM journal_line WHERE company_id = ? AND entry_id = ?`, entry, this.company, original);
     this.run("INSERT INTO journal_entry VALUES (?,?,?,?,?,?,?)", this.company, entry, this.nextSeq(), currency, date, memo, original);
     return entry;
+  }
+
+  /**
+   * Balances as at the end of `date`, when the books start in `currency`. Each amount is in the
+   * account's natural sense (money held in an asset, money owed on a liability), negative if the other
+   * way round. The difference goes to opening balance equity.
+   */
+  setOpeningBalances(input: { date: string; currency: string; balances: Record<string, string> }): { entryId: string } {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new UserError("date must be YYYY-MM-DD");
+    return this.tx(() => {
+      const types = new Map(this.accounts().map((a) => [a.id, a.type]));
+      const lines: [string, bigint][] = []; // positive is a debit
+      for (const [account, text] of Object.entries(input.balances)) {
+        const type = types.get(account);
+        if (account === "opening-equity" || (type !== "asset" && type !== "liability" && type !== "equity"))
+          throw new UserError("opening balances are for asset, liability and equity accounts; the equity difference is computed");
+        if (/^-?0+(\.0{1,2})?$/.test(text)) continue;
+        let amount: bigint;
+        try { amount = parseAmount(text.replace(/^-/, ""), input.currency); } catch (e) { throw new UserError((e as Error).message); }
+        if (text.startsWith("-")) amount = -amount;
+        lines.push([account, type === "asset" ? amount : -amount]);
+      }
+      if (!lines.length) throw new UserError("enter at least one non-zero balance");
+      const difference = -lines.reduce((sum, [, v]) => sum + v, 0n);
+      if (difference !== 0n) lines.push(["opening-equity", difference]);
+      const max = 2n ** 63n - 1n;
+      if (lines.some(([, v]) => v > max || v < -max)) throw new UserError("amount out of range");
+      const entry = randomUUID();
+      lines.forEach(([account, v], i) => this.run("INSERT INTO journal_line VALUES (?,?,?,?,?,?)",
+        this.company, entry, i + 1, account, v > 0n ? v : 0n, v < 0n ? -v : 0n));
+      this.run("INSERT INTO opening_balance VALUES (?,?,?,?,?)", this.company, entry, input.currency, this.reviewer, new Date().toISOString());
+      this.run("INSERT INTO journal_entry VALUES (?,?,?,?,?,?,NULL)", this.company, entry, this.nextSeq(), input.currency, input.date, "opening balance");
+      return { entryId: entry };
+    });
+  }
+
+  /** The active opening balances, amounts in each account's natural sense. */
+  openingBalances(): { entryId: string; currency: string; date: string; balances: Record<string, string> }[] {
+    const rows = this.all<{ entry: string; currency: string; date: string; account: string; type: string; debit: bigint; credit: bigint }>(
+      `SELECT o.entry_id AS entry, o.currency, e.accounting_date AS date, a.id AS account, a.type, l.debit, l.credit FROM opening_balance o
+       JOIN journal_entry e ON e.company_id = o.company_id AND e.id = o.entry_id
+       JOIN journal_line l ON l.company_id = o.company_id AND l.entry_id = o.entry_id
+       JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id
+       WHERE o.company_id = ? AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = o.company_id AND r.reverses_id = o.entry_id)
+       ORDER BY o.currency, a.code`, this.company);
+    const out = new Map<string, { entryId: string; currency: string; date: string; balances: Record<string, string> }>();
+    for (const r of rows) {
+      const o = out.get(r.currency) ?? { entryId: r.entry, currency: r.currency, date: r.date, balances: {} };
+      o.balances[r.account] = formatAmount(r.type === "asset" ? r.debit - r.credit : r.credit - r.debit);
+      out.set(r.currency, o);
+    }
+    return [...out.values()];
+  }
+
+  /**
+   * Cancels opening balances on their own date, so they can be entered again. The caller names the entry
+   * it saw, so a repeated or delayed request never cancels the replacement.
+   */
+  reverseOpeningBalances(entryId: string): { entryId: string } {
+    return this.tx(() => {
+      const o = this.one<{ entry_id: string; currency: string; date: string }>(
+        `SELECT o.entry_id, o.currency, e.accounting_date AS date FROM opening_balance o JOIN journal_entry e ON e.company_id = o.company_id AND e.id = o.entry_id
+         WHERE o.company_id = ? AND o.entry_id = ? AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = o.company_id AND r.reverses_id = o.entry_id)`,
+        this.company, entryId);
+      if (!o) throw new UserError("those opening balances are no longer active; reload before reversing", 409);
+      return { entryId: this.mirror(o.entry_id, o.currency, o.date, "opening balance reversal") };
+    });
   }
 
   /** The active (not undone) payment of a document, if any. */
@@ -449,7 +517,7 @@ export class Books {
       const docs = this.all<{ id: string; sha256: string; media_type: string }>(
         "SELECT id, sha256, media_type FROM document WHERE company_id = ? ORDER BY sha256", this.company);
       const files: Entry[] = [
-        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion, no opening balances.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nReconciliation is only the one-to-one payment matches you confirmed; no fees, FX, partial payments or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
+        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion. Opening balances are included only if entered.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nReconciliation is only the one-to-one payment matches you confirmed; no fees, FX, partial payments or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
         { name: "ledger.csv", data: Buffer.from(this.ledgerCsv(from, to)) },
         { name: "trial-balance.csv", data: csv("currency,account_code,account_name,net_debit_as_of_end", [...balance.values()]
           .sort((a, b) => (a.currency + a.code < b.currency + b.code ? -1 : 1)).map((v) => [v.currency, v.code, v.name, formatAmount(v.net)]), 3) },

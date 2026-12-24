@@ -134,7 +134,7 @@ function categoryCell(t) {
   select.value = t.category ?? t.suggestion ?? "";
   select.setAttribute("aria-label", `Category for ${t.description}`);
   const sync = () => { save.disabled = !select.value || select.value === t.category; };
-  select.onchange = sync;
+  select.onchange = () => { say(""); sync(); };
   sync();
   save.onclick = guard(async () => {
     await postJson("/api/bank/category", { id: t.id, currency: t.currency, revision: t.revision, account: select.value });
@@ -152,12 +152,20 @@ async function refreshBank() {
   }));
 }
 
-async function report(q) {
-  // Hide first: a failed request must not leave old totals looking current.
+// Totals and download links belong to one period; nothing stays on screen once that may have changed.
+let reportRequest = 0; // a response is shown only if nothing has changed since it was asked for
+function clearReport() {
+  reportRequest++;
   shownRange = null;
   $("report").replaceChildren();
   $("export").hidden = $("pack").hidden = true;
+}
+
+async function report(q) {
+  clearReport(); // a failed request must not leave old totals looking current
+  const asked = reportRequest;
   const r = await api(`/api/reports/expenses?${q}`);
+  if (asked !== reportRequest) return;
   const rows = [...r.ledger.map((x) => ["Ledger", x]), ...r.bankOutflows.map((x) => ["Bank outflow", x])];
   $("report").replaceChildren(...rows.map(([source, x]) => {
     const tr = document.createElement("tr");
@@ -195,6 +203,7 @@ $("csv").onchange = guard(async () => {
   say(`Imported ${added} new or changed rows; ${unchanged} unchanged.`);
   await refresh();
 });
+$("range").oninput = () => { say(""); clearReport(); };
 $("range").onsubmit = guard(() => report(new URLSearchParams(new FormData($("range"))).toString()));
 form.oninput = () => { formDirty = ++revision; say(""); buttons(); };
 $("reversal-date").oninput = () => { dateDirty = ++revision; };
