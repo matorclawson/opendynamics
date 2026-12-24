@@ -104,6 +104,10 @@ BEGIN
        JOIN journal_line d ON d.company_id = a.company_id AND d.entry_id = a.entry_id AND d.line_no = 1
        JOIN journal_line c ON c.company_id = a.company_id AND c.entry_id = a.entry_id AND c.line_no = 2
        WHERE a.company_id = NEW.company_id AND a.entry_id = NEW.id AND NEW.currency = a.currency AND NEW.accounting_date = t.booked_date
+         -- the row may have been re-imported between the advance row and this header
+         AND t.revision = (SELECT max(revision) FROM bank_transaction x WHERE x.company_id = t.company_id
+              AND x.provider = t.provider AND x.upstream_id = t.upstream_id AND x.currency = t.currency)
+         AND t.state = 'COMPLETED' AND t.fee = 0 AND t.amount = -a.amount
          AND d.account_id = 'supplier-advances' AND d.debit = a.amount AND c.account_id = 'bank' AND c.credit = a.amount);
 END;
 

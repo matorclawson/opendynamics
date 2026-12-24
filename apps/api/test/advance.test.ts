@@ -137,3 +137,37 @@ test("the API records, applies and reverses an advance", async () => {
     assert.equal(net()["2000"], "-100.00");
   } finally { server.closeAllConnections(); server.close(); done(); }
 });
+
+test("a bank row revised after it was advanced is listed, even when the advance is used up", () => {
+  const { books, invoice, advance, apply, unresolved, done } = temp();
+  apply(advance(), invoice("A1"), "60.00");
+  assert.doesNotMatch(unresolved("2026-01-31"), /bank_changed_after_advance/);
+  books.importRevolut(Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\ndep,2026-01-05,COMPLETED,Acme deposit,-75.00,0.00,EUR\n"));
+  assert.match(unresolved("2026-01-31"), /bank_changed_after_advance","dep","[^"]*-75\.00/);
+  done();
+});
+
+test("the advance header refuses a bank row superseded since the advance row was written", () => {
+  const { dir, done } = temp();
+  const db = new DatabaseSync(join(dir, "books.sqlite"));
+  db.exec("PRAGMA foreign_keys = ON; BEGIN");
+  db.exec(`INSERT INTO journal_line VALUES ('dreamhuggers','x',1,'supplier-advances',6000,0), ('dreamhuggers','x',2,'bank',0,6000);
+    INSERT INTO advance SELECT 'dreamhuggers','x','acme',provider,upstream_id,currency,revision,6000,'me','now' FROM bank_transaction WHERE upstream_id = 'dep';
+    INSERT INTO bank_transaction SELECT company_id,provider,upstream_id,currency,revision+1,import_sha256,replace(hex(zeroblob(32)),'0','a'),state,booked_date,-7500,fee,description FROM bank_transaction WHERE upstream_id = 'dep'`);
+  assert.throws(() => db.exec("INSERT INTO journal_entry SELECT 'dreamhuggers','x',max(seq)+1,'EUR','2026-01-05','supplier advance',NULL FROM journal_entry"), /does not match the bank row/);
+  db.exec("ROLLBACK"); db.close();
+  done();
+});
+
+test("a dating refusal from the database reaches the API as a conflict", async () => {
+  const { books, invoice, advance, apply, done } = temp();
+  const inv = invoice("A1");
+  books.reverseApplication(apply(advance(), inv, "60.00", "2026-02-01"), "2026-03-01");
+  assert.throws(() => books.reverse(inv, "2026-02-15"), { name: "Error", status: 409 } as object);
+  const server = createApp(books, () => 1);
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/documents/${inv}/reverse`,
+    { method: "POST", headers: { "content-type": "application/json", "x-opendynamics": "1" }, body: `{"date":"2026-02-15"}` });
+  assert.equal(res.status, 409);
+  server.closeAllConnections(); server.close(); done();
+});
