@@ -77,10 +77,15 @@ async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } 
   const before: (readonly [string, PropertyDescriptor | undefined])[] = [];
   try {
     const confirms = { answer: true, asked: 0 };
+    const pending = new Set<Promise<Response>>();
     const listeners: Record<string, ((e: any) => void)[]> = {};
     const nav = browser(start.url ?? "/", (state) => { for (const fn of listeners["popstate"] ?? []) fn({ state }); });
     const stubs = {
-      fetch: (path: string, options?: RequestInit) => path === failing.path ? Promise.reject(new Error("Failed to fetch")) : realFetch(base + path, options),
+      fetch: (path: string, options?: RequestInit) => {
+        const res = path === failing.path ? Promise.reject(new Error("Failed to fetch")) : realFetch(base + path, options);
+        pending.add(res);
+        return res;
+      },
       document: { getElementById: $, createElement: (tag: string) => new El(tag), body: new El("body"), documentElement: new El("html"), title: "" },
       history: nav.history,
       addEventListener: (type: string, fn: (e: any) => void) => { (listeners[type] ??= []).push(fn); },
@@ -104,6 +109,12 @@ async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } 
       save: () => $("form").onsubmit(),
     };
     await fn(ui);
+    // Panels reload in the background; let them finish while the stand-in page still exists.
+    for (let seen = -1; seen !== pending.size; ) {
+      seen = pending.size;
+      await Promise.allSettled(pending);
+      await new Promise((ok) => setTimeout(ok, 10));
+    }
   } finally {
     for (const [k, d] of before) d ? Object.defineProperty(globalThis, k, d) : delete (globalThis as any)[k];
     server.closeAllConnections(); server.close(); books.close(); rmSync(dir, { recursive: true });
@@ -306,4 +317,82 @@ test("Cmd+K searches documents and jumps to the chosen one", () => withUi(async 
   $("palette-q").onkeydown({ key: "Enter", preventDefault() {} });
   assert.equal($("palette").open, false);
   assert.equal(nav.url(), doc);
+}));
+
+test("an uploaded document can be recorded as a credit note and reversed from the screen", () => withUi(async ({ $, books, confirms, upload, type, save, click, nav }) => {
+  await upload("a");
+  type(invoice);
+  await save();
+  await $("post").onclick();
+  const posted = nav.url();
+  await upload("note");
+  assert.equal($("as-credit").hidden, false);
+  const fields = $("credit-form").elements;
+  const target = fields.invoice.children[1]!;
+  assert.match(target.textContent, /120\.50 left · Acme Cloud INV-1/);
+  fields.invoice.value = target.value; fields.number.value = "CN-1"; fields.date.value = "2026-02-01"; fields.amount.value = "20.50";
+  confirms.answer = false;
+  click("/bank"); // a half-entered credit note is an unsaved edit
+  assert.equal(confirms.asked, 2);
+  await $("credit-form").onsubmit();
+  assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-120.50");
+  confirms.answer = true;
+  await $("credit-form").onsubmit();
+  assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-100.00");
+  assert.equal($("form").hidden, true);
+  assert.equal($("credit-view").hidden, false);
+  assert.match($("doc-title").textContent, /Credit note cn-1 · SGD 20\.50/);
+  assert.match($("credit-text").textContent, /Acme Cloud INV-1/);
+  const note = nav.url();
+  click(posted);
+  assert.match($("credited").textContent, /Credited SGD 20\.50/);
+  assert.equal($("credit-view").hidden, true);
+  assert.equal($("reversal").hidden, true);
+  click(note);
+  await $("credit-reverse").onclick();
+  assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-120.50");
+  assert.equal($("form").hidden, false);
+  assert.equal($("credit-view").hidden, true);
+}));
+
+test("only a credit given after payment is shown as held by the supplier", () => withUi(async ({ $, books, upload, type, save, click, nav }) => {
+  await upload("a");
+  type(invoice);
+  await save();
+  await $("post").onclick();
+  const posted = nav.url(), id = posted.split("/").at(-1)!;
+  await upload("note");
+  const fields = $("credit-form").elements;
+  fields.invoice.value = id;
+  assert.equal(books.documents().find((d) => d.id === id)!.supplierHolds, null);
+  fields.number.value = "CN-1"; fields.date.value = "2026-02-01"; fields.amount.value = "20.50";
+  await $("credit-form").onsubmit();
+  books.importRevolut(Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\np,2026-02-02,COMPLETED,Acme,-100.00,0.00,SGD\n"));
+  books.match(id, "p", BigInt(books.paymentCandidates(id)[0]!.revision));
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\nq,2026-02-03,COMPLETED,Other,-1.00,0.00,SGD\n")];
+  await $("csv").onchange(); // reloads the books
+  click(posted);
+  assert.match($("credited").textContent, /Credited SGD 20\.50\./);
+  assert.doesNotMatch($("credited").textContent, /holds/);
+  const late = books.addDocument(Buffer.from("%PDF-1.4\n% late\n")).id;
+  books.creditNote(late, { invoice: id, number: "CN-2", date: "2026-02-03", amount: "5.00" });
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\nr,2026-02-04,COMPLETED,Other,-1.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  assert.match($("credited").textContent, /Credited SGD 25\.50\. SGD 5\.00 came after payment/);
+}));
+
+test("choosing only the invoice already counts as an unsaved credit note", () => withUi(async ({ $, confirms, upload, type, save, click, nav, unload }) => {
+  await upload("a");
+  type(invoice);
+  await save();
+  await $("post").onclick();
+  const id = nav.url().split("/").at(-1)!;
+  await upload("note");
+  assert.equal(unload(), false);
+  $("credit-form").elements.invoice.value = id;
+  assert.equal(unload(), true);
+  confirms.answer = false;
+  const at = nav.url();
+  click("/bank");
+  assert.equal(nav.url(), at);
 }));
