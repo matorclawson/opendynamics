@@ -258,6 +258,8 @@ test("only a payable invoice can be credited, and numbers have one spelling", ()
   const w = direct(dir), note = upload();
   assert.throws(() => w.credit("c", note, paidDirectly, "payables"), /accounts payable/);
   for (const number of ["CN-9", " cn-9", "cn  9", "cn-é"]) assert.throws(() => w.credit(`c${number}`, note, a, "payables", number), /CHECK constraint/, number);
+  for (const number of ["'cn-9' || char(0) || 'x'", "'cn-9' || char(0)"])
+    assert.throws(() => w.db.exec(`INSERT INTO credit_note VALUES ('dreamhuggers','z','${note}','${a}','acme',${number},3000,'payables','me','now')`), /CHECK constraint/, number);
   w.close();
   assert.throws(() => credit(a, "30.00", "2026-02-01", "NC-É"), /plain letters/);
   done();

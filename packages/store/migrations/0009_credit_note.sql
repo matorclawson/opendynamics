@@ -14,7 +14,9 @@ CREATE TABLE credit_note (
   invoice_document_id TEXT NOT NULL,
   vendor_key TEXT NOT NULL,
   -- Printable ASCII in canonical form, so that the database compares numbers exactly as the service does.
+  -- length() and GLOB stop at a NUL byte, so the byte length must match too.
   number_key TEXT NOT NULL CHECK (length(number_key) BETWEEN 1 AND 200 AND number_key NOT GLOB '*[^ -~]*'
+    AND length(CAST(number_key AS BLOB)) = length(number_key)
     AND number_key = lower(number_key) AND number_key = trim(number_key) AND instr(number_key, '  ') = 0),
   amount INTEGER NOT NULL CHECK (amount > 0),
   relieves TEXT NOT NULL CHECK (relieves IN ('payables','supplier-credits')),
