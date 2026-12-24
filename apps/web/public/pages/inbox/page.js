@@ -25,7 +25,7 @@ export function createInbox({ state, guard, refresh }) {
     $("post").disabled = d.status !== "reviewed" || formEdited();
     $("reverse").disabled = d.status !== "posted";
     $("reversal-date").disabled = d.status !== "posted" && d.status !== "paid";
-    $("reversal").hidden = open || d.status === "reversed";
+    $("reversal").hidden = d.status !== "posted" && d.status !== "paid";
     $("unsaved").hidden = !formEdited();
   }
 

@@ -25,6 +25,7 @@ const CHART: [string, string, string, string][] = [
   ["payables", "2000", "Accounts payable", "liability"],
   ["bank", "1000", "Bank", "asset"],
   ["opening-equity", "3000", "Opening balance equity", "equity"],
+  ["supplier-credits", "1200", "Supplier credits", "asset"],
 ];
 
 function sniff(b: Buffer): string | undefined {
@@ -132,6 +133,7 @@ export class Books {
     return this.tx(() => {
       this.document(id);
       if (this.link(id)) throw new UserError("document is already posted", 409);
+      if (this.creditOf(id)) throw new UserError("document is a credit note", 409);
       this.assertNumberFree(vendor, number);
       const next = (table: "expense_extraction" | "expense_review") =>
         this.one<{ v: bigint }>(`SELECT COALESCE(max(version), 0) + 1 AS v FROM ${table} WHERE company_id = ? AND document_id = ?`, this.company, id)!.v;
@@ -179,6 +181,9 @@ export class Books {
       if (k.reversal) throw new UserError("already reversed", 409);
       const o = this.one<{ currency: string; accounting_date: string }>("SELECT currency, accounting_date FROM journal_entry WHERE company_id = ? AND id = ?", this.company, k.entry_id)!;
       if (this.payment(id)) throw new UserError("this invoice has a payment; undo the payment first", 409);
+      if (this.credited(id) > 0n) throw new UserError("this invoice has a credit note; reverse the credit note first", 409);
+      const creditReversed = this.lastCreditReversal(id);
+      if (date < creditReversed) throw new UserError(`reversal cannot be dated before its credit note was reversed (${creditReversed})`);
       if (date < o.accounting_date) throw new UserError("reversal cannot be dated before the original");
       const undone = this.lastUndo("m.document_id = ?", id);
       if (date < undone) throw new UserError(`reversal cannot be dated before the payment was undone (${undone})`);
@@ -191,6 +196,74 @@ export class Books {
     this.run(`INSERT INTO journal_line SELECT company_id, ?, line_no, account_id, credit, debit FROM journal_line WHERE company_id = ? AND entry_id = ?`, entry, this.company, original);
     this.run("INSERT INTO journal_entry VALUES (?,?,?,?,?,?,?)", this.company, entry, this.nextSeq(), currency, date, memo, original);
     return entry;
+  }
+
+  private creditOf(documentId: string) {
+    return this.one<{ entry_id: string; invoice_document_id: string; number_key: string; amount: bigint; relieves: string }>(
+      "SELECT * FROM active_credit_note WHERE company_id = ? AND document_id = ?", this.company, documentId);
+  }
+
+  /** Active credits against an invoice; with `relieves`, only those on that account. */
+  private credited(invoiceId: string, relieves?: "payables" | "supplier-credits"): bigint {
+    return this.all<{ amount: bigint; relieves: string }>("SELECT amount, relieves FROM active_credit_note WHERE company_id = ? AND invoice_document_id = ?", this.company, invoiceId)
+      .reduce((sum, n) => (!relieves || n.relieves === relieves ? sum + n.amount : sum), 0n);
+  }
+
+  private lastCreditReversal(invoiceId: string, relieves = "%"): string {
+    return this.one<{ d: string | null }>(
+      `SELECT max(r.accounting_date) AS d FROM credit_note n JOIN journal_entry r ON r.company_id = n.company_id AND r.reverses_id = n.entry_id
+       WHERE n.company_id = ? AND n.invoice_document_id = ? AND n.relieves LIKE ?`, this.company, invoiceId, relieves)!.d ?? "";
+  }
+
+  /**
+   * Record a document as the supplier's credit note against a posted invoice. Vendor, currency and expense
+   * account come from that invoice. Before payment it reduces what is owed; after it, the supplier owes us.
+   */
+  creditNote(documentId: string, input: { invoice: string; number: string; date: string; amount: string }): { entryId: string } {
+    const number = businessKey(input.number);
+    if (!number || number.length > 200) throw new UserError("credit note number is required (max 200 characters)");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new UserError("date must be YYYY-MM-DD");
+    return this.tx(() => {
+      this.document(documentId);
+      if (this.link(documentId)) throw new UserError("document is already posted as an invoice", 409);
+      this.document(input.invoice);
+      const k = this.link(input.invoice);
+      if (!k || k.reversal) throw new UserError("the invoice is not posted, or is reversed", 409);
+      const v = this.one<{ vendor_key: string; currency: string; amount: bigint; accounting_date: string; expense_account_id: string }>(
+        `SELECT r.vendor_key, r.currency, r.amount, r.accounting_date, r.expense_account_id FROM expense_link l JOIN expense_review r
+           ON r.company_id = l.company_id AND r.document_id = l.document_id AND r.version = l.review_version
+         WHERE l.company_id = ? AND l.document_id = ?`, this.company, input.invoice)!;
+      let amount: bigint;
+      try { amount = parseAmount(input.amount, v.currency); } catch (e) { throw new UserError((e as Error).message); }
+      if (amount <= 0n) throw new UserError("amount must be positive");
+      if (this.one("SELECT 1 FROM active_credit_note WHERE company_id = ? AND (document_id = ? OR (vendor_key = ? AND number_key = ?))", this.company, documentId, v.vendor_key, number))
+        throw new UserError("this document or credit note number is already recorded", 409);
+      const left = v.amount - this.credited(input.invoice);
+      if (amount > left) throw new UserError(`only ${formatAmount(left)} of this invoice is left to credit`, 409);
+      const paid = this.payment(input.invoice);
+      const relieves = paid ? "supplier-credits" : "payables";
+      const earliest = [v.accounting_date, this.lastCreditReversal(input.invoice), paid?.date ?? this.lastUndo("m.document_id = ?", input.invoice)].sort().at(-1)!;
+      if (input.date < earliest) throw new UserError(`credit note cannot be dated before ${earliest}`);
+      const entry = randomUUID();
+      this.run("INSERT INTO journal_line VALUES (?,?,1,?,?,0)", this.company, entry, relieves, amount);
+      this.run("INSERT INTO journal_line VALUES (?,?,2,?,0,?)", this.company, entry, v.expense_account_id, amount);
+      this.run("INSERT INTO credit_note VALUES (?,?,?,?,?,?,?,?,?,?)",
+        this.company, entry, documentId, input.invoice, v.vendor_key, number, amount, relieves, this.reviewer, new Date().toISOString());
+      this.run("INSERT INTO journal_entry VALUES (?,?,?,?,?,?,NULL)", this.company, entry, this.nextSeq(), v.currency, input.date, "supplier credit note");
+      return { entryId: entry };
+    });
+  }
+
+  reverseCreditNote(documentId: string, date: string): { entryId: string } {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new UserError("date must be YYYY-MM-DD");
+    return this.tx(() => {
+      const n = this.creditOf(documentId);
+      if (!n) throw new UserError("document has no active credit note", 409);
+      if (n.relieves === "payables" && this.payment(n.invoice_document_id)) throw new UserError("this invoice has a payment; undo the payment first", 409);
+      const o = this.one<{ currency: string; accounting_date: string }>("SELECT currency, accounting_date FROM journal_entry WHERE company_id = ? AND id = ?", this.company, n.entry_id)!;
+      if (date < o.accounting_date) throw new UserError("reversal cannot be dated before the original");
+      return { entryId: this.mirror(n.entry_id, o.currency, date, "credit note reversal") };
+    });
   }
 
   /**
@@ -318,8 +391,9 @@ export class Books {
     const day = (offset: number) => new Date(Date.parse(`${v.accounting_date}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
     const from = v.accounting_date, to = day(60);
     const invoiceUndone = this.lastUndo("m.document_id = ?", documentId);
+    const due = v.amount - this.credited(documentId, "payables");
     return this.latestBank()
-      .filter((t) => t.state === "COMPLETED" && t.fee === 0n && t.amount === -v.amount && t.currency === v.currency &&
+      .filter((t) => t.state === "COMPLETED" && t.fee === 0n && due > 0n && t.amount === -due && t.currency === v.currency &&
         t.booked_date! >= from && t.booked_date! <= to && !this.activeMatchOfRow(t.upstream_id, t.currency) &&
         t.booked_date! >= invoiceUndone && t.booked_date! >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency))
       .map((t) => ({ id: t.upstream_id, currency: t.currency, revision: Number(t.revision), date: t.booked_date!,
@@ -349,6 +423,9 @@ export class Books {
       const p = this.payment(documentId);
       if (!p) throw new UserError("document has no payment to undo", 409);
       if (date < p.date) throw new UserError("reversal cannot be dated before the payment");
+      if (this.credited(documentId, "supplier-credits") > 0n) throw new UserError("a credit note depends on this payment; reverse the credit note first", 409);
+      const creditReversed = this.lastCreditReversal(documentId, "supplier-credits");
+      if (date < creditReversed) throw new UserError(`the payment cannot be undone before its credit note was reversed (${creditReversed})`);
       return { entryId: this.mirror(p.entry_id, p.currency, date, "payment reversal") };
     });
   }
@@ -367,9 +444,14 @@ export class Books {
          WHERE r.company_id = ? AND r.document_id = ? ORDER BY r.version DESC LIMIT 1`, this.company, d.id);
       const k = this.link(d.id);
       const paid = k ? this.payment(d.id) : undefined;
+      const note = k ? undefined : this.creditOf(d.id);
+      const credited = k ? this.credited(d.id) : 0n;
+      const full = k && r && credited === r.amount;
       return {
         id: d.id, mediaType: d.media_type, receivedAt: d.received_at,
-        status: k ? (k.reversal ? "reversed" : paid ? "paid" : "posted") : r ? "reviewed" : "received",
+        status: note ? "credit-note" : k ? (k.reversal ? "reversed" : paid ? "paid" : full ? "credited" : "posted") : r ? "reviewed" : "received",
+        credited: credited ? formatAmount(credited) : null,
+        creditNote: note ? { invoice: note.invoice_document_id, number: note.number_key, amount: formatAmount(note.amount) } : null,
         paidOn: paid?.date ?? null,
         review: r ? { version: Number(r.version), vendor: r.vendor, number: r.number, date: r.accounting_date, currency: r.currency, amount: formatAmount(r.amount), expenseAccount: r.expense_account_id } : null,
       };
@@ -442,13 +524,14 @@ export class Books {
     // A reversal carries the vendor, number and original of the entry it reverses.
     return this.all<{ date: string; seq: bigint; entry: string; currency: string; code: string; name: string; type: string; debit: bigint; credit: bigint; vendor: string | null; number: string | null; sha256: string | null }>(
       `SELECT e.accounting_date AS date, e.seq, e.id AS entry, e.currency, a.code, a.name, a.type, l.debit, l.credit,
-         k.vendor_key AS vendor, k.number_key AS number, d.sha256
+         COALESCE(k.vendor_key, n.vendor_key) AS vendor, COALESCE(k.number_key, n.number_key) AS number, d.sha256
        FROM journal_entry e
        JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id
        JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id
        LEFT JOIN expense_link k ON k.company_id = e.company_id AND (k.entry_id = COALESCE(e.reverses_id, e.id) OR k.document_id =
          (SELECT m.document_id FROM bank_match m WHERE m.company_id = e.company_id AND m.entry_id = COALESCE(e.reverses_id, e.id)))
-       LEFT JOIN document d ON d.company_id = k.company_id AND d.id = k.document_id
+       LEFT JOIN credit_note n ON n.company_id = e.company_id AND n.entry_id = COALESCE(e.reverses_id, e.id)
+       LEFT JOIN document d ON d.company_id = e.company_id AND d.id = COALESCE(k.document_id, n.document_id)
        WHERE e.company_id = ? AND e.accounting_date BETWEEN ? AND ?
        ORDER BY e.accounting_date, e.seq, l.line_no`, this.company, from, to);
   }
@@ -507,6 +590,13 @@ export class Books {
       // always the latest imported; there is no history of them by date.
       const matched = this.matchesAsOf(to), open = this.invoicesAsOf(to), bank = this.latestBank();
       const paid = new Set(matched.map((m) => m.document_id));
+      // Invoices that credit notes had cleared by the period end need no payment.
+      const cleared = new Set(this.all<{ document_id: string }>(
+        `SELECT k.document_id FROM expense_link k JOIN expense_review v ON v.company_id = k.company_id AND v.document_id = k.document_id AND v.version = k.review_version
+         WHERE k.company_id = ?1 AND v.amount = (SELECT sum(n.amount) FROM credit_note n JOIN journal_entry e ON e.company_id = n.company_id AND e.id = n.entry_id
+           WHERE n.company_id = k.company_id AND n.invoice_document_id = k.document_id AND n.relieves = 'payables' AND e.accounting_date <= ?2
+             AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = n.company_id AND r.reverses_id = n.entry_id AND r.accounting_date <= ?2))`,
+        this.company, to).map((r) => r.document_id));
       const rowKey = (id: string, currency: string) => JSON.stringify([id, currency]);
       const rows = new Map(bank.map((t) => [rowKey(t.upstream_id, t.currency), t]));
       const matchOf = new Map(matched.map((m) => [rowKey(m.upstream_id, m.currency), m]));
@@ -525,8 +615,8 @@ export class Books {
           ...report.ledger.map((r) => ["ledger", r.currency, r.account, r.total]),
           ...report.bankOutflows.map((r) => ["bank_outflow", r.currency, r.account, r.total])], 3) },
         { name: "unresolved.csv", data: csv("kind,reference,detail", [
-          ...docs.filter((d) => !this.link(d.id)).map((d) => ["document_not_posted", d.id, d.sha256]),
-          ...docs.filter((d) => open.has(d.id) && !paid.has(d.id)).map((d) => ["invoice_without_payment", d.id, d.sha256]),
+          ...docs.filter((d) => !this.link(d.id) && !this.creditOf(d.id)).map((d) => ["document_not_posted", d.id, d.sha256]),
+          ...docs.filter((d) => open.has(d.id) && !paid.has(d.id) && !cleared.has(d.id)).map((d) => ["invoice_without_payment", d.id, d.sha256]),
           ...this.all<{ document_id: string; upstream_id: string }>(
             `SELECT m.document_id, m.upstream_id FROM bank_match m
              JOIN journal_entry p ON p.company_id = m.company_id AND p.id = m.entry_id
@@ -560,7 +650,8 @@ export class Books {
     return this.all<{ date: string; memo: string; code: string; name: string; debit: bigint; credit: bigint }>(
       `WITH own(entry_id) AS (
          SELECT entry_id FROM expense_link WHERE company_id = ?1 AND document_id = ?2
-         UNION SELECT entry_id FROM bank_match WHERE company_id = ?1 AND document_id = ?2)
+         UNION SELECT entry_id FROM bank_match WHERE company_id = ?1 AND document_id = ?2
+         UNION SELECT entry_id FROM credit_note WHERE company_id = ?1 AND (invoice_document_id = ?2 OR document_id = ?2))
        SELECT e.accounting_date AS date, e.memo, a.code, a.name, l.debit, l.credit FROM journal_entry e
        JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id
        JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id

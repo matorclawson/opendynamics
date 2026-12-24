@@ -1,0 +1,147 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { DatabaseSync } from "node:sqlite";
+import { Books } from "../src/books.ts";
+import { createApp } from "../src/server.ts";
+
+const CSV = "ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n" +
+  "full,2026-01-20,COMPLETED,Acme,-100.00,0.00,EUR\nrest,2026-01-20,COMPLETED,Acme,-70.00,0.00,EUR\n";
+
+function temp() {
+  const dir = mkdtempSync(join(tmpdir(), "odcn-"));
+  const books = new Books(dir);
+  let n = 0;
+  const upload = () => books.addDocument(Buffer.from(`%PDF-1.4\n% synthetic ${++n}\n`)).id;
+  const invoice = (number: string, amount = "100.00", vendor = "Acme") => {
+    const id = upload();
+    books.review(id, { vendor, number, date: "2026-01-10", currency: "EUR", amount, expenseAccount: "software" });
+    books.post(id, 1n);
+    return id;
+  };
+  const credit = (of: string, amount: string, date = "2026-02-01", number = `CN-${n + 1}`) => {
+    const id = upload();
+    books.creditNote(id, { invoice: of, number, date, amount });
+    return id;
+  };
+  const net = () => Object.fromEntries(books.trialBalance().map((r) => [r.code, r.net]));
+  const status = (id: string) => books.documents().find((d) => d.id === id)!.status;
+  const candidates = (id: string) => books.paymentCandidates(id).map((c) => c.id);
+  const pay = (id: string, row: string) => books.match(id, row, BigInt(books.paymentCandidates(id).find((c) => c.id === row)!.revision));
+  books.importRevolut(Buffer.from(CSV));
+  return { dir, books, upload, invoice, credit, net, status, candidates, pay, done: () => { books.close(); rmSync(dir, { recursive: true }); } };
+}
+
+test("a credit on an unpaid invoice reduces what is owed, and only the remainder can be paid", () => {
+  const { books, invoice, credit, net, status, candidates, pay, done } = temp();
+  const a = invoice("A1");
+  assert.deepEqual(candidates(a), ["full"]);
+  const note = credit(a, "30.00");
+  assert.deepEqual(net(), { "2000": "-70.00", "6100": "70.00" });
+  assert.equal(status(note), "credit-note");
+  assert.equal(status(a), "posted");
+  assert.deepEqual(candidates(a), ["rest"]);
+  pay(a, "rest");
+  assert.equal(net()["2000"], "0.00");
+  // The payment relied on the credit, so the credit cannot go first.
+  assert.throws(() => books.reverseCreditNote(note, "2026-02-02"), /undo the payment first/);
+  books.unmatch(a, "2026-02-02");
+  books.reverseCreditNote(note, "2026-02-03");
+  assert.equal(net()["2000"], "-100.00");
+  assert.equal(status(note), "received");
+  assert.throws(() => books.reverse(a, "2026-02-02"), /before its credit note was reversed/);
+  books.reverse(a, "2026-02-03");
+  done();
+});
+
+test("credits never exceed the invoice, and a fully credited invoice needs no payment", () => {
+  const { books, invoice, upload, credit, net, status, candidates, done } = temp();
+  const a = invoice("A1");
+  credit(a, "60.00", "2026-02-01", "CN-A");
+  assert.throws(() => credit(a, "40.01"), /only 40.00/);
+  assert.throws(() => credit(a, "0"), /positive|amount/);
+  assert.throws(() => credit(a, "10.00", "2026-02-01", "cn-a"), /already recorded/);
+  assert.throws(() => credit(a, "10.00", "2026-01-09"), /before 2026-01-10/);
+  const rest = credit(a, "40.00");
+  assert.equal(status(a), "credited");
+  assert.deepEqual(candidates(a), []);
+  assert.equal(net()["2000"], "0.00");
+  assert.throws(() => books.reverse(a, "2026-03-01"), /reverse the credit note first/);
+  assert.throws(() => books.review(rest, { vendor: "Acme", number: "Z", date: "2026-01-10", currency: "EUR", amount: "1.00", expenseAccount: "software" }), /credit note/);
+  assert.throws(() => books.creditNote(a, { invoice: a, number: "Z", date: "2026-02-01", amount: "1.00" }), /posted as an invoice/);
+  assert.throws(() => books.creditNote(upload(), { invoice: upload(), number: "Z", date: "2026-02-01", amount: "1.00" }), /not posted/);
+  // A replacement may not be dated where the reversed credit still counted.
+  books.reverseCreditNote(rest, "2026-03-05");
+  assert.throws(() => books.creditNote(rest, { invoice: a, number: "CN-R", date: "2026-03-04", amount: "40.00" }), /before 2026-03-05/);
+  books.creditNote(rest, { invoice: a, number: "CN-R", date: "2026-03-05", amount: "40.00" });
+  done();
+});
+
+test("a credit after payment is a claim on the supplier and holds the payment in place", () => {
+  const { books, invoice, credit, net, status, pay, done } = temp();
+  const a = invoice("A1");
+  pay(a, "full");
+  assert.throws(() => credit(a, "30.00", "2026-01-19"), /before 2026-01-20/);
+  const note = credit(a, "30.00");
+  assert.deepEqual(net(), { "1000": "-100.00", "1200": "30.00", "2000": "0.00", "6100": "70.00" });
+  assert.equal(status(a), "paid");
+  assert.throws(() => books.unmatch(a, "2026-02-05"), /reverse the credit note first/);
+  books.reverseCreditNote(note, "2026-02-05");
+  assert.throws(() => books.unmatch(a, "2026-02-04"), /before its credit note was reversed/);
+  books.unmatch(a, "2026-02-05");
+  assert.equal(net()["2000"], "-100.00");
+  done();
+});
+
+test("reports and the accountant pack follow the dates and carry the note's own evidence", () => {
+  const { books, invoice, credit, done } = temp();
+  const a = invoice("A1");
+  credit(a, "100.00", "2026-02-01", "CN-9");
+  assert.deepEqual(books.expenseReport("2026-01-01", "2026-01-31").ledger, [{ currency: "EUR", account: "6100 Software & cloud", total: "100.00" }]);
+  assert.deepEqual(books.expenseReport("2026-01-01", "2026-12-31").ledger, [{ currency: "EUR", account: "6100 Software & cloud", total: "0.00" }]);
+  assert.match(books.ledgerCsv("2026-02-01", "2026-02-01"), /"cn-9",?"?[0-9a-f]{64}|cn-9/i);
+  const unresolved = (to: string) => {
+    const pack = books.accountantPack("2026-01-01", to).toString("latin1");
+    return pack.includes(`invoice_without_payment","${a}`);
+  };
+  assert.equal(unresolved("2026-01-31"), true);
+  assert.equal(unresolved("2026-02-28"), false);
+  done();
+});
+
+test("the database refuses direct writes that the service would refuse", () => {
+  const { dir, books, invoice, credit, upload, done } = temp();
+  const a = invoice("A1");
+  credit(a, "30.00");
+  const spare = upload();
+  const db = new DatabaseSync(join(dir, "books.sqlite"));
+  db.exec("PRAGMA foreign_keys = ON");
+  const insert = (amount: number, relieves = "payables", vendor = "acme") => () =>
+    db.prepare("INSERT INTO credit_note VALUES ('dreamhuggers','x',?,?,?,'n2',?,?,'me','now')").run(spare, a, vendor, amount, relieves);
+  assert.throws(insert(7001), /exceed the invoice/);
+  assert.throws(insert(100, "supplier-credits"), /wrong account/);
+  assert.throws(insert(100, "payables", "other"), /vendor/);
+  assert.throws(() => db.exec("UPDATE credit_note SET amount = 1"), /immutable/);
+  assert.throws(() => db.exec("INSERT OR REPLACE INTO credit_note SELECT * FROM credit_note"), /already exists/);
+  db.close();
+  done();
+});
+
+test("the API records and reverses a credit note", async () => {
+  const { books, invoice, upload, net, done } = temp();
+  const a = invoice("A1"), note = upload();
+  const server = createApp(books, () => 1);
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const post = async (path: string, body: unknown) => (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`,
+    { method: "POST", headers: { "content-type": "application/json", "x-opendynamics": "1" }, body: JSON.stringify(body) })).status;
+  try {
+    assert.equal(await post(`/api/documents/${note}/credit-note`, { invoice: a, number: "CN-1", date: "2026-02-01", amount: 30 }), 400);
+    assert.equal(await post(`/api/documents/${note}/credit-note`, { invoice: a, number: "CN-1", date: "2026-02-01", amount: "30.00" }), 201);
+    assert.equal(net()["2000"], "-70.00");
+    assert.equal(await post(`/api/documents/${note}/credit-note/reverse`, { date: "2026-02-02" }), 201);
+    assert.equal(net()["2000"], "-100.00");
+  } finally { server.closeAllConnections(); server.close(); done(); }
+});
