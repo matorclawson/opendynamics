@@ -159,6 +159,7 @@ export class Books {
     return this.tx(() => {
       this.document(id);
       if (this.link(id)) throw new UserError("document is already posted", 409);
+      if (this.creditOf(id)) throw new UserError("document is a credit note", 409);
       const r = this.one<{ version: bigint; vendor_key: string; number_key: string; accounting_date: string; currency: string; amount: bigint; expense_account_id: string; counter_account_id: string }>(
         "SELECT * FROM expense_review WHERE company_id = ? AND document_id = ? ORDER BY version DESC LIMIT 1", this.company, id);
       if (!r || r.version !== reviewVersion) throw new UserError("review changed or missing; reload and confirm again", 409);
@@ -244,6 +245,7 @@ export class Books {
   creditNote(documentId: string, input: { invoice: string; number: string; date: string; amount: string }): { entryId: string } {
     const number = businessKey(input.number);
     if (!number || number.length > 200) throw new UserError("credit note number is required (max 200 characters)");
+    if (/[^ -~]/.test(number)) throw new UserError("credit note number may use only plain letters, digits and punctuation");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new UserError("date must be YYYY-MM-DD");
     return this.tx(() => {
       this.document(documentId);
@@ -251,10 +253,11 @@ export class Books {
       this.document(input.invoice);
       const k = this.link(input.invoice);
       if (!k || k.reversal) throw new UserError("the invoice is not posted, or is reversed", 409);
-      const v = this.one<{ vendor_key: string; currency: string; amount: bigint; accounting_date: string; expense_account_id: string }>(
-        `SELECT r.vendor_key, r.currency, r.amount, r.accounting_date, r.expense_account_id FROM expense_link l JOIN expense_review r
+      const v = this.one<{ vendor_key: string; currency: string; amount: bigint; accounting_date: string; expense_account_id: string; counter_account_id: string }>(
+        `SELECT r.vendor_key, r.currency, r.amount, r.accounting_date, r.expense_account_id, r.counter_account_id FROM expense_link l JOIN expense_review r
            ON r.company_id = l.company_id AND r.document_id = l.document_id AND r.version = l.review_version
          WHERE l.company_id = ? AND l.document_id = ?`, this.company, input.invoice)!;
+      if (v.counter_account_id !== "payables") throw new UserError("this invoice was not posted to accounts payable, so there is nothing to credit", 409);
       let amount: bigint;
       try { amount = parseAmount(input.amount, v.currency); } catch (e) { throw new UserError((e as Error).message); }
       if (amount <= 0n) throw new UserError("amount must be positive");

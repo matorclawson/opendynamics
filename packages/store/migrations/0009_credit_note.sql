@@ -13,7 +13,9 @@ CREATE TABLE credit_note (
   document_id TEXT NOT NULL,
   invoice_document_id TEXT NOT NULL,
   vendor_key TEXT NOT NULL,
-  number_key TEXT NOT NULL CHECK (length(number_key) BETWEEN 1 AND 200),
+  -- Printable ASCII in canonical form, so that the database compares numbers exactly as the service does.
+  number_key TEXT NOT NULL CHECK (length(number_key) BETWEEN 1 AND 200 AND number_key NOT GLOB '*[^ -~]*'
+    AND number_key = lower(number_key) AND number_key = trim(number_key) AND instr(number_key, '  ') = 0),
   amount INTEGER NOT NULL CHECK (amount > 0),
   relieves TEXT NOT NULL CHECK (relieves IN ('payables','supplier-credits')),
   decided_by TEXT NOT NULL CHECK (length(decided_by) BETWEEN 1 AND 128),
@@ -46,6 +48,10 @@ BEGIN
   WHERE NOT EXISTS (SELECT 1 FROM expense_link k WHERE k.company_id = NEW.company_id AND k.document_id = NEW.invoice_document_id
     AND k.vendor_key = NEW.vendor_key
     AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = k.company_id AND r.reverses_id = k.entry_id));
+  SELECT RAISE(ABORT, 'only an invoice that was posted to accounts payable can be credited')
+  WHERE NOT EXISTS (SELECT 1 FROM expense_link k JOIN expense_review v
+    ON v.company_id = k.company_id AND v.document_id = k.document_id AND v.version = k.review_version
+    WHERE k.company_id = NEW.company_id AND k.document_id = NEW.invoice_document_id AND v.counter_account_id = 'payables');
   SELECT RAISE(ABORT, 'credits would exceed the invoice')
   WHERE NEW.amount > (SELECT v.amount FROM expense_link k JOIN expense_review v
         ON v.company_id = k.company_id AND v.document_id = k.document_id AND v.version = k.review_version
@@ -187,3 +193,20 @@ BEGIN
               AND (n.document_id = o.document_id OR (n.vendor_key = o.vendor_key AND n.number_key = o.number_key)))
         OR EXISTS (SELECT 1 FROM expense_link k WHERE k.company_id = NEW.company_id AND k.entry_id = NEW.id AND k.document_id = o.document_id)));
 END;
+
+-- Every check above reads posted journals. A row whose journal is not posted yet (the deferred foreign key
+-- allows that inside a transaction) would be invisible to them, so only one such row may exist at a time:
+-- write it, post its journal, then write the next.
+CREATE VIEW unposted_evidence AS
+  SELECT company_id FROM expense_link x WHERE NOT EXISTS (SELECT 1 FROM journal_entry e WHERE e.company_id = x.company_id AND e.id = x.entry_id)
+  UNION ALL SELECT company_id FROM bank_match x WHERE NOT EXISTS (SELECT 1 FROM journal_entry e WHERE e.company_id = x.company_id AND e.id = x.entry_id)
+  UNION ALL SELECT company_id FROM credit_note x WHERE NOT EXISTS (SELECT 1 FROM journal_entry e WHERE e.company_id = x.company_id AND e.id = x.entry_id);
+CREATE TRIGGER expense_link_one_at_a_time BEFORE INSERT ON expense_link
+WHEN EXISTS (SELECT 1 FROM unposted_evidence WHERE company_id = NEW.company_id)
+BEGIN SELECT RAISE(ABORT, 'another invoice, payment or credit note has no posted journal yet'); END;
+CREATE TRIGGER bank_match_one_at_a_time BEFORE INSERT ON bank_match
+WHEN EXISTS (SELECT 1 FROM unposted_evidence WHERE company_id = NEW.company_id)
+BEGIN SELECT RAISE(ABORT, 'another invoice, payment or credit note has no posted journal yet'); END;
+CREATE TRIGGER credit_note_one_at_a_time BEFORE INSERT ON credit_note
+WHEN EXISTS (SELECT 1 FROM unposted_evidence WHERE company_id = NEW.company_id)
+BEGIN SELECT RAISE(ABORT, 'another invoice, payment or credit note has no posted journal yet'); END;

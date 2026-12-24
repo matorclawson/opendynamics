@@ -201,3 +201,64 @@ test("the same evidence or supplier number never counts twice on one day", () =>
   record(note, b, "2026-03-01");
   done();
 });
+
+/** A direct writer: one transaction, rows before their journal headers, as the deferred foreign keys allow. */
+function direct(dir: string) {
+  const db = new DatabaseSync(join(dir, "books.sqlite"));
+  db.exec("PRAGMA foreign_keys = ON; BEGIN");
+  const lines = (entry: string, debit: string, credit: string, cents: number) =>
+    db.exec(`INSERT INTO journal_line VALUES ('dreamhuggers','${entry}',1,'${debit}',${cents},0), ('dreamhuggers','${entry}',2,'${credit}',0,${cents})`);
+  return {
+    db,
+    credit(entry: string, document: string, invoice: string, relieves: string, number = "cn-1") {
+      lines(entry, relieves, "software", 3000);
+      db.exec(`INSERT INTO credit_note VALUES ('dreamhuggers','${entry}','${document}','${invoice}','acme','${number}',3000,'${relieves}','me','now')`);
+    },
+    payment(entry: string, invoice: string, row: string, cents: number) {
+      lines(entry, "payables", "bank", cents);
+      db.exec(`INSERT INTO bank_match SELECT 'dreamhuggers','${entry}','${invoice}','revolut-csv',upstream_id,currency,revision,'bank','me','now' FROM bank_transaction WHERE upstream_id = '${row}'`);
+    },
+    close() { db.exec("ROLLBACK"); db.close(); },
+  };
+}
+
+test("no row can be slipped in ahead of another one's journal", () => {
+  const { dir, invoice, upload, done } = temp();
+  const a = invoice("A1"), note = upload(), pending = /has no posted journal yet/;
+  let w = direct(dir); // a payment that would rely on a credit not yet dated
+  w.credit("c", note, a, "payables");
+  assert.throws(() => w.payment("p", a, "early", 7000), pending);
+  w.close();
+  w = direct(dir); // a claim dated before the payment it rests on
+  w.payment("p", a, "full", 10000);
+  assert.throws(() => w.credit("c", note, a, "supplier-credits"), pending);
+  w.close();
+  w = direct(dir); // a credit dated before an invoice whose header is still to come
+  const fresh = upload();
+  w.db.exec(`INSERT INTO journal_line VALUES ('dreamhuggers','i',1,'software',100,0), ('dreamhuggers','i',2,'payables',0,100);
+    INSERT INTO expense_extraction VALUES ('dreamhuggers','${fresh}',1,'{}','now');
+    INSERT INTO expense_review VALUES ('dreamhuggers','${fresh}',1,1,'me','now','acme','late','2026-01-10','EUR',100,'software','payables');
+    INSERT INTO expense_link VALUES ('dreamhuggers','${fresh}',1,'i','acme','late')`);
+  assert.throws(() => w.credit("c", note, fresh, "payables"), pending);
+  w.close();
+  done();
+});
+
+test("only a payable invoice can be credited, and numbers have one spelling", () => {
+  const { dir, books, invoice, upload, credit, net, done } = temp();
+  const paidDirectly = upload();
+  const raw = new DatabaseSync(join(dir, "books.sqlite"));
+  raw.exec(`INSERT INTO expense_extraction VALUES ('dreamhuggers','${paidDirectly}',1,'{"vendor":"Acme","number":"B1"}','now');
+    INSERT INTO expense_review VALUES ('dreamhuggers','${paidDirectly}',1,1,'me','now','acme','b1','2026-01-10','EUR',10000,'software','bank')`);
+  raw.close();
+  books.post(paidDirectly, 1n);
+  assert.throws(() => credit(paidDirectly, "30.00"), /nothing to credit/);
+  const a = invoice("A1");
+  assert.equal(net()["2000"], "-100.00");
+  const w = direct(dir), note = upload();
+  assert.throws(() => w.credit("c", note, paidDirectly, "payables"), /accounts payable/);
+  for (const number of ["CN-9", " cn-9", "cn  9", "cn-é"]) assert.throws(() => w.credit(`c${number}`, note, a, "payables", number), /CHECK constraint/, number);
+  w.close();
+  assert.throws(() => credit(a, "30.00", "2026-02-01", "NC-É"), /plain letters/);
+  done();
+});
