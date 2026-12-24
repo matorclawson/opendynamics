@@ -57,18 +57,22 @@ test("a document's journal shows both legs of its posting and of the reversal", 
   } finally { books.close(); rmSync(dir, { recursive: true }); }
 });
 
-test("refusing Back onto an entry this app did not make keeps every entry and the forward branch", () => {
-  const entries: { url: string; state: any }[] = [{ url: "/elsewhere", state: null }, { url: "/inbox/a", state: { i: 0 } }, { url: "/bank", state: { i: 1 } }];
-  let at = 1;
-  const location = { get pathname() { return entries[at]!.url; }, search: "" };
-  const history = {
-    get state() { return entries[at]!.state; },
-    replaceState(state: any, _: string, url: string) { entries[at] = { url, state }; },
-    pushState(state: any, _: string, url: string) { entries.splice(++at, entries.length, { url, state }); },
-    go(delta: number) { at += delta; },
-  };
-  const router = createRouter({ history, location, hasDraft: () => true, isBusy: () => false, confirmDiscard: () => false, discard: () => assert.fail("kept"), render: () => {} });
-  at = 0;
-  router.popstate(null);
-  assert.deepEqual(entries.map((e) => e.url), ["/inbox/a", "/inbox/a", "/bank"]);
+test("refusing to go back past entries this app did not stamp rewrites none of them", () => {
+  for (const back of [1, 2]) {
+    const entries: { url: string; state: any }[] = [{ url: "/reports", state: null }, { url: "/elsewhere", state: null }, { url: "/inbox/a", state: { i: 0 } }, { url: "/bank", state: { i: 1 } }];
+    const before = structuredClone(entries);
+    let at = 2;
+    const location = { get pathname() { return entries[at]!.url; }, search: "" };
+    let router: ReturnType<typeof createRouter>;
+    const history = {
+      get state() { return entries[at]!.state; },
+      replaceState(state: any, _: string, url: string) { entries[at] = { url, state }; },
+      pushState: () => assert.fail("a push would drop the forward entries"),
+      go(delta: number) { at += delta; router.popstate(entries[at]!.state); },
+    };
+    router = createRouter({ history, location, hasDraft: () => true, isBusy: () => false, confirmDiscard: () => false, discard: () => assert.fail("kept"), render: () => {} });
+    history.go(-back);
+    assert.equal(at, 2, `after ${back}`);
+    assert.deepEqual(entries, before);
+  }
 });

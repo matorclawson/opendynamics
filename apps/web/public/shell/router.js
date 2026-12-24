@@ -1,7 +1,8 @@
 // History API navigation with one guard for every in-app exit. Entries carry their position (`i`), so a
 // refused Back or Forward is undone by moving by the same distance, without adding or losing entries.
-// An entry without a position was not made here, so the distance is unknown. It is taken to be the previous
-// one and, if the move is refused, is rewritten to the current page: its old address is lost, nothing else.
+// An entry without a position was not stamped here. If its address is the current one (a #fragment) it is a
+// new entry ahead; otherwise it lies behind, at an unknown distance, and a refused move steps forward one
+// entry at a time until it is back. Nothing is rewritten unless the operator goes there.
 export function createRouter({ history, location, hasDraft, isBusy, confirmDiscard, discard, render }) {
   let index = history.state?.i ?? 0, returning = false;
   let here = location.pathname + location.search;
@@ -30,22 +31,25 @@ export function createRouter({ history, location, hasDraft, isBusy, confirmDisca
       history.pushState({ i: ++index }, "", here);
     },
     popstate(state) {
-      if (returning) { returning = false; return; }
+      if (returning) {
+        if (state?.i === index) returning = false;
+        else history.go(state?.i === undefined ? 1 : index - state.i); // still on the way back
+        return;
+      }
       const url = location.pathname + location.search;
-      let to = state?.i;
-      const unknown = to === undefined;
-      if (unknown) { to = index - 1; history.replaceState({ i: to }, "", url); }
+      const unknown = state?.i === undefined;
+      const to = unknown ? index + (url === here ? 1 : -1) : state.i;
       const busy = isBusy();
       if (busy || leaves(url)) {
         if (busy || !confirmDiscard()) {
-          if (unknown) history.replaceState({ i: (index = to) }, "", here);
-          else if (to === index) history.replaceState({ i: index }, "", here); // go(0) would reload
+          if (to === index) history.replaceState({ i: index }, "", here); // go(0) would reload
           else { returning = true; history.go(index - to); }
           return;
         }
         discard();
       }
       index = to;
+      if (unknown) history.replaceState({ i: index }, "", url);
       arrive(url);
     },
   };
