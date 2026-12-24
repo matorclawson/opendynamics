@@ -96,6 +96,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/documents") return reply(200, books.documents());
         if (path === "/api/trial-balance") return reply(200, books.trialBalance());
         if (path === "/api/bank") return reply(200, books.bankTransactions());
+        if (path === "/api/opening-balances") return reply(200, books.openingBalances());
         const c = /^\/api\/documents\/([0-9a-f-]{36})\/payment-candidates$/.exec(path);
         if (c) return reply(200, books.paymentCandidates(c[1]!));
         if (path === "/api/reports/expenses") return reply(200, books.expenseReport(...range()));
@@ -115,6 +116,19 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           throw new UserError("cross-site request refused", 403);
         if (path === "/api/documents") return reply(201, books.addDocument(await body(req, 8 * 1024 * 1024)));
         if (path === "/api/bank/import") return reply(201, books.importRevolut(await body(req, 5 * 1024 * 1024)));
+        if (path === "/api/opening-balances") {
+          const o = await json(req, ["date", "currency", "balances"]);
+          const balances = o["balances"];
+          if (typeof o["date"] !== "string" || typeof o["currency"] !== "string" || typeof balances !== "object" || balances === null ||
+              Array.isArray(balances) || !Object.values(balances).every((v) => typeof v === "string"))
+            throw new UserError("date and currency must be strings and balances an object of account to amount strings");
+          return reply(201, books.setOpeningBalances({ date: o["date"], currency: o["currency"], balances: balances as Record<string, string> }));
+        }
+        if (path === "/api/opening-balances/reverse") {
+          const { currency } = await json(req, ["currency"]);
+          if (typeof currency !== "string") throw new UserError("currency must be a string");
+          return reply(201, books.reverseOpeningBalances(currency));
+        }
         if (path === "/api/bank/category") {
           const o = await json(req, ["id", "currency", "revision", "account"]);
           if (typeof o["id"] !== "string" || typeof o["currency"] !== "string" || typeof o["account"] !== "string" || typeof o["revision"] !== "bigint")
