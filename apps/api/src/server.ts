@@ -165,6 +165,18 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           const c = books.content(s[1]!);
           return reply(200, { verified: false, proposal: await propose(runner, c.bytes, c.mediaType) });
         }
+        const credit = /^\/api\/documents\/([0-9a-f-]{36})\/credit-note(\/reverse)?$/.exec(path);
+        if (credit) {
+          if (credit[2]) {
+            const { date } = await json(req, ["date"]);
+            if (typeof date !== "string") throw new UserError("date must be a string");
+            return reply(201, books.reverseCreditNote(credit[1]!, date));
+          }
+          const keys = ["invoice", "number", "date", "amount"] as const;
+          const o = await json(req, keys);
+          if (!keys.every((k) => typeof o[k] === "string")) throw new UserError("invoice, number, date and amount must be strings");
+          return reply(201, books.creditNote(credit[1]!, o as { invoice: string; number: string; date: string; amount: string }));
+        }
         const m = /^\/api\/documents\/([0-9a-f-]{36})\/(review|post|reverse|match|unmatch)$/.exec(path);
         if (m) {
           const id = m[1]!;
