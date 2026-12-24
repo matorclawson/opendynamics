@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -54,7 +54,7 @@ test("damaged, incomplete or forged backups are refused and restore writes nothi
   assert.throws(() => backup(join(root, "nothing"), join(root, "e")), /no books/);
   const cli = fileURLToPath(new URL("../src/backup-cli.ts", import.meta.url));
   const out = execFileSync(process.execPath, [cli, "backup", join(root, "cli")], { env: { ...process.env, OPENDYNAMICS_DATA: data } }).toString();
-  assert.match(out, /Verified/);
+  assert.match(out, /Backed up and verified/);
   rmSync(root, { recursive: true });
 });
 
@@ -99,5 +99,24 @@ test("copies are owner-only, a failed backup leaves a reusable target, and a bus
   restore(target, back);
   assert.deepEqual([mode(back), mode(join(back, "books.sqlite")), mode(join(back, "objects", sha))], [0o700, 0o600, 0o600]);
   assert.ok(id);
+  rmSync(root, { recursive: true });
+});
+
+test("a backup that fails verification reports no success and leaves a reusable target", () => {
+  const root = mkdtempSync(join(tmpdir(), "odbk-"));
+  const data = join(root, "data"), target = join(root, "backup");
+  new Books(data).close();
+  const alter = (sql: string) => { const db = new DatabaseSync(join(data, "books.sqlite")); db.exec(sql); db.close(); };
+  const cli = fileURLToPath(new URL("../src/backup-cli.ts", import.meta.url));
+  const run = () => spawnSync(process.execPath, [cli, "backup", target], { env: { ...process.env, OPENDYNAMICS_DATA: data }, encoding: "utf8" });
+  alter("CREATE TABLE drift (x)");
+  const failed = run();
+  assert.equal(failed.status, 1);
+  assert.doesNotMatch(failed.stdout, /Backed up/);
+  assert.deepEqual(readdirSync(target), []);
+  alter("DROP TABLE drift");
+  const retried = run();
+  assert.equal(retried.status, 0, retried.stderr);
+  assert.match(retried.stdout, /Backed up and verified/);
   rmSync(root, { recursive: true });
 });

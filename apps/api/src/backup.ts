@@ -62,6 +62,7 @@ export function backup(dataDir: string, destination: string): Manifest {
     writeFileSync(join(destination, MANIFEST), JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600, flush: true });
     sync(join(destination, "objects"));
     sync(destination);
+    verify(destination); // inside filling: a backup that fails verification is not left behind
     return manifest;
   });
 }
