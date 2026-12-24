@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,5 +55,49 @@ test("damaged, incomplete or forged backups are refused and restore writes nothi
   const cli = fileURLToPath(new URL("../src/backup-cli.ts", import.meta.url));
   const out = execFileSync(process.execPath, [cli, "backup", join(root, "cli")], { env: { ...process.env, OPENDYNAMICS_DATA: data } }).toString();
   assert.match(out, /Verified/);
+  rmSync(root, { recursive: true });
+});
+
+test("empty, foreign or malformed backups are refused", () => {
+  const root = mkdtempSync(join(tmpdir(), "odbk-"));
+  const fake = (name: string, database: Buffer, manifest?: string) => {
+    const d = join(root, name);
+    mkdirSync(join(d, "objects"), { recursive: true });
+    writeFileSync(join(d, "books.sqlite"), database);
+    writeFileSync(join(d, "manifest.json"), manifest ?? JSON.stringify({ database: createHash("sha256").update(database).digest("hex"), originals: [] }));
+    return d;
+  };
+  assert.throws(() => verify(fake("empty", Buffer.alloc(0))), /not an OpenDynamics ledger/);
+  assert.throws(() => restore(join(root, "empty"), join(root, "out")), /not an OpenDynamics ledger/);
+  const other = join(root, "other.sqlite");
+  const db = new DatabaseSync(other); db.exec("CREATE TABLE t (x)"); db.close();
+  assert.throws(() => verify(fake("foreign", readFileSync(other))), /not an OpenDynamics ledger/);
+  for (const bad of ["null", "{}", "[]", '{"database":1,"originals":[]}']) assert.throws(() => verify(fake(`m${bad.length}`, Buffer.alloc(0), bad)), /malformed/, bad);
+  rmSync(root, { recursive: true });
+});
+
+test("copies are owner-only, a failed backup leaves a reusable target, and a busy writer is waited for", async () => {
+  const root = mkdtempSync(join(tmpdir(), "odbk-"));
+  const data = join(root, "data"), target = join(root, "open");
+  const books = new Books(data);
+  const { id } = books.addDocument(Buffer.from("%PDF-1.4\n% y\n"));
+  books.close();
+  const sha = readdirSync(join(data, "objects"))[0]!;
+  const original = readFileSync(join(data, "objects", sha));
+  mkdirSync(target); chmodSync(target, 0o755);
+  writeFileSync(join(data, "objects", sha), "damaged");
+  assert.throws(() => backup(data, target), /recorded hash/);
+  assert.deepEqual(readdirSync(target), []);
+  writeFileSync(join(data, "objects", sha), original);
+  // another process holds the write lock briefly
+  const writer = spawn(process.execPath, ["-e", `const{DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(process.argv[1]);d.exec("BEGIN EXCLUSIVE");console.log("locked");setTimeout(()=>d.exec("COMMIT"),600)`, join(data, "books.sqlite")]);
+  await new Promise((ok) => writer.stdout.once("data", ok));
+  backup(data, target);
+  const mode = (p: string) => statSync(p).mode & 0o777;
+  assert.deepEqual([mode(target), mode(join(target, "books.sqlite")), mode(join(target, "objects", sha)), mode(join(target, "manifest.json"))], [0o700, 0o600, 0o600, 0o600]);
+  const back = join(root, "back");
+  restore(target, back);
+  assert.deepEqual([mode(back), mode(join(back, "books.sqlite")), mode(join(back, "objects", sha))], [0o700, 0o600, 0o600]);
+  assert.ok(id);
   rmSync(root, { recursive: true });
 });

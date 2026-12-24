@@ -12,7 +12,7 @@ export function openDatabase(path: string): DatabaseSync {
   return db;
 }
 
-const APPLICATION_ID = 0x4f445943; // "ODYC"
+export const APPLICATION_ID = 0x4f445943; // "ODYC"
 // Metadata table DDL is defined once here and is part of the verified schema fingerprint.
 const META_DDL = "CREATE TABLE schema_migration (seq INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, sha256 TEXT NOT NULL) STRICT";
 
