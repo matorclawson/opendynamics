@@ -153,3 +153,16 @@ test("editing the period withdraws the totals and downloads of the previous one"
   await upload("b"); // a reload must not bring the old period back
   assert.equal($("pack").hidden, true);
 }));
+
+test("a report that arrives after the period was edited is not shown", () => withUi(async ({ $ }) => {
+  const answer = globalThis.fetch;
+  let release = () => {};
+  const held = new Promise<void>((ok) => { release = ok; });
+  globalThis.fetch = async (...args) => { const res = await answer(...args); await held; return res; };
+  const pending = $("range").onsubmit();
+  $("range").oninput(); // the page is inert while waiting, so only code can do this today
+  release();
+  await pending;
+  assert.equal($("export").hidden, true);
+  assert.equal($("pack").hidden, true);
+}));

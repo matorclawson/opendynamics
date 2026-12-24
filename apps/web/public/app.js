@@ -143,7 +143,9 @@ async function refreshBank() {
 }
 
 // Totals and download links belong to one period; nothing stays on screen once that may have changed.
+let reportRequest = 0; // a response is shown only if nothing has changed since it was asked for
 function clearReport() {
+  reportRequest++;
   shownRange = null;
   $("report").replaceChildren();
   $("export").hidden = $("pack").hidden = true;
@@ -151,7 +153,9 @@ function clearReport() {
 
 async function report(q) {
   clearReport(); // a failed request must not leave old totals looking current
+  const asked = reportRequest;
   const r = await api(`/api/reports/expenses?${q}`);
+  if (asked !== reportRequest) return;
   const rows = [...r.ledger.map((x) => ["Ledger", x]), ...r.bankOutflows.map((x) => ["Bank outflow", x])];
   $("report").replaceChildren(...rows.map(([source, x]) => {
     const tr = document.createElement("tr");
