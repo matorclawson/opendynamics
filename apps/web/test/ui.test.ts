@@ -593,3 +593,21 @@ test("one refused category in a batch leaves every row unchanged", () => withUi(
   assert.throws(() => books.categorizeAll([{ id: "x", currency: "SGD", revision: 1n, account: "travel" }, { id: "y", currency: "SGD", revision: 1n, account: "no-such" }]));
   assert.deepEqual(books.bankTransactions().map((t) => t.category), [null, null]);
 }));
+
+test("the advance action prefills a supplier only when the bank line names exactly one", () => withUi(async ({ $, books, click, upload, type, save }) => {
+  for (const [tag, vendor] of [["a", "Acme"], ["b", "Acme Cloud"], ["c", "Globex"]] as const) {
+    await upload(tag); type({ ...invoice, vendor, number: tag }); await save();
+  }
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
+    + ["Transfer to Acme Cloud", "Transfer to GLOBEX", "Deposit"].map((d, n) => `p${n},2026-01-05,COMPLETED,${d},-10.00,0.00,SGD\n`).join(""))];
+  await $("csv").onchange();
+  const offered = (description: string) => {
+    const tr = $("bank").children.find((r) => r.textContent.includes(description))!;
+    tr.find((e) => e.tagName === "BUTTON" && e.textContent === "Paid in advance")!.onclick();
+    return tr.find((e) => e.tagName === "INPUT")!.value;
+  };
+  assert.equal(offered("Transfer to Acme Cloud"), "");
+  assert.equal(offered("Transfer to GLOBEX"), "Globex");
+  assert.equal(offered("Deposit"), "");
+}));

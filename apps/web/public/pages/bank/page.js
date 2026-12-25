@@ -34,8 +34,14 @@ export function createBank({ state, guard, refresh }) {
   }
 
   const advancing = new Map(); // bank row -> supplier being typed for "Paid in advance"
-  // The supplier is usually named in the bank line itself.
-  const namedIn = (text) => state.docs.flatMap((d) => (d.review ? [d.review.vendor] : [])).find((v) => text.toLowerCase().includes(v.toLowerCase())) ?? "";
+  // The supplier is usually named in the bank line itself. Offer it only when one supplier fits:
+  // with "Acme" and "Acme Cloud" both in the line, picking either would be a guess.
+  const fold = (s) => s.normalize("NFKC").replace(/\s+/g, " ").trim().toUpperCase().toLowerCase(); // as the ledger matches names
+  function namedIn(text) {
+    const line = fold(text);
+    const hits = new Map(state.docs.flatMap((d) => (d.review && line.includes(fold(d.review.vendor)) ? [[fold(d.review.vendor), d.review.vendor]] : [])));
+    return hits.size === 1 ? [...hits.values()][0] : "";
+  }
 
   function advanceControls(t, key) {
     const box = el("span", "", "advance");
