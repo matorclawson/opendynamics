@@ -1,5 +1,5 @@
 // Imported bank rows and their expense categories.
-import { $, api, distinct, el, paged, postJson, row, say } from "../../shell/dom.js";
+import { $, api, el, grouped, paged, postJson, row, say } from "../../shell/dom.js";
 
 export function createBank({ state, guard, refresh }) {
   // Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
@@ -7,16 +7,73 @@ export function createBank({ state, guard, refresh }) {
   let wanted = null; // the row a search result asked for
   const lines = paged($("bank-more"), (count) => {
     $("bank").replaceChildren(...state.bank.slice(0, count).map((t) => {
-      const tr = row(el("td", t.date ?? "", "mono"), el("td", t.description), el("td", t.state, "mono"), el("td", `${t.currency} ${t.amount}`, "num"), el("td", t.fee, "num"), categoryCell(t));
+      const what = el("td", t.description);
+      // Said only when it is not the usual case.
+      if (t.state !== "COMPLETED") what.append(el("span", t.state, "zeo-stamp warn"));
+      if (t.fee !== "0.00") what.append(el("small", ` fee ${grouped(t.fee)}`));
+      const tr = row(el("td", t.date ?? "", "mono"), what, el("td", `${t.currency} ${grouped(t.amount)}`, "num"), categoryCell(t));
       if (`${t.currency} ${t.id}` === wanted) tr.setAttribute("aria-current", "true");
       return tr;
     }));
+    suggested = state.bank.slice(0, count).filter((t) => !t.category && t.suggestion);
+    $("confirm-all").hidden = suggested.length < 2;
+    $("confirm-all").textContent = `Confirm ${suggested.length} suggestions`;
   });
   function draw() {
     const at = state.bank.findIndex((t) => `${t.currency} ${t.id}` === wanted);
     lines.render(state.bank.length, at + 1);
     return $("bank").children[at];
   }
+
+  const advancing = new Map(); // bank row -> supplier being typed for "Paid in advance"
+  // The supplier is usually named in the bank line itself.
+  const namedIn = (text) => state.docs.flatMap((d) => (d.review ? [d.review.vendor] : [])).find((v) => text.toLowerCase().includes(v.toLowerCase())) ?? "";
+
+  function advanceControls(t, key) {
+    const box = el("span", "", "advance");
+    const show = () => {
+      if (!advancing.has(key)) {
+        const start = el("button", "Paid in advance");
+        start.type = "button";
+        start.onclick = () => { say(""); advancing.set(key, namedIn(t.description)); show(); };
+        return box.replaceChildren(start);
+      }
+      const vendor = Object.assign(document.createElement("input"), { value: advancing.get(key) });
+      vendor.setAttribute("list", "suppliers");
+      vendor.setAttribute("aria-label", `Supplier paid in advance: ${t.description}`);
+      vendor.oninput = () => { say(""); advancing.set(key, vendor.value); };
+      const record = el("button", "Record advance", "primary");
+      record.type = "button";
+      record.onclick = guard(async () => {
+        if (!vendor.value.trim()) throw new Error("Name the supplier who was paid.");
+        if (!confirm(`Record ${t.currency} ${t.amount} of ${t.date} as paid in advance to ${vendor.value}?`)) return;
+        await postJson("/api/advances", { bankId: t.id, currency: t.currency, revision: t.revision, vendor: vendor.value });
+        advancing.delete(key);
+        say("Advance recorded.");
+        await refresh();
+      });
+      vendor.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); record.onclick(); } };
+      const cancel = el("button", "Cancel");
+      cancel.type = "button";
+      cancel.onclick = () => { advancing.delete(key); show(); };
+      box.replaceChildren(vendor, record, cancel);
+    };
+    show();
+    return box;
+  }
+
+  // One confirmation for every suggestion on screen, instead of one per row.
+  let suggested = [];
+  $("confirm-all").onclick = guard(async () => {
+    if (!confirm(`Confirm the ${suggested.length} suggested categories shown?`)) return;
+    for (const t of suggested) {
+      const key = `${t.currency} ${t.id}`;
+      await postJson("/api/bank/category", { id: t.id, currency: t.currency, revision: t.revision, account: unconfirmed.get(key) ?? t.suggestion });
+      unconfirmed.delete(key);
+    }
+    say(`Confirmed ${suggested.length} categories.`);
+    await refresh();
+  }, { reloadOnError: true });
 
   function categoryCell(t) {
     const td = document.createElement("td"), select = document.createElement("select"), save = el("button", "Confirm");
@@ -25,7 +82,8 @@ export function createBank({ state, guard, refresh }) {
     // A choice made but not confirmed outlives a reload of the list.
     select.value = unconfirmed.get(key) ?? offered;
     select.setAttribute("aria-label", `Category for ${t.description}`);
-    const sync = () => { save.disabled = !select.value || select.value === t.category; };
+    // Nothing to confirm, no button.
+    const sync = () => { save.hidden = save.disabled = !select.value || select.value === t.category; };
     select.onchange = () => {
       say("");
       if (select.value === offered) unconfirmed.delete(key); else unconfirmed.set(key, select.value);
@@ -38,6 +96,8 @@ export function createBank({ state, guard, refresh }) {
       await refresh();
     });
     td.append(select, save, el("small", t.changed ? " changed: confirm again" : t.category ? "" : t.suggestion ? " suggested" : ""));
+    if (t.usedAs) td.append(el("span", t.usedAs, "zeo-stamp ok"));
+    if (t.canRecordAdvance) td.append(advanceControls(t, key));
     return td;
   }
 
@@ -50,18 +110,6 @@ export function createBank({ state, guard, refresh }) {
     await refresh();
   });
 
-  $("advance-form").oninput = () => say("");
-  $("advance-form").onsubmit = guard(async () => {
-    const { row: chosen, vendor } = $("advance-form").elements;
-    const t = state.bank.find((x) => `${x.currency} ${x.id}` === chosen.value);
-    if (!t) throw new Error("Choose the payment that was made in advance.");
-    if (!confirm(`Record ${t.currency} ${t.amount} of ${t.date} as paid in advance to ${vendor.value}?`)) return;
-    await postJson("/api/advances", { bankId: t.id, currency: t.currency, revision: t.revision, vendor: vendor.value });
-    $("advance-form").reset();
-    say("Advance recorded.");
-    await refresh();
-  });
-
   const reversalDates = new Map(); // advance id -> its reversal date input, kept across reloads once typed in
 
   function advanceRow(a, typed) {
@@ -71,7 +119,6 @@ export function createBank({ state, guard, refresh }) {
     if (typed !== undefined) date.value = typed;
     const undo = el("button", "Reverse");
     undo.type = "button";
-    undo.disabled = a.applications.length > 0;
     undo.onclick = guard(async () => {
       if (!confirm(`Reverse the advance of ${a.currency} ${a.amount} to ${a.vendor} (${a.description}), dated ${date.value}?`)) return;
       await postJson(`/api/advances/${a.id}/reverse`, { date: date.value });
@@ -79,8 +126,14 @@ export function createBank({ state, guard, refresh }) {
       await refresh();
     });
     const cell = document.createElement("td");
-    cell.append(date, undo, el("small", a.applications.length ? " applied: reverse that on the invoice first" : ""));
-    return row(el("td", a.date, "mono"), supplierCell(a), el("td", `${a.currency} ${a.amount}`, "num"), el("td", a.remaining, "num"), cell);
+    if (a.applications.length) cell.append(el("small", "applied: reverse that on the invoice first"));
+    else {
+      const fold = el("details", "", "undo"), controls = el("div", "", "actions");
+      controls.append(date, undo);
+      fold.append(el("summary", "Undo"), controls);
+      cell.append(fold);
+    }
+    return row(el("td", a.date, "mono"), supplierCell(a), el("td", `${a.currency} ${grouped(a.amount)}`, "num"), el("td", grouped(a.remaining), "num"), cell);
   }
 
   function supplierCell(a) {
@@ -98,13 +151,6 @@ export function createBank({ state, guard, refresh }) {
   function advances() {
     held.render(state.advances.length);
     $("advances-empty").hidden = state.advances.length > 0;
-    const select = $("advance-form").elements.row, chosen = select.value;
-    const free = state.bank.filter((t) => t.canRecordAdvance);
-    const names = distinct(free, (t) => `${t.date} · ${t.currency} ${t.amount} · ${t.description}`, (t) => t.id);
-    select.replaceChildren(new Option("— choose —", ""), ...free.map((t, i) => new Option(names[i], `${t.currency} ${t.id}`)));
-    select.value = free.some((t) => `${t.currency} ${t.id}` === chosen) ? chosen : "";
-    const vendors = [...new Set(state.docs.flatMap((d) => (d.review ? [d.review.vendor] : [])))];
-    $("suppliers").replaceChildren(...vendors.map((n) => new Option(n, n)));
   }
 
   return {

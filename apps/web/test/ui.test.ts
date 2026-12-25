@@ -122,20 +122,25 @@ async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } 
 }
 interface Ui { nav: ReturnType<typeof browser>; click(href: string): boolean; key(k: string, more?: object): void; unload(): boolean; $: (id: string) => El; books: Books; confirms: { answer: boolean; asked: number }; upload(tag: string): Promise<void>; type(v: Record<string, string>): void; save(): Promise<void> }
 
+/** "Paid in advance" on a bank row: name the supplier, record. */
+async function payInAdvance($: (id: string) => El, rowIndex: number, vendor: string) {
+  const tr = () => $("bank").children[rowIndex]!;
+  const button = (text: string) => tr().find((e) => e.tagName === "BUTTON" && e.textContent === text)!;
+  button("Paid in advance").onclick();
+  const input = tr().find((e) => e.tagName === "INPUT")!;
+  input.value = vendor; input.oninput();
+  await button("Record advance").onclick();
+}
+
 const invoice = { vendor: "Acme Cloud", number: "INV-1", date: "2026-01-31", amount: "120.50", expenseAccount: "software" };
 
-test("post stays locked until the edit on screen is saved, and posting needs confirmation", () => withUi(async ({ $, books, confirms, upload, type, save }) => {
+test("posting saves what is on screen first, and needs confirmation", () => withUi(async ({ $, books, confirms, upload, type }) => {
   await upload("a");
-  assert.equal($("post").disabled, true);
   type(invoice);
-  await save();
-  assert.equal($("post").disabled, false);
-  type({ amount: "99.00" });
-  assert.equal($("post").disabled, true);
-  await save();
   confirms.answer = false;
   await $("post").onclick();
-  assert.equal(books.documents()[0]!.status, "reviewed");
+  assert.equal(books.documents()[0]!.status, "reviewed"); // saved, not posted
+  type({ amount: "99.00" });
   confirms.answer = true;
   await $("post").onclick();
   assert.equal(books.documents()[0]!.status, "posted");
@@ -406,11 +411,10 @@ test("an advance is recorded from the bank, applied on the invoice and undone ag
   click("/bank");
   $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\ndep,2026-01-05,COMPLETED,Deposit,-60.00,0.00,SGD\n")];
   await $("csv").onchange();
-  const fields = $("advance-form").elements;
-  fields.row.value = fields.row.children[1]!.value; fields.vendor.value = "  acme CLOUD ";
-  await $("advance-form").onsubmit();
+  const offered = () => $("bank").children.map((tr) => Boolean(tr.find((e) => e.tagName === "BUTTON" && e.textContent === "Paid in advance")));
+  await payInAdvance($, 0, "  acme CLOUD ");
   assert.match($("advances").textContent, /acme cloud.*SGD 60\.00/);
-  assert.equal(fields.row.children.length, 1); // the row is used
+  assert.deepEqual(offered(), [false]); // the row is used
   click(posted);
   const panel = $("advance-panel");
   const amount = panel.find((e) => e.tagName === "INPUT" && !e.type)!;
@@ -428,7 +432,7 @@ test("an advance is recorded from the bank, applied on the invoice and undone ag
   click("/bank");
   await $("advances").find((e) => e.tagName === "BUTTON" && e.textContent === "Reverse")!.onclick();
   assert.deepEqual(books.advances(), []);
-  assert.equal(fields.row.children[1]!.value, "SGD dep"); // a same-day correction releases the row
+  assert.deepEqual(offered(), [true]); // a same-day correction releases the row
 }));
 
 test("advances: the ledger's supplier matching, distinct choices, and nothing typed is replaced", () => withUi(async ({ $, books, upload, type, save, click, nav, unload }) => {
@@ -444,12 +448,7 @@ test("advances: the ledger's supplier matching, distinct choices, and nothing ty
   const posted = nav.url();
   click("/bank");
   await csv("first", "second");
-  const fields = $("advance-form").elements;
-  assert.notEqual(fields.row.children[1]!.textContent, fields.row.children[2]!.textContent);
-  for (const n of [1, 1]) {
-    fields.row.value = fields.row.children[n]!.value; fields.vendor.value = "Straße GmbH";
-    await $("advance-form").onsubmit();
-  }
+  for (const n of [0, 1]) await payInAdvance($, n, "Straße GmbH");
   click(posted);
   const panel = $("advance-panel");
   const select = () => panel.find((e) => e.tagName === "SELECT")!, amount = () => panel.find((e) => e.tagName === "INPUT" && !e.type)!;
@@ -489,11 +488,7 @@ test("a typed amount that matches one advance's suggestion survives the next cho
   $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
     + [60, 40, 30].map((n) => `a${n},2026-01-05,COMPLETED,Deposit ${n},-${n}.00,0.00,SGD\n`).join(""))];
   await $("csv").onchange();
-  const fields = $("advance-form").elements;
-  for (let i = 0; i < 3; i++) {
-    fields.row.value = fields.row.children[1]!.value; fields.vendor.value = invoice.vendor;
-    await $("advance-form").onsubmit();
-  }
+  for (let i = 0; i < 3; i++) await payInAdvance($, i, invoice.vendor);
   click(posted);
   const panel = $("advance-panel");
   const select = panel.find((e) => e.tagName === "SELECT")!, amount = panel.find((e) => e.tagName === "INPUT" && !e.type)!;
@@ -509,17 +504,14 @@ test("a later advance reversal does not make its bank row eligible again", () =>
   click("/bank");
   $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\ndep,2026-01-05,COMPLETED,Deposit,-60.00,0.00,SGD\n")];
   await $("csv").onchange();
-  const fields = $("advance-form").elements;
-  fields.row.value = fields.row.children[1]!.value;
-  fields.vendor.value = "ACME";
-  await $("advance-form").onsubmit();
+  await payInAdvance($, 0, "ACME");
   const date = $("advances").find(e => e.tagName === "INPUT")!;
   date.value = "2026-02-01";
   await $("advances").find(e => e.tagName === "BUTTON" && e.textContent === "Reverse")!.onclick();
   assert.deepEqual(books.advances(), []);
   assert.equal(books.bankTransactions()[0]!.usedAs, null);
   assert.equal(books.bankTransactions()[0]!.canRecordAdvance, false);
-  assert.equal(fields.row.children.length, 1);
+  assert.equal($("bank").children[0]!.find((e) => e.textContent === "Paid in advance" && e.tagName === "BUTTON"), undefined);
 }));
 
 test("long lists are drawn a page at a time; J, K and a search result reach any row", () => withUi(async ({ $, books, nav, key, click }) => {
@@ -556,4 +548,31 @@ test("long lists are drawn a page at a time; J, K and a search result reach any 
   $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\nnew,2026-01-01,COMPLETED,Old,-1.00,0.00,SGD\n")];
   await $("csv").onchange();
   assert.equal(picked().value, "travel");
+}));
+
+test("little is typed twice: supplier defaults, category memory, one confirm for all suggestions", () => withUi(async ({ $, books, upload, type, click }) => {
+  await upload("a");
+  type({ ...invoice, currency: "EUR", expenseAccount: "travel" });
+  await $("post").onclick();
+  await upload("b");
+  const form = $("form").elements;
+  form.vendor.value = "  acme cloud "; form.vendor.onchange();
+  assert.equal(form.currency.value, "EUR");
+  assert.equal(form.expenseAccount.value, "travel");
+
+  click("/bank");
+  const csv = async (...ids: string[]) => {
+    $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n" + ids.map((id) => `${id},2026-02-0${id.slice(1)},COMPLETED,Corner shop,-1.00,0.00,SGD\n`).join(""))];
+    await $("csv").onchange();
+  };
+  await csv("t1");
+  const select = (n: number) => $("bank").children[n]!.find((e) => e.tagName === "SELECT")!;
+  select(0).value = "office"; select(0).onchange();
+  await $("bank").children[0]!.find((e) => e.tagName === "BUTTON" && e.textContent === "Confirm")!.onclick();
+  await csv("t2", "t3"); // the same wording again
+  assert.equal(select(0).value, "office");
+  assert.equal($("confirm-all").textContent, "Confirm 2 suggestions");
+  await $("confirm-all").onclick();
+  assert.deepEqual(books.bankTransactions().map((t) => t.category), ["office", "office", "office"]);
+  assert.equal($("confirm-all").hidden, true);
 }));

@@ -656,7 +656,10 @@ export class Books {
   }
 
   bankTransactions() {
-    return this.latestBank().map((t) => {
+    const rows = this.latestBank(), byText = new Map<string, string>();
+    // The category last confirmed for the same bank wording is the suggestion for the next one.
+    for (const t of rows) if (t.category && !byText.has(businessKey(t.description))) byText.set(businessKey(t.description), t.category);
+    return rows.map((t) => {
       const usedAs = this.advanceOfRow(t.upstream_id, t.currency) ? "advance" : this.activeMatchOfRow(t.upstream_id, t.currency) ? "payment" : null;
       const canRecordAdvance = usedAs === null && t.state === "COMPLETED" && t.amount < 0n && t.fee === 0n
         && t.booked_date !== null
@@ -665,7 +668,7 @@ export class Books {
       return {
         usedAs, canRecordAdvance,
         id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
-        fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? suggestCategory(t.description),
+        fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? byText.get(businessKey(t.description)) ?? suggestCategory(t.description),
         revision: Number(t.revision), changed: !t.category && t.previous !== null,
       };
     });

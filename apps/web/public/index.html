@@ -6,54 +6,54 @@
 <title>OpenDynamics</title>
 <link rel="stylesheet" href="/fonts.css">
 <link rel="stylesheet" href="/zeo-tokens.css">
+<link rel="stylesheet" href="/zeo-components.css">
 <link rel="stylesheet" href="/app.css">
 </head>
-<body>
-<aside id="rail">
-  <div class="brand"><span class="emblem"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 3h12M8 3v11M4.5 7h1.5M10 7h1.5M4.5 10h1.5"/></svg></span><span><b>OPENDYNAMICS</b><small>ZEO-OD // LEDGER</small></span></div>
-  <p class="eyebrow">Modules</p>
-  <nav aria-label="Modules"><ul>
-      <li><a id="nav-inbox" href="/inbox" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 9h3.5l1 2h3l1-2H14M2 9l2-6h8l2 6v4H2z"/></svg>Inbox</a></li>
-      <li><a id="nav-bank" href="/bank" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 6l6-3.5L14 6M3.5 7v5M8 7v5M12.5 7v5M2 13.5h12"/></svg>Bank</a></li>
-      <li><a id="nav-reports" href="/reports" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M3 2h10v12H3zM6 11V8M8 11V5M10 11V9"/></svg>Reports</a></li>
-      <li><a id="nav-settings" href="/settings/about" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 4h12M2 12h12M5 2v4M11 10v4"/></svg>Settings</a></li>
-  </ul></nav>
-  <div class="foot">
-    <button type="button" id="shortcuts">Shortcuts <kbd>?</kbd></button>
-    <details class="who"><summary><span id="who-mark" class="mark"></span><span><b id="who-name"></b><small>Local owner · this computer</small></span></summary>
-      <a href="/settings/about" data-link>Settings and About</a></details>
-  </div>
+<body class="zeo-shell">
+<aside id="rail" class="zeo-rail">
+  <a class="zeo-brand" href="/inbox" data-link><span class="zeo-brand-mark"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 3h12M8 3v11M4.5 7h1.5M10 7h1.5M4.5 10h1.5"/></svg></span>OpenDynamics</a>
+  <div><p class="zeo-rail-section">Ledger</p>
+  <nav class="zeo-nav" aria-label="Modules">
+      <a id="nav-inbox" href="/inbox" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 9h3.5l1 2h3l1-2H14M2 9l2-6h8l2 6v4H2z"/></svg>Inbox</a>
+      <a id="nav-bank" href="/bank" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 6l6-3.5L14 6M3.5 7v5M8 7v5M12.5 7v5M2 13.5h12"/></svg>Bank</a>
+      <a id="nav-reports" href="/reports/expenses" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M3 2h10v12H3zM6 11V8M8 11V5M10 11V9"/></svg>Reports</a>
+      <a id="nav-settings" href="/settings/about" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 4h12M2 12h12M5 2v4M11 10v4"/></svg>Settings</a>
+  </nav></div>
+  <button type="button" id="shortcuts" class="rail-help">Shortcuts <kbd>?</kbd></button>
+  <a class="zeo-user-card" href="/settings/about" data-link><span id="who-mark" class="zeo-user-avatar"></span><span class="zeo-user-meta"><strong id="who-name"></strong><small>Local owner</small></span></a>
 </aside>
-<button type="button" id="scrim" aria-label="Close navigation" tabindex="-1"></button>
-<div class="stage">
-<header class="topbar">
-  <button type="button" id="menu" aria-controls="rail" aria-expanded="false" aria-label="Navigation"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
-  <nav aria-label="Breadcrumb"><ol id="crumbs"></ol></nav>
-  <button type="button" id="search" aria-label="Search"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.5 10.5L14 14"/></svg><span>Search</span> <kbd>⌘K</kbd></button>
-  <button type="button" id="theme">Theme: light</button>
-  <label class="button primary upload"><span>Add <span>document</span></span><input id="file" type="file" accept="application/pdf,image/png,image/jpeg"></label>
+<button type="button" id="scrim" aria-label="Close navigation" tabindex="-1" class="zeo-btn"></button>
+<div class="zeo-main">
+<header class="topbar zeo-topbar">
+  <button type="button" id="menu" aria-controls="rail" aria-expanded="false" aria-label="Navigation" class="zeo-btn"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
+  <nav aria-label="Breadcrumb" class="zeo-crumb"><ol id="crumbs"></ol></nav>
+  <div class="zeo-topbar-right">
+  <button type="button" id="search" aria-label="Search" class="zeo-btn"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.5 10.5L14 14"/></svg><span>Search</span> <kbd>⌘K</kbd></button>
+  <button type="button" id="theme" class="zeo-btn">Theme: light</button>
+  <label class="zeo-btn primary upload"><span>Add <span>document</span></span><input id="file" type="file" accept="application/pdf,image/png,image/jpeg"></label>
+  </div>
 </header>
 <main>
 <p id="msg" role="status"></p>
-<div id="load-error" class="card alert" role="alert" hidden><p>Your books could not be loaded, so nothing is shown. This does not mean they are empty.</p><button type="button" id="retry">Try again</button></div>
+<div id="load-error" class="card zeo-card alert" role="alert" hidden><p>Your books could not be loaded, so nothing is shown. This does not mean they are empty.</p><button type="button" id="retry" class="zeo-btn">Try again</button></div>
 <div id="books" hidden>
   <section id="page-inbox" class="page" hidden>
-    <nav class="card" aria-label="Inbox"><h2>Inbox</h2><ul id="inbox"></ul><button type="button" id="inbox-more" class="wide" hidden>Show more</button><p id="inbox-empty" class="hint">No documents yet. Add a PDF or an image of an invoice to start.</p></nav>
-    <p id="pick" class="card hint">Choose a document from the inbox to review it against its original.</p>
-    <div id="missing" class="card" hidden><p>That document is not in these books.</p><a class="button" href="/inbox" data-link>Back to Inbox</a></div>
+    <nav class="card zeo-card" aria-label="Inbox"><div class="card-head"><h2>Inbox</h2><div class="seg"><button type="button" id="show-todo" aria-pressed="true" class="zeo-btn">To do</button><button type="button" id="show-all" aria-pressed="false" class="zeo-btn">All</button></div></div><ul id="inbox"></ul><button type="button" id="inbox-more" class="wide" hidden>Show more</button><p id="inbox-empty" class="hint">No documents yet. Add a PDF or an image of an invoice to start.</p></nav>
+    <p id="pick" class="card zeo-card hint">Choose a document from the inbox to review it against its original.</p>
+    <div id="missing" class="card zeo-card" hidden><p>That document is not in these books.</p><a class="zeo-btn" href="/inbox" data-link>Back to Inbox</a></div>
     <section id="detail" hidden>
-      <div class="card original"><div class="card-head"><h2>Original</h2><a id="original" class="button" target="_blank" rel="noopener">Open original</a></div><div id="preview"></div></div>
-      <div class="card inspector">
+      <div class="card zeo-card original"><div class="card-head"><h2>Original</h2><a id="original" class="zeo-btn" target="_blank" rel="noopener">Open original</a></div><div id="preview"></div></div>
+      <div class="card zeo-card inspector">
         <div class="card-head"><h1 id="doc-title"></h1><span id="doc-status" class="stamp"></span></div>
         <form id="form">
-          <label>Vendor<input name="vendor" required maxlength="200"></label>
+          <label>Vendor<input name="vendor" required maxlength="200" list="suppliers" autocomplete="off"></label>
           <label>Invoice number<input name="number" required maxlength="200"></label>
           <label>Invoice date<input name="date" type="date" required></label>
           <div class="pair"><label>Currency<select name="currency"><option>SGD</option><option>EUR</option><option>GBP</option><option>USD</option><option>MXN</option></select></label>
           <label>Total<input name="amount" required inputmode="decimal" pattern="[0-9]{1,17}(\.[0-9]{1,2})?"></label></div>
           <label>Category<select name="expenseAccount"></select></label>
           <p id="unsaved" class="stamp warn" hidden>Unsaved changes: save before posting</p>
-          <div class="actions"><button id="save">Save review</button><button type="button" id="post" class="primary">Post to ledger</button></div>
+          <div class="actions"><button id="save" class="zeo-btn">Save review</button><button type="button" id="post" class="zeo-btn primary">Post to ledger</button></div>
         </form>
         <details id="as-credit" hidden><summary>This is a supplier credit note</summary>
           <form id="credit-form">
@@ -61,58 +61,54 @@
             <label>Credit note number<input name="number" required maxlength="200"></label>
             <div class="pair"><label>Date<input name="date" type="date" required></label>
             <label>Amount<input name="amount" required inputmode="decimal" pattern="[0-9]{1,17}(\.[0-9]{1,2})?"></label></div>
-            <div class="actions"><button class="primary">Record credit note</button></div>
+            <div class="actions"><button class="zeo-btn primary">Record credit note</button></div>
           </form>
         </details>
         <div id="credit-view" hidden><p id="credit-text"></p>
-          <div class="actions"><label>Reversal date<input id="credit-reversal-date" type="date"></label><button type="button" id="credit-reverse">Reverse credit note</button></div></div>
+          <details class="undo"><summary>Undo</summary><div class="actions"><label>Reversal date<input id="credit-reversal-date" type="date"></label><button type="button" id="credit-reverse" class="zeo-btn">Reverse credit note</button></div></details></div>
         <p id="credited" class="hint" hidden></p>
-        <div id="reversal" class="actions" hidden><label>Reversal date<input id="reversal-date" type="date"></label><button type="button" id="reverse">Reverse</button></div>
+        <details id="reversal" class="undo" hidden><summary>Undo</summary><div class="actions"><label>Reversal date<input id="reversal-date" type="date"></label><button type="button" id="reverse" class="zeo-btn">Reverse</button></div></details>
         <div id="advance-panel"></div>
         <div id="payment"></div>
       </div>
-      <div id="legs-box" class="card wide-card" hidden><h2>Journal legs</h2><div class="scroll"><table class="ledger"><thead><tr><th>Date</th><th>Account</th><th>Memo</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody id="legs"></tbody></table></div></div>
+      <details id="legs-box" class="card zeo-card wide-card" hidden><summary>Journal legs</summary><div class="scroll"><table class="ledger"><thead><tr><th>Date</th><th>Account</th><th>Memo</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody id="legs"></tbody></table></div></details>
     </section>
   </section>
   <section id="page-bank" class="page" hidden>
-    <div class="card"><div class="card-head"><h1>Bank transactions</h1><label class="button upload">Import CSV<input id="csv" type="file" accept=".csv,text/csv"></label></div>
-      <p class="hint">Revolut Business CSV export.</p>
-      <table class="ledger stack"><thead><tr><th>Date</th><th>Description</th><th>State</th><th class="num">Amount</th><th class="num">Fee</th><th>Category</th></tr></thead><tbody id="bank"></tbody></table>
+    <div class="card zeo-card"><div class="card-head"><h1>Bank transactions</h1><label class="zeo-btn upload">Import CSV<input id="csv" type="file" accept=".csv,text/csv"></label></div>
+      <p class="hint">Revolut Business CSV export. <button type="button" id="confirm-all" class="zeo-btn" hidden></button></p>
+      <table class="ledger stack"><thead><tr><th>Date</th><th>Description</th><th class="num">Amount</th><th>Category</th></tr></thead><tbody id="bank"></tbody></table>
       <button type="button" id="bank-more" class="wide" hidden>Show more</button>
       <p id="bank-empty" class="hint">No bank rows yet. Import a CSV to match payments.</p></div>
-    <div class="card advances"><h2>Supplier advances</h2>
-      <p class="hint">Money paid to a supplier before their invoice. Record it here, then apply it on the invoice.</p>
-      <form id="advance-form"><label>Payment out<select name="row"></select></label><label>Supplier<input name="vendor" required maxlength="200" list="suppliers"></label><button class="primary">Record advance</button></form>
-      <datalist id="suppliers"></datalist>
+    <div class="card zeo-card advances"><h2>Supplier advances</h2>
+      <p class="hint">Money paid before an invoice. Record it with “Paid in advance” on its bank row, then apply it on the invoice.</p>
       <div class="scroll"><table class="ledger stack"><thead><tr><th>Paid</th><th>Supplier</th><th class="num">Amount</th><th class="num">Left</th><th>Undo</th></tr></thead><tbody id="advances"></tbody></table></div>
       <button type="button" id="advances-more" class="wide" hidden>Show more</button>
       <p id="advances-empty" class="hint">No advances recorded.</p></div>
   </section>
-  <section id="page-reports" class="page" hidden>
-    <div class="card"><h1>Reports</h1><p class="actions"><a class="button" href="/reports/expenses" data-link>Expense report</a><a class="button" href="/reports/trial-balance" data-link>Trial balance</a></p></div>
-  </section>
   <section id="page-expenses" class="page" hidden>
-    <div class="card"><h1>Expense report</h1>
+    <div class="card zeo-card"><nav class="tabs" aria-label="Reports"><a class="zeo-btn" href="/reports/expenses" data-link aria-current="page">Expenses</a><a class="zeo-btn" href="/reports/trial-balance" data-link>Trial balance</a></nav><h1>Expense report</h1>
       <p class="hint">Working view only: no GST treatment and no SGD conversion. Ledger and bank figures overlap; do not add them.</p>
-      <form id="range"><label>From<input name="from" type="date" required></label><label>To<input name="to" type="date" required></label><button class="primary">Show</button></form>
-      <p class="actions"><a id="export" class="button" hidden download>Download ledger CSV</a><a id="pack" class="button" hidden download>Download accountant pack (ZIP)</a></p>
-      <table class="ledger"><thead><tr><th>Source</th><th>Currency</th><th>Category</th><th class="num">Total</th></tr></thead><tbody id="report"></tbody></table>
+      <form id="range"><label>From<input name="from" type="date" required></label><label>To<input name="to" type="date" required></label><button type="button" id="this-year" class="zeo-btn">This year</button><button type="button" id="last-year" class="zeo-btn">Last year</button></form>
+      <p class="actions"><a id="export" class="zeo-btn" hidden download>Download ledger CSV</a><a id="pack" class="zeo-btn" hidden download>Download accountant pack (ZIP)</a></p>
+      <div class="scroll"><table class="ledger"><thead><tr><th>Source</th><th>Currency</th><th>Category</th><th class="num">Total</th></tr></thead><tbody id="report"></tbody></table></div>
       <p id="report-empty" class="hint" hidden>No expenses or outflows in this period.</p></div>
   </section>
   <section id="page-tb" class="page" hidden>
-    <div class="card"><h1>Trial balance</h1><p class="hint">Net is debit minus credit, per currency.</p>
-      <table class="ledger"><thead><tr><th>Currency</th><th>Account</th><th class="num">Net</th></tr></thead><tbody id="tb"></tbody></table>
+    <div class="card zeo-card"><nav class="tabs" aria-label="Reports"><a class="zeo-btn" href="/reports/expenses" data-link>Expenses</a><a class="zeo-btn" href="/reports/trial-balance" data-link aria-current="page">Trial balance</a></nav><h1>Trial balance</h1><p class="hint">Net is debit minus credit, per currency.</p>
+      <div class="scroll"><table class="ledger"><thead><tr><th>Currency</th><th>Account</th><th class="num">Net</th></tr></thead><tbody id="tb"></tbody></table></div>
       <p id="tb-empty" class="hint">Nothing has been posted yet.</p></div>
   </section>
   <section id="page-settings" class="page" hidden>
-    <div class="card"><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Updates</dt><dd>Update the source checkout and restart. There is no in-app updater.</dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
+    <div class="card zeo-card"><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Updates</dt><dd>Update the source checkout and restart. There is no in-app updater.</dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
   </section>
 </div>
-<section id="page-notfound" class="page" hidden><div class="card"><h1>Page not found</h1><p>There is nothing at this address.</p><a class="button" href="/inbox" data-link>Go to Inbox</a></div></section>
+<section id="page-notfound" class="page" hidden><div class="card zeo-card"><h1>Page not found</h1><p>There is nothing at this address.</p><a class="zeo-btn" href="/inbox" data-link>Go to Inbox</a></div></section>
 </main>
 </div>
+<datalist id="suppliers"></datalist>
 <dialog id="palette" aria-label="Search"><input id="palette-q" type="search" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" placeholder="Search pages, documents and bank rows" aria-label="Search" autocomplete="off"><ul id="palette-list" role="listbox" aria-label="Results"></ul></dialog>
-<dialog id="help" aria-labelledby="help-title"><h2 id="help-title">Shortcuts</h2><dl><dt><kbd>⌘K</kbd> <kbd>Ctrl K</kbd> <kbd>/</kbd></dt><dd>Search and jump</dd><dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>Next or previous document</dd><dt><kbd>Esc</kbd></dt><dd>Close, or leave a document for the inbox</dd><dt><kbd>?</kbd></dt><dd>This list</dd></dl><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="help" aria-labelledby="help-title"><h2 id="help-title">Shortcuts</h2><dl><dt><kbd>⌘K</kbd> <kbd>Ctrl K</kbd> <kbd>/</kbd></dt><dd>Search and jump</dd><dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>Next or previous document</dd><dt><kbd>Esc</kbd></dt><dd>Close, or leave a document for the inbox</dd><dt><kbd>?</kbd></dt><dd>This list</dd></dl><form method="dialog"><button class="zeo-btn">Close</button></form></dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

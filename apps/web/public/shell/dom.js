@@ -8,7 +8,10 @@ export async function api(path, options = {}) {
   return data;
 }
 export const postJson = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-export const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: cls ?? "" });
+// Every button is a ZEO switch.
+export const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: tag === "button" ? `zeo-btn ${cls ?? ""}`.trim() : cls ?? "" });
+// Thousands separators for reading; amounts sent to the server stay plain.
+export const grouped = (amount) => amount.replace(/\d+(?=\.\d\d$)/, (n) => n.replace(/\B(?=(\d{3})+$)/g, ","));
 export const say = (text) => { $("msg").textContent = text; };
 export const row = (...cells) => { const tr = document.createElement("tr"); tr.append(...cells); return tr; };
 // Choices that would read the same get the bank row id, so each can be told apart.

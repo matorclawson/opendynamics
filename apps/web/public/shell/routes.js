@@ -7,12 +7,11 @@ export const ROUTES = [
   route("/inbox/:documentId", "page-inbox", "inbox", [["Inbox", "/inbox"], [null]]),
   route("/bank", "page-bank", "bank", [["Bank", "/bank"]]),
   route("/bank/import", "page-bank", "bank", [["Bank", "/bank"], ["Import", "/bank/import"]]),
-  route("/reports", "page-reports", "reports", [["Reports", "/reports"]]),
   route("/reports/expenses", "page-expenses", "reports", [["Reports", "/reports"], ["Expenses", "/reports/expenses"]]),
   route("/reports/trial-balance", "page-tb", "reports", [["Reports", "/reports"], ["Trial balance", "/reports/trial-balance"]]),
   route("/settings/about", "page-settings", "settings", [["Settings", "/settings/about"], ["About", "/settings/about"]]),
 ];
-export const REDIRECTS = { "/": "/inbox", "/settings": "/settings/about" };
+export const REDIRECTS = { "/": "/inbox", "/settings": "/settings/about", "/reports": "/reports/expenses" };
 
 export function matchRoute(pathname) {
   const path = REDIRECTS[pathname] ?? pathname;

@@ -16,6 +16,7 @@ export function label(d) {
 export function createInbox({ state, guard, refresh }) {
   const form = $("form"), credit = $("credit-form");
   // The draft is whatever differs from what was last filled in from the books or saved.
+  let filter = "todo", categoryTyped = false;
   let selected = null, filledFor = null, shownOriginal = null, baseline = "", dateBaseline = "";
   const current = () => state.docs.find((d) => d.id === selected);
   const values = () => JSON.stringify([...form.elements].filter((f) => f.name).map((f) => f.value));
@@ -61,9 +62,10 @@ export function createInbox({ state, guard, refresh }) {
         say("Application reversed.");
         await refresh();
       });
-      const line = el("div", "", "actions");
-      line.append(date, undo);
-      box.append(el("p", `${a.currency} ${p.amount} of the advance paid ${a.date} applied on ${p.date}. Bank row: ${a.description}.`, "hint"), line);
+      const line = el("details", "", "undo"), controls = el("div", "", "actions");
+      controls.append(date, undo);
+      line.append(el("summary", "Undo"), controls);
+      box.append(el("p", `${a.currency} ${p.amount} of the advance paid ${a.date} applied on ${p.date}. Bank row: ${a.description.replace(/\.$/, "")}.`, "hint"), line);
     }
     if (d.status !== "posted") return;
     const owed = cents(d.review.amount) - cents(d.credited ?? "0.00") - cents(d.applied ?? "0.00");
@@ -134,7 +136,7 @@ export function createInbox({ state, guard, refresh }) {
     if (!d) return;
     const open = d.status === "received" || d.status === "reviewed";
     for (const f of form.elements) f.disabled = !open;
-    $("post").disabled = d.status !== "reviewed" || formEdited();
+    $("post").disabled = !open;
     $("reverse").disabled = d.status !== "posted";
     $("reversal-date").disabled = d.status !== "posted" && d.status !== "paid";
     // A credited invoice cannot be reversed until its credit notes are.
@@ -142,13 +144,17 @@ export function createInbox({ state, guard, refresh }) {
     $("unsaved").hidden = !formEdited();
   }
 
+  // What still wants something done: not yet posted, or posted and unpaid. The open one is always listed.
+  const listed = () => (filter === "all" ? state.docs : state.docs.filter((d) => ["received", "reviewed", "posted"].includes(d.status) || d.id === selected));
+  const STAMP = { posted: "ok", paid: "ok", credited: "ok", settled: "ok", reviewed: "warn", reversed: "err" };
+  const stamp = (status) => `zeo-stamp ${STAMP[status] ?? ""}`.trim();
   const rows = paged($("inbox-more"), (count) => {
-    $("inbox").replaceChildren(...state.docs.slice(0, count).map((d) => {
-      const a = el("a", "", "item");
+    $("inbox").replaceChildren(...listed().slice(0, count).map((d) => {
+      const a = el("a", "", "item zeo-row");
       a.href = `/inbox/${d.id}`;
       a.setAttribute("data-link", "");
       a.setAttribute("aria-current", d.id === selected ? "page" : "false");
-      a.append(el("span", label(d), "item-name"), el("span", d.status.replace("-", " "), `stamp ${d.status}`));
+      a.append(el("span", label(d), "item-name"), el("span", d.status.replace("-", " "), stamp(d.status)));
       const li = document.createElement("li");
       li.append(a);
       return li;
@@ -156,10 +162,12 @@ export function createInbox({ state, guard, refresh }) {
   });
   let revealed = null;
   function list() {
-    rows.render(state.docs.length, state.docs.findIndex((d) => d.id === selected) + 1);
-    $("inbox-empty").hidden = state.docs.length > 0;
+    const shown = listed(), at = shown.findIndex((d) => d.id === selected);
+    rows.render(shown.length, at + 1);
+    $("inbox-empty").hidden = shown.length > 0;
+    $("inbox-empty").textContent = state.docs.length ? "Nothing left to do. “All” shows finished documents." : "No documents yet. Add a PDF or an image of an invoice to start.";
     // Only on arriving at a document: a reload must not move the list under the reader.
-    if (selected !== revealed) $("inbox").children[state.docs.findIndex((d) => d.id === selected)]?.scrollIntoView?.({ block: "nearest" });
+    if (selected !== revealed) $("inbox").children[at]?.scrollIntoView?.({ block: "nearest" });
     revealed = selected;
   }
 
@@ -184,8 +192,10 @@ export function createInbox({ state, guard, refresh }) {
     $("original").href = src;
     $("doc-title").textContent = label(d);
     $("doc-status").textContent = d.status.replace("-", " ");
-    $("doc-status").className = `stamp ${d.status}`;
+    $("doc-status").className = stamp(d.status);
     const fresh = filledFor !== d.id;
+    if (fresh) categoryTyped = false;
+    $("suppliers").replaceChildren(...[...new Set(state.docs.flatMap((x) => (x.review ? [x.review.vendor] : [])))].map((v) => new Option(v, v)));
     // A reload must never overwrite what the operator typed.
     if (fresh || !formEdited()) {
       form.reset();
@@ -256,6 +266,24 @@ export function createInbox({ state, guard, refresh }) {
   }
 
   form.oninput = () => { say(""); buttons(); };
+  form.elements.expenseAccount.onchange = () => { categoryTyped = true; };
+  // A known supplier brings the currency and category of their last invoice, so neither is typed twice.
+  form.elements.vendor.onchange = () => {
+    if (current()?.status !== "received") return;
+    const same = (v) => v.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+    const last = state.docs.filter((x) => x.review && x.id !== selected && same(x.review.vendor) === same(form.elements.vendor.value))
+      .sort((a, b) => b.review.date.localeCompare(a.review.date))[0];
+    if (!last) return;
+    form.elements.currency.value = last.review.currency;
+    if (!categoryTyped) form.elements.expenseAccount.value = last.review.expenseAccount;
+  };
+  for (const [name, value] of [["show-todo", "todo"], ["show-all", "all"]]) $(name).onclick = () => {
+    filter = value;
+    $("show-todo").setAttribute("aria-pressed", String(filter === "todo"));
+    $("show-all").setAttribute("aria-pressed", String(filter === "all"));
+    revealed = null;
+    list();
+  };
   credit.oninput = () => say("");
   credit.onsubmit = guard(async () => {
     const id = selected, body = Object.fromEntries([...credit.elements].filter((f) => f.name).map((f) => [f.name, f.value]));
@@ -282,6 +310,13 @@ export function createInbox({ state, guard, refresh }) {
     await refresh();
   });
   $("post").onclick = guard(async () => {
+    if (form.reportValidity && !form.reportValidity()) return;
+    if (formEdited() || current().status === "received") {
+      const id = selected, sent = values();
+      await postJson(`/api/documents/${id}/review`, Object.fromEntries(new FormData(form)));
+      baseline = sent;
+      await refresh();
+    }
     const r = current().review;
     if (!confirm(`Post ${r.currency} ${r.amount} from ${r.vendor}, invoice ${r.number}? This cannot be edited afterwards.`)) return;
     await postJson(`/api/documents/${selected}/post`, { reviewVersion: r.version });
@@ -306,8 +341,8 @@ export function createInbox({ state, guard, refresh }) {
     hasDraft,
     /** The document `by` places along the list from the open one, for J and K. */
     neighbour(by) {
-      const at = state.docs.findIndex((d) => d.id === selected);
-      return state.docs[at < 0 ? 0 : at + by]?.id;
+      const shown = listed(), at = shown.findIndex((d) => d.id === selected);
+      return shown[at < 0 ? 0 : at + by]?.id;
     },
     discard: () => { filledFor = null; applyFields = null; undoDates.clear(); },
     open(id) {
