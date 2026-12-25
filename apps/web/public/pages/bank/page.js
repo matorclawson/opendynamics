@@ -1,5 +1,5 @@
 // Imported bank rows and their expense categories.
-import { $, api, el, postJson, row, say } from "../../shell/dom.js";
+import { $, api, distinct, el, postJson, row, say } from "../../shell/dom.js";
 
 export function createBank({ state, guard, refresh }) {
   // Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
@@ -40,32 +40,45 @@ export function createBank({ state, guard, refresh }) {
     await refresh();
   });
 
-  function advanceRow(a) {
+  const reversalDates = new Map(); // advance id -> its reversal date input, kept across reloads once typed in
+
+  function advanceRow(a, typed) {
     const date = Object.assign(document.createElement("input"), { type: "date", value: a.date, min: a.date });
     date.setAttribute("aria-label", `Reversal date for the advance to ${a.vendor}`);
+    reversalDates.set(a.id, { input: date, initial: a.date });
+    if (typed !== undefined) date.value = typed;
     const undo = el("button", "Reverse");
     undo.type = "button";
     undo.disabled = a.applications.length > 0;
     undo.onclick = guard(async () => {
-      if (!confirm(`Reverse the advance of ${a.currency} ${a.amount} to ${a.vendor}, dated ${date.value}?`)) return;
+      if (!confirm(`Reverse the advance of ${a.currency} ${a.amount} to ${a.vendor} (${a.description}), dated ${date.value}?`)) return;
       await postJson(`/api/advances/${a.id}/reverse`, { date: date.value });
       say("Advance reversed.");
       await refresh();
     });
     const cell = document.createElement("td");
     cell.append(date, undo, el("small", a.applications.length ? " applied: reverse that on the invoice first" : ""));
-    return row(el("td", a.date, "mono"), el("td", a.vendor), el("td", `${a.currency} ${a.amount}`, "num"), el("td", a.remaining, "num"), cell);
+    return row(el("td", a.date, "mono"), supplierCell(a), el("td", `${a.currency} ${a.amount}`, "num"), el("td", a.remaining, "num"), cell);
+  }
+
+  function supplierCell(a) {
+    const td = el("td", a.vendor);
+    td.append(el("small", ` ${a.description}`));
+    return td;
   }
 
   function advances() {
-    $("advances").replaceChildren(...state.advances.map(advanceRow));
+    const typed = new Map([...reversalDates].filter(([, r]) => r.input.value !== r.initial).map(([id, r]) => [id, r.input.value]));
+    reversalDates.clear();
+    $("advances").replaceChildren(...state.advances.map((a) => advanceRow(a, typed.get(a.id))));
     $("advances-empty").hidden = state.advances.length > 0;
     const select = $("advance-form").elements.row, chosen = select.value;
     const free = state.bank.filter((t) => t.state === "COMPLETED" && !t.usedAs && t.amount.startsWith("-") && t.fee === "0.00");
-    select.replaceChildren(new Option("— choose —", ""), ...free.map((t) => new Option(`${t.date} · ${t.currency} ${t.amount} · ${t.description}`, `${t.currency} ${t.id}`)));
+    const names = distinct(free, (t) => `${t.date} · ${t.currency} ${t.amount} · ${t.description}`, (t) => t.id);
+    select.replaceChildren(new Option("— choose —", ""), ...free.map((t, i) => new Option(names[i], `${t.currency} ${t.id}`)));
     select.value = free.some((t) => `${t.currency} ${t.id}` === chosen) ? chosen : "";
-    const names = [...new Set(state.docs.flatMap((d) => (d.review ? [d.review.vendor] : [])))];
-    $("suppliers").replaceChildren(...names.map((n) => new Option(n, n)));
+    const vendors = [...new Set(state.docs.flatMap((d) => (d.review ? [d.review.vendor] : [])))];
+    $("suppliers").replaceChildren(...vendors.map((n) => new Option(n, n)));
   }
 
   return {

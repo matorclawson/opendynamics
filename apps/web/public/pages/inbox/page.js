@@ -1,5 +1,5 @@
 // Inbox and one document: original, review, posting, payment and the journal legs behind it.
-import { $, api, el, postJson, row, say } from "../../shell/dom.js";
+import { $, api, distinct, el, postJson, row, say } from "../../shell/dom.js";
 
 // Amounts arrive as decimal strings with two places; compare and subtract them as whole cents.
 const cents = (s) => BigInt(s.replace(".", ""));
@@ -21,56 +21,74 @@ export function createInbox({ state, guard, refresh }) {
   const values = () => JSON.stringify([...form.elements].filter((f) => f.name).map((f) => f.value));
   const formEdited = () => values() !== baseline;
   const creditEdited = () => ["invoice", "number", "date", "amount"].some((n) => credit.elements[n].value !== "");
-  const hasDraft = () => filledFor !== null && filledFor === selected && (formEdited() || creditEdited() || applyEdited() || $("reversal-date").value !== dateBaseline);
+  const hasDraft = () => filledFor !== null && filledFor === selected && (formEdited() || creditEdited() || applyEdited() || undoEdited() || $("reversal-date").value !== dateBaseline);
 
   // Advances paid to this supplier: what is applied here, and what could still be.
-  let applyFields = null; // { amount, date, filled } while the apply controls are on screen
-  const applyEdited = () => Boolean(applyFields) && JSON.stringify([applyFields.amount.value, applyFields.date.value]) !== applyFields.filled;
+  let applyFields = null; // the apply controls on screen, and what was suggested in them
+  const undoDates = new Map(); // application id -> its reversal date input and the date it started with
+  const applyEdited = () => Boolean(applyFields) && ["amount", "date"].some((n) => applyFields[n].value !== applyFields.suggested[n]);
+  const undoEdited = () => [...undoDates.values()].some((u) => u.input.value !== u.initial);
   const field = (text, node) => { const l = el("label", text); l.append(node); return l; };
   const dateInput = (value, min) => Object.assign(document.createElement("input"), { type: "date", value, min });
 
+  // Rebuilt on every reload so it never shows stale books; what was typed or chosen is carried over.
   function advancePanel(d, keep) {
-    const box = $("advance-panel");
-    if (keep && applyEdited()) return; // what was typed stays
+    const box = $("advance-panel"), typed = { dates: new Map() };
+    if (keep) {
+      for (const [id, u] of undoDates) if (u.input.value !== u.initial) typed.dates.set(id, u.input.value);
+      if (applyFields) {
+        typed.advance = applyFields.select.value;
+        for (const n of ["amount", "date"]) if (applyFields[n].value !== applyFields.suggested[n]) typed[n] = applyFields[n].value;
+      }
+    }
     applyFields = null;
+    undoDates.clear();
     box.replaceChildren();
     if (!d.review || !["posted", "paid", "settled"].includes(d.status)) return;
-    const supplier = (name) => name.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+    const names = distinct(state.advances, (a) => `paid ${a.date} · ${a.description}`, (a) => a.bankId);
+    const named = new Map(state.advances.map((a, i) => [a.id, names[i]]));
     for (const a of state.advances) for (const p of a.applications.filter((x) => x.invoice === d.id)) {
       const date = dateInput(p.date, p.date), undo = el("button", "Reverse application");
       date.setAttribute("aria-label", "Reversal date for the applied advance");
+      undoDates.set(p.id, { input: date, initial: p.date });
+      if (typed.dates.has(p.id)) date.value = typed.dates.get(p.id);
       undo.type = "button";
       undo.onclick = guard(async () => {
-        if (!confirm(`Take ${a.currency} ${p.amount} of the advance off this invoice, dated ${date.value}?`)) return;
+        if (!confirm(`Take ${a.currency} ${p.amount} of the advance (${named.get(a.id)}) off this invoice, dated ${date.value}?`)) return;
         await postJson(`/api/advance-applications/${p.id}/reverse`, { date: date.value });
         say("Application reversed.");
         await refresh();
       });
       const line = el("div", "", "actions");
       line.append(date, undo);
-      box.append(el("p", `${a.currency} ${p.amount} of the advance paid ${a.date} applied on ${p.date}.`, "hint"), line);
+      box.append(el("p", `${a.currency} ${p.amount} of the advance paid ${a.date} applied on ${p.date}. Bank row: ${a.description}.`, "hint"), line);
     }
     if (d.status !== "posted") return;
     const owed = cents(d.review.amount) - cents(d.credited ?? "0.00") - cents(d.applied ?? "0.00");
-    const usable = state.advances.filter((a) => a.currency === d.review.currency && supplier(a.vendor) === supplier(d.review.vendor) && cents(a.remaining) > 0n);
+    const usable = state.advances.filter((a) => a.currency === d.review.currency && a.vendor === d.supplierKey && cents(a.remaining) > 0n);
     if (!usable.length || owed <= 0n) return;
     const select = document.createElement("select");
-    select.append(...usable.map((a) => new Option(`${a.remaining} left · paid ${a.date}`, a.id)));
+    const options = usable.map((a) => new Option(`${a.remaining} left · ${named.get(a.id)}`, a.id));
+    select.append(...options);
     const amount = document.createElement("input"), date = dateInput("", "");
+    const controls = { select, amount, date, suggested: { amount: "", date: "" } };
+    // Another advance brings new suggestions, but never over something typed.
     const fill = () => {
       const a = usable.find((x) => x.id === select.value) ?? usable[0];
       const left = cents(a.remaining);
-      amount.value = money(left < owed ? left : owed);
-      date.value = a.date > d.review.date ? a.date : d.review.date;
-      applyFields = { amount, date, filled: JSON.stringify([amount.value, date.value]) };
+      const next = { amount: money(left < owed ? left : owed), date: a.date > d.review.date ? a.date : d.review.date };
+      for (const n of ["amount", "date"]) if (controls[n].value === controls.suggested[n]) controls[n].value = next[n];
+      controls.suggested = next;
     };
-    select.value = usable[0].id;
+    select.value = usable.some((a) => a.id === typed.advance) ? typed.advance : usable[0].id;
     select.onchange = () => { say(""); fill(); };
     fill();
+    for (const n of ["amount", "date"]) if (typed[n] !== undefined) controls[n].value = typed[n];
+    applyFields = controls;
     const apply = el("button", "Apply advance", "primary");
     apply.type = "button";
     apply.onclick = guard(async () => {
-      if (!confirm(`Apply ${d.review.currency} ${amount.value} of the advance to this invoice, dated ${date.value}?`)) return;
+      if (!confirm(`Apply ${d.review.currency} ${amount.value} of the advance (${named.get(select.value)}) to this invoice, dated ${date.value}?`)) return;
       await postJson(`/api/advances/${select.value}/apply`, { invoice: d.id, amount: amount.value, date: date.value });
       applyFields = null;
       say("Advance applied.");
@@ -275,7 +293,7 @@ export function createInbox({ state, guard, refresh }) {
 
   return {
     hasDraft,
-    discard: () => { filledFor = null; applyFields = null; },
+    discard: () => { filledFor = null; applyFields = null; undoDates.clear(); },
     open(id) {
       if (id !== selected) filledFor = null;
       selected = id;

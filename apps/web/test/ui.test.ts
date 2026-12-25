@@ -429,3 +429,51 @@ test("an advance is recorded from the bank, applied on the invoice and undone ag
   await $("advances").find((e) => e.tagName === "BUTTON" && e.textContent === "Reverse")!.onclick();
   assert.deepEqual(books.advances(), []);
 }));
+
+test("advances: the ledger's supplier matching, distinct choices, and nothing typed is replaced", () => withUi(async ({ $, books, upload, type, save, click, nav, unload }) => {
+  const csv = async (...ids: string[]) => {
+    $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
+      + ids.map((id) => `${id},2026-01-05,COMPLETED,Deposit,-60.00,0.00,SGD\n`).join(""))];
+    await $("csv").onchange();
+  };
+  await upload("a");
+  type({ ...invoice, vendor: "Straße GmbH" });
+  await save();
+  await $("post").onclick();
+  const posted = nav.url();
+  click("/bank");
+  await csv("first", "second");
+  const fields = $("advance-form").elements;
+  assert.notEqual(fields.row.children[1]!.textContent, fields.row.children[2]!.textContent);
+  for (const n of [1, 1]) {
+    fields.row.value = fields.row.children[n]!.value; fields.vendor.value = "Straße GmbH";
+    await $("advance-form").onsubmit();
+  }
+  click(posted);
+  const panel = $("advance-panel");
+  const select = () => panel.find((e) => e.tagName === "SELECT")!, amount = () => panel.find((e) => e.tagName === "INPUT" && !e.type)!;
+  assert.equal(select().children.length, 2);
+  const [one, two] = select().children;
+  assert.notEqual(one!.textContent, two!.textContent);
+  amount().value = "12.34";
+  select().value = two!.value; select().onchange();
+  assert.equal(amount().value, "12.34");
+  await csv("third"); // an unrelated reload
+  assert.equal(amount().value, "12.34");
+  assert.equal(select().value, two!.value);
+
+  await panel.find((e) => e.tagName === "BUTTON" && e.textContent === "Apply advance")!.onclick();
+  assert.equal(unload(), false);
+  const undoDate = () => panel.find((e) => e.attributes["aria-label"] === "Reversal date for the applied advance")!;
+  undoDate().value = "2026-02-20";
+  assert.equal(unload(), true);
+  await csv("fourth");
+  assert.equal(undoDate().value, "2026-02-20");
+
+  // The advance that was not applied can still be reversed; its typed date outlives a reload.
+  const bankDate = () => $("advances").find((e) => e.type === "date" && !e.disabled && e.attributes["aria-label"]!.includes("advance to"))!;
+  bankDate().value = "2026-02-21";
+  await csv("fifth");
+  assert.equal(bankDate().value, "2026-02-21");
+  assert.equal(books.advances().length, 2);
+}));
