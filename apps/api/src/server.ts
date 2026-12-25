@@ -49,6 +49,15 @@ const build = (() => {
   if (!existsSync(root + ".git")) return "";
   try { return execFileSync("git", ["-C", root, "rev-parse", "--short=12", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
 })();
+// The release tag's own time when this checkout is that release; null for anything not released.
+const releasedAt = (() => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  if (!existsSync(root + ".git")) return null;
+  try {
+    const at = execFileSync("git", ["-C", root, "tag", "--points-at", "HEAD", "--list", `v${version}`, "--format=%(creatordate:iso-strict)"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return at ? new Date(at).toISOString() : null;
+  } catch { return null; }
+})();
 
 // The signed-in account of this computer: the app has no sign-in of its own.
 const userName = () => { try { return userInfo().username; } catch { return "owner"; } };
@@ -112,6 +121,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           return send(res, file || known ? 200 : 404, TYPES[name.slice(name.lastIndexOf(".") + 1)]!, readFileSync(WEB + name),
             `default-src 'self'; img-src 'self' ${from}; frame-src ${from}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
         }
+        if (path === "/health") return reply(200, { status: "ok", version: `v${version}`, commit: build, released_at: releasedAt });
         if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, user: userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));

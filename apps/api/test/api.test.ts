@@ -118,3 +118,13 @@ test("originals are served only from the isolated preview origin", () => withApp
   const cross = await call("POST", `/api/documents/${id}/reverse`, { date: "2026-01-01" }, { origin: `http://127.0.0.1:${previewPort}` });
   assert.equal(cross.status, 403);
 }));
+
+test("/health names the version and commit running, and claims no release time it does not have", () => withApp(async ({ call }) => {
+  const { status, data } = await call("GET", "/health");
+  assert.equal(status, 200);
+  assert.deepEqual(Object.keys(data), ["status", "version", "commit", "released_at"]);
+  assert.equal(data.status, "ok");
+  assert.match(data.version, /^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
+  assert.match(data.commit, /^([0-9a-f]{12})?$/); // empty outside a git checkout
+  assert.ok(data.released_at === null || !Number.isNaN(Date.parse(data.released_at)));
+}));
