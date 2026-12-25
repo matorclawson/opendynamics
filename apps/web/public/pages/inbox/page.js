@@ -1,5 +1,5 @@
 // Inbox and one document: original, review, posting, payment and the journal legs behind it.
-import { $, api, el, postJson, row, say } from "../../shell/dom.js";
+import { $, api, distinct, el, postJson, row, say } from "../../shell/dom.js";
 
 // Amounts arrive as decimal strings with two places; compare and subtract them as whole cents.
 const cents = (s) => BigInt(s.replace(".", ""));
@@ -21,13 +21,91 @@ export function createInbox({ state, guard, refresh }) {
   const values = () => JSON.stringify([...form.elements].filter((f) => f.name).map((f) => f.value));
   const formEdited = () => values() !== baseline;
   const creditEdited = () => ["invoice", "number", "date", "amount"].some((n) => credit.elements[n].value !== "");
-  const hasDraft = () => filledFor !== null && filledFor === selected && (formEdited() || creditEdited() || $("reversal-date").value !== dateBaseline);
+  const hasDraft = () => filledFor !== null && filledFor === selected && (formEdited() || creditEdited() || applyEdited() || undoEdited() || $("reversal-date").value !== dateBaseline);
+
+  // Advances paid to this supplier: what is applied here, and what could still be.
+  let applyFields = null; // the apply controls on screen, and what was suggested in them
+  const undoDates = new Map(); // application id -> its reversal date input and the date it started with
+  const applyEdited = () => Boolean(applyFields) && (applyFields.typed.amount || applyFields.typed.date);
+  const undoEdited = () => [...undoDates.values()].some((u) => u.input.value !== u.initial);
+  const field = (text, node) => { const l = el("label", text); l.append(node); return l; };
+  const dateInput = (value, min) => Object.assign(document.createElement("input"), { type: "date", value, min });
+
+  // Rebuilt on every reload so it never shows stale books; what was typed or chosen is carried over.
+  function advancePanel(d, keep) {
+    const box = $("advance-panel"), typed = { dates: new Map() };
+    if (keep) {
+      for (const [id, u] of undoDates) if (u.input.value !== u.initial) typed.dates.set(id, u.input.value);
+      if (applyFields) {
+        typed.advance = applyFields.select.value;
+        for (const n of ["amount", "date"]) if (applyFields.typed[n]) typed[n] = applyFields[n].value;
+      }
+    }
+    applyFields = null;
+    undoDates.clear();
+    box.replaceChildren();
+    if (!d.review || !["posted", "paid", "settled"].includes(d.status)) return;
+    const names = distinct(state.advances, (a) => `paid ${a.date} · ${a.description}`, (a) => a.bankId);
+    const named = new Map(state.advances.map((a, i) => [a.id, names[i]]));
+    for (const a of state.advances) for (const p of a.applications.filter((x) => x.invoice === d.id)) {
+      const date = dateInput(p.date, p.date), undo = el("button", "Reverse application");
+      date.setAttribute("aria-label", "Reversal date for the applied advance");
+      undoDates.set(p.id, { input: date, initial: p.date });
+      if (typed.dates.has(p.id)) date.value = typed.dates.get(p.id);
+      undo.type = "button";
+      undo.onclick = guard(async () => {
+        if (!confirm(`Take ${a.currency} ${p.amount} of the advance (${named.get(a.id)}) off this invoice, dated ${date.value}?`)) return;
+        await postJson(`/api/advance-applications/${p.id}/reverse`, { date: date.value });
+        say("Application reversed.");
+        await refresh();
+      });
+      const line = el("div", "", "actions");
+      line.append(date, undo);
+      box.append(el("p", `${a.currency} ${p.amount} of the advance paid ${a.date} applied on ${p.date}. Bank row: ${a.description}.`, "hint"), line);
+    }
+    if (d.status !== "posted") return;
+    const owed = cents(d.review.amount) - cents(d.credited ?? "0.00") - cents(d.applied ?? "0.00");
+    const usable = state.advances.filter((a) => a.currency === d.review.currency && a.vendor === d.supplierKey && cents(a.remaining) > 0n);
+    if (!usable.length || owed <= 0n) return;
+    const select = document.createElement("select");
+    const options = usable.map((a) => new Option(`${a.remaining} left · ${named.get(a.id)}`, a.id));
+    select.append(...options);
+    const amount = document.createElement("input"), date = dateInput("", "");
+    // Typed is remembered from the keystroke: a typed value can equal one advance's suggestion and not the next.
+    const controls = { select, amount, date, suggested: { amount: "", date: "" }, typed: { amount: false, date: false } };
+    for (const n of ["amount", "date"]) controls[n].oninput = () => { say(""); controls.typed[n] = controls[n].value !== controls.suggested[n]; };
+    // Another advance brings new suggestions, but never over something typed.
+    const fill = () => {
+      const a = usable.find((x) => x.id === select.value) ?? usable[0];
+      const left = cents(a.remaining);
+      const next = { amount: money(left < owed ? left : owed), date: a.date > d.review.date ? a.date : d.review.date };
+      for (const n of ["amount", "date"]) if (!controls.typed[n]) controls[n].value = next[n];
+      controls.suggested = next;
+    };
+    select.value = usable.some((a) => a.id === typed.advance) ? typed.advance : usable[0].id;
+    select.onchange = () => { say(""); fill(); };
+    fill();
+    for (const n of ["amount", "date"]) if (typed[n] !== undefined) { controls[n].value = typed[n]; controls.typed[n] = true; }
+    applyFields = controls;
+    const apply = el("button", "Apply advance", "primary");
+    apply.type = "button";
+    apply.onclick = guard(async () => {
+      if (!confirm(`Apply ${d.review.currency} ${amount.value} of the advance (${named.get(select.value)}) to this invoice, dated ${date.value}?`)) return;
+      await postJson(`/api/advances/${select.value}/apply`, { invoice: d.id, amount: amount.value, date: date.value });
+      applyFields = null;
+      say("Advance applied.");
+      await refresh();
+    });
+    const actions = el("div", "", "actions");
+    actions.append(field("Amount", amount), field("Date", date), apply);
+    box.append(el("h3", "Advance paid to this supplier"), field("Advance", select), actions);
+  }
 
   // A document that is not posted can be the supplier's credit note for one that is.
   function creditPanel(d, fresh) {
     const open = d.status === "received" || d.status === "reviewed";
     const left = (x) => cents(x.review.amount) - cents(x.credited ?? "0.00");
-    const targets = state.docs.filter((x) => (x.status === "posted" || x.status === "paid") && x.review && left(x) > 0n);
+    const targets = state.docs.filter((x) => (x.status === "posted" || x.status === "paid") && x.review && !x.applied && left(x) > 0n);
     $("as-credit").hidden = !open || targets.length === 0;
     if (fresh) { credit.reset(); $("as-credit").open = false; }
     const chosen = fresh ? "" : credit.elements.invoice.value;
@@ -58,7 +136,7 @@ export function createInbox({ state, guard, refresh }) {
     $("reverse").disabled = d.status !== "posted";
     $("reversal-date").disabled = d.status !== "posted" && d.status !== "paid";
     // A credited invoice cannot be reversed until its credit notes are.
-    $("reversal").hidden = d.status !== "paid" && (d.status !== "posted" || Boolean(d.credited));
+    $("reversal").hidden = d.status !== "paid" && (d.status !== "posted" || Boolean(d.credited || d.applied));
     $("unsaved").hidden = !formEdited();
   }
 
@@ -113,6 +191,7 @@ export function createInbox({ state, guard, refresh }) {
     if (fresh || $("reversal-date").value === dateBaseline)
       $("reversal-date").value = dateBaseline = d.status === "paid" ? d.paidOn : today > original ? today : original;
     creditPanel(d, fresh);
+    advancePanel(d, !fresh);
     filledFor = d.id;
     buttons();
     payment().catch((e) => say(e.message));
@@ -216,7 +295,7 @@ export function createInbox({ state, guard, refresh }) {
 
   return {
     hasDraft,
-    discard: () => { filledFor = null; },
+    discard: () => { filledFor = null; applyFields = null; undoDates.clear(); },
     open(id) {
       if (id !== selected) filledFor = null;
       selected = id;
