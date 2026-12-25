@@ -333,9 +333,9 @@ test("an uploaded document can be recorded as a credit note and reversed from th
   await upload("note");
   assert.equal($("as-credit").hidden, false);
   const fields = $("credit-form").elements;
-  const target = fields.invoice.children[1]!;
+  const target = $("credit-targets").children[0]!;
   assert.match(target.textContent, /120\.50 left · Acme Cloud INV-1/);
-  fields.invoice.value = target.value; fields.number.value = "CN-1"; fields.date.value = "2026-02-01"; fields.amount.value = "20.50";
+  target.onclick(); fields.number.value = "CN-1"; fields.date.value = "2026-02-01"; fields.amount.value = "20.50";
   confirms.answer = false;
   click("/bank"); // a half-entered credit note is an unsaved edit
   assert.equal(confirms.asked, 2);
@@ -610,4 +610,26 @@ test("the advance action prefills a supplier only when the bank line names exact
   assert.equal(offered("Transfer to Acme Cloud"), "");
   assert.equal(offered("Transfer to GLOBEX"), "Globex");
   assert.equal(offered("Deposit"), "");
+}));
+
+test("a credit note's invoice is found by typing and chosen with one press", () => withUi(async ({ $, upload, type, save, click, nav }) => {
+  for (let n = 1; n <= 9; n++) {
+    await upload(`i${n}`); type({ ...invoice, vendor: n === 9 ? "Globex" : "Acme Cloud", number: `INV-${n}` }); await save(); await $("post").onclick();
+  }
+  await upload("note");
+  const find = $("credit-find"), shown = () => $("credit-targets").children.map((b) => b.textContent);
+  const chosen = () => $("credit-form").elements.invoice.value;
+  assert.equal(shown().length, 6);
+  assert.match($("credit-more").textContent, /^3 more/);
+  find.value = "globex"; find.oninput();
+  assert.deepEqual(shown(), ["SGD 120.50 left · Globex INV-9"]);
+  find.onkeydown({ key: "Enter", preventDefault() {} });
+  const id = chosen();
+  assert.notEqual(id, "");
+  find.value = "acme"; find.oninput(); // the choice stays in sight while the search moves on
+  assert.equal(shown()[0], "SGD 120.50 left · Globex INV-9");
+  assert.equal($("credit-targets").children[0]!.attributes["aria-pressed"], "true");
+  find.value = "nothing"; find.oninput();
+  assert.equal(chosen(), id);
+  assert.equal($("credit-more").textContent, "No invoice matches.");
 }));

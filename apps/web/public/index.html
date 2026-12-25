@@ -57,7 +57,10 @@
         </form>
         <details id="as-credit" hidden><summary>This is a supplier credit note</summary>
           <form id="credit-form">
-            <label>Credits invoice<select name="invoice"></select></label>
+            <label>Credits invoice<input id="credit-find" type="search" autocomplete="off" placeholder="Supplier, number or amount"></label>
+            <input type="hidden" name="invoice">
+            <div id="credit-targets" class="picks" role="group" aria-label="Invoices this can credit"></div>
+            <p id="credit-more" class="hint" hidden></p>
             <label>Credit note number<input name="number" required maxlength="200"></label>
             <div class="pair"><label>Date<input name="date" type="date" required></label>
             <label>Amount<input name="amount" required inputmode="decimal" pattern="[0-9]{1,17}(\.[0-9]{1,2})?"></label></div>
