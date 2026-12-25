@@ -9,4 +9,4 @@ First versioned pre-release. A local, single-owner app.
 - Supplier credit notes and supplier advances.
 - Opening balances, trial balance and expense report, per currency.
 - Backup and restore.
-- `GET /health` reports status, version, commit and release time.
+- `GET /health`, on both the app and the preview port, reports status, version, commit and release time.

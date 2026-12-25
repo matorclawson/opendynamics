@@ -127,4 +127,7 @@ test("/health names the version and commit running, and claims no release time i
   assert.match(data.version, /^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
   assert.match(data.commit, /^([0-9a-f]{12})?$/); // empty outside a git checkout
   assert.ok(data.released_at === null || !Number.isNaN(Date.parse(data.released_at)));
+  const preview = await call("GET", "/health", undefined, {}, "preview");
+  assert.deepEqual([preview.status, preview.data], [200, data]);
+  assert.equal((await call("GET", "/health", undefined, { host: "evil.example" }, "preview")).status, 403);
 }));
