@@ -53,6 +53,31 @@ function original(tag: string): Buffer {
     chunk("tEXt", Buffer.from(`Comment\0SYNTHETIC ${tag}`)), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }
 
+/**
+ * A readable one-page PDF with 30 item lines that add up to the total, for checking a review against its original.
+ * The books keep only the total. Helvetica here covers Latin-1; other letters print as "?".
+ */
+function itemised(tag: string, head: string[], currency: string, cents: number): Buffer {
+  const text = (x: number, y: number, s: string) => `BT /F1 10 Tf ${x} ${y} Td (${s.replace(/[^\x20-\x7e\xa0-\xff]/g, "?").replace(/[\\()]/g, "\\$&")}) Tj ET`;
+  const each = Math.floor(cents / 30);
+  const body = [
+    ...head.map((line, i) => text(50, 800 - i * 16, line.slice(0, 90))),
+    ...Array.from({ length: 30 }, (_, i) => [text(50, 720 - i * 20, `${i + 1}. Synthetic service line ${i + 1}`), text(450, 720 - i * 20, money(i === 29 ? cents - each * 29 : each))].join("\n")),
+    text(350, 100, `Total ${currency} ${money(cents)}`), text(50, 40, `SYNTHETIC ${tag}`),
+  ].join("\n");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${Buffer.byteLength(body, "latin1")} >>\nstream\n${body}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const at = objects.map((o, i) => { const offset = Buffer.byteLength(pdf, "latin1"); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; return offset; });
+  const xref = Buffer.byteLength(pdf, "latin1");
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${at.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  return Buffer.from(`${pdf}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`, "latin1");
+}
+
 interface Plan { n: number; vendor: string; currency: string; cents: number; date: number; fate: "draft" | "reviewed" | "posted" | "paid" | "void" | "settled" | "part-advance" | "credited" }
 // Of every 20 invoices: the mix below. Advances and payments get their own bank row.
 const FATES: Plan["fate"][] = ["draft", "reviewed", "posted", "posted", "posted", "posted", "posted", "paid", "paid", "paid", "paid", "paid", "paid", "void", "settled", "part-advance", "part-advance", "credited", "posted", "paid"];
@@ -82,9 +107,10 @@ books.importRevolut(Buffer.from(csv.join("\n") + "\n"));
 const rows = new Map(books.bankTransactions().map((t) => [t.id, t]));
 
 for (const p of plans) {
-  const { id } = books.addDocument(original(`invoice ${p.n}`));
-  if (p.fate === "draft") continue;
   const number = p.n % 41 === 0 ? `INV-2026-${"0".repeat(60)}-${p.n}` : `INV-${p.n}`;
+  // Every tenth invoice is a long one, drafts among them.
+  const { id } = books.addDocument(p.n % 10 === 0 ? itemised(`invoice ${p.n}`, [p.vendor, `Invoice ${number}`, `Date ${day(p.date)}`], p.currency, p.cents) : original(`invoice ${p.n}`));
+  if (p.fate === "draft") continue;
   const { version } = books.review(id, { vendor: p.vendor, number, date: day(p.date), currency: p.currency, amount: money(p.cents), expenseAccount: EXPENSES[p.n % 4]! });
   if (p.fate === "reviewed") continue;
   // An advance is applied straight after posting, so the database checks as little history as it can.
