@@ -26,11 +26,16 @@ const reports = createReports(ctx);
 const shell = createShell({
   records: () => [
     ...state.docs.map((d) => ({ text: `${label(d)} · ${d.status}`, href: `/inbox/${d.id}` })),
-    ...state.bank.map((t) => ({ text: `Bank ${t.date ?? ""} ${t.description} ${t.currency} ${t.amount}`, href: "/bank" })),
+    ...state.bank.map((t) => ({ text: `Bank ${t.date ?? ""} ${t.description} ${t.currency} ${t.amount}`, href: `/bank?row=${encodeURIComponent(`${t.currency} ${t.id}`)}` })),
   ],
   navigate: (url) => router.navigate(url),
   isBusy: () => Boolean(document.body.inert),
   onDocument: () => Boolean(matchRoute(location.pathname)?.documentId),
+  step: (by) => {
+    if (matchRoute(location.pathname)?.page !== "page-inbox") return;
+    const id = inbox.neighbour(by);
+    if (id) router.navigate(`/inbox/${id}`);
+  },
 });
 
 function render() {
@@ -38,6 +43,7 @@ function render() {
   const match = matchRoute(location.pathname);
   if (loaded) inbox.open(match?.documentId ?? null);
   shell.route(match, inbox.title());
+  if (loaded && match?.page === "page-bank") bank.open(location.search);
   if (loaded && match?.page === "page-expenses") reports.open(location.search).catch((e) => say(e.message));
 }
 

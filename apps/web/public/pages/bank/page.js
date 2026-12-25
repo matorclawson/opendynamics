@@ -1,18 +1,40 @@
 // Imported bank rows and their expense categories.
-import { $, api, distinct, el, postJson, row, say } from "../../shell/dom.js";
+import { $, api, distinct, el, paged, postJson, row, say } from "../../shell/dom.js";
 
 export function createBank({ state, guard, refresh }) {
   // Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
+  const unconfirmed = new Map(); // bank row -> category chosen but not yet confirmed
+  let wanted = null; // the row a search result asked for
+  const lines = paged($("bank-more"), (count) => {
+    $("bank").replaceChildren(...state.bank.slice(0, count).map((t) => {
+      const tr = row(el("td", t.date ?? "", "mono"), el("td", t.description), el("td", t.state, "mono"), el("td", `${t.currency} ${t.amount}`, "num"), el("td", t.fee, "num"), categoryCell(t));
+      if (`${t.currency} ${t.id}` === wanted) tr.setAttribute("aria-current", "true");
+      return tr;
+    }));
+  });
+  function draw() {
+    const at = state.bank.findIndex((t) => `${t.currency} ${t.id}` === wanted);
+    lines.render(state.bank.length, at + 1);
+    return $("bank").children[at];
+  }
+
   function categoryCell(t) {
     const td = document.createElement("td"), select = document.createElement("select"), save = el("button", "Confirm");
     select.append(new Option("— choose —", ""), ...state.accounts.map((a) => new Option(a.name, a.id)));
-    select.value = t.category ?? t.suggestion ?? "";
+    const offered = t.category ?? t.suggestion ?? "", key = `${t.currency} ${t.id}`;
+    // A choice made but not confirmed outlives a reload of the list.
+    select.value = unconfirmed.get(key) ?? offered;
     select.setAttribute("aria-label", `Category for ${t.description}`);
     const sync = () => { save.disabled = !select.value || select.value === t.category; };
-    select.onchange = () => { say(""); sync(); };
+    select.onchange = () => {
+      say("");
+      if (select.value === offered) unconfirmed.delete(key); else unconfirmed.set(key, select.value);
+      sync();
+    };
     sync();
     save.onclick = guard(async () => {
       await postJson("/api/bank/category", { id: t.id, currency: t.currency, revision: t.revision, account: select.value });
+      unconfirmed.delete(key);
       await refresh();
     });
     td.append(select, save, el("small", t.changed ? " changed: confirm again" : t.category ? "" : t.suggestion ? " suggested" : ""));
@@ -67,10 +89,14 @@ export function createBank({ state, guard, refresh }) {
     return td;
   }
 
-  function advances() {
+  const held = paged($("advances-more"), (count) => {
     const typed = new Map([...reversalDates].filter(([, r]) => r.input.value !== r.initial).map(([id, r]) => [id, r.input.value]));
     reversalDates.clear();
-    $("advances").replaceChildren(...state.advances.map((a) => advanceRow(a, typed.get(a.id))));
+    $("advances").replaceChildren(...state.advances.slice(0, count).map((a) => advanceRow(a, typed.get(a.id))));
+  }, 25);
+
+  function advances() {
+    held.render(state.advances.length);
     $("advances-empty").hidden = state.advances.length > 0;
     const select = $("advance-form").elements.row, chosen = select.value;
     const free = state.bank.filter((t) => t.canRecordAdvance);
@@ -82,10 +108,14 @@ export function createBank({ state, guard, refresh }) {
   }
 
   return {
+    /** `?row=` names one transaction: draw as far as it, mark it and bring it into view. */
+    open(search) {
+      wanted = new URLSearchParams(search).get("row");
+      draw()?.scrollIntoView?.({ block: "center" });
+    },
     async load() {
       state.bank = await api("/api/bank");
-      $("bank").replaceChildren(...state.bank.map((t) =>
-        row(el("td", t.date ?? "", "mono"), el("td", t.description), el("td", t.state, "mono"), el("td", `${t.currency} ${t.amount}`, "num"), el("td", t.fee, "num"), categoryCell(t))));
+      draw();
       $("bank-empty").hidden = state.bank.length > 0;
       state.advances = await api("/api/advances");
       advances();

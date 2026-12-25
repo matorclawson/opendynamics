@@ -12,7 +12,7 @@ function link(text, href, cls) {
   return a;
 }
 
-export function createShell({ records, navigate, isBusy, onDocument }) {
+export function createShell({ records, navigate, isBusy, onDocument, step }) {
   const root = document.documentElement;
   const stored = () => { try { return localStorage.getItem("od-theme"); } catch { return null; } };
   let theme = THEMES.includes(stored()) ? stored() : "light";
@@ -81,7 +81,9 @@ export function createShell({ records, navigate, isBusy, onDocument }) {
   $("search").onclick = openPalette;
   $("palette-q").oninput = find;
   $("palette-q").onkeydown = (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    // A search field would spend the first Esc on clearing itself.
+    if (e.key === "Escape") { e.preventDefault(); $("palette").close(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       active = (active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % (hits.length || 1);
       paintHits();
@@ -102,6 +104,7 @@ export function createShell({ records, navigate, isBusy, onDocument }) {
     } else if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
     else if (e.key === "/") { e.preventDefault(); openPalette(); }
     else if (e.key === "?" && !isBusy()) $("help").showModal();
+    else if (e.key === "j" || e.key === "k") step(e.key === "j" ? 1 : -1);
   });
 
   return {

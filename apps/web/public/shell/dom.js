@@ -16,3 +16,12 @@ export const distinct = (items, text, id) => {
   const all = items.map(text);
   return items.map((x, i) => (all.indexOf(all[i]) === all.lastIndexOf(all[i]) ? all[i] : `${all[i]} · row ${id(x)}`));
 };
+// A long list is drawn a page at a time; the button at its end draws the next one as it comes into view.
+export function paged(button, draw, size = 100) {
+  let shown = size, total = 0;
+  const paint = () => { draw(Math.min(shown, total)); button.hidden = shown >= total; };
+  button.onclick = () => { shown += size; paint(); };
+  if (typeof IntersectionObserver === "function")
+    new IntersectionObserver(([e]) => { if (e.isIntersecting && !button.hidden) button.onclick(); }, { rootMargin: "200px" }).observe(button);
+  return { render(count, atLeast = 0) { total = count; while (shown < atLeast) shown += size; paint(); } };
+}

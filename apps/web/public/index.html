@@ -38,7 +38,7 @@
 <div id="load-error" class="card alert" role="alert" hidden><p>Your books could not be loaded, so nothing is shown. This does not mean they are empty.</p><button type="button" id="retry">Try again</button></div>
 <div id="books" hidden>
   <section id="page-inbox" class="page" hidden>
-    <nav class="card" aria-label="Inbox"><h2>Inbox</h2><ul id="inbox"></ul><p id="inbox-empty" class="hint">No documents yet. Add a PDF or an image of an invoice to start.</p></nav>
+    <nav class="card" aria-label="Inbox"><h2>Inbox</h2><ul id="inbox"></ul><button type="button" id="inbox-more" class="wide" hidden>Show more</button><p id="inbox-empty" class="hint">No documents yet. Add a PDF or an image of an invoice to start.</p></nav>
     <p id="pick" class="card hint">Choose a document from the inbox to review it against its original.</p>
     <div id="missing" class="card" hidden><p>That document is not in these books.</p><a class="button" href="/inbox" data-link>Back to Inbox</a></div>
     <section id="detail" hidden>
@@ -78,12 +78,14 @@
     <div class="card"><div class="card-head"><h1>Bank transactions</h1><label class="button upload">Import CSV<input id="csv" type="file" accept=".csv,text/csv"></label></div>
       <p class="hint">Revolut Business CSV export.</p>
       <table class="ledger stack"><thead><tr><th>Date</th><th>Description</th><th>State</th><th class="num">Amount</th><th class="num">Fee</th><th>Category</th></tr></thead><tbody id="bank"></tbody></table>
+      <button type="button" id="bank-more" class="wide" hidden>Show more</button>
       <p id="bank-empty" class="hint">No bank rows yet. Import a CSV to match payments.</p></div>
     <div class="card advances"><h2>Supplier advances</h2>
       <p class="hint">Money paid to a supplier before their invoice. Record it here, then apply it on the invoice.</p>
       <form id="advance-form"><label>Payment out<select name="row"></select></label><label>Supplier<input name="vendor" required maxlength="200" list="suppliers"></label><button class="primary">Record advance</button></form>
       <datalist id="suppliers"></datalist>
       <div class="scroll"><table class="ledger stack"><thead><tr><th>Paid</th><th>Supplier</th><th class="num">Amount</th><th class="num">Left</th><th>Undo</th></tr></thead><tbody id="advances"></tbody></table></div>
+      <button type="button" id="advances-more" class="wide" hidden>Show more</button>
       <p id="advances-empty" class="hint">No advances recorded.</p></div>
   </section>
   <section id="page-reports" class="page" hidden>
@@ -110,7 +112,7 @@
 </main>
 </div>
 <dialog id="palette" aria-label="Search"><input id="palette-q" type="search" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" placeholder="Search pages, documents and bank rows" aria-label="Search" autocomplete="off"><ul id="palette-list" role="listbox" aria-label="Results"></ul></dialog>
-<dialog id="help" aria-labelledby="help-title"><h2 id="help-title">Shortcuts</h2><dl><dt><kbd>⌘K</kbd> <kbd>Ctrl K</kbd> <kbd>/</kbd></dt><dd>Search and jump</dd><dt><kbd>Esc</kbd></dt><dd>Close, or leave a document for the inbox</dd><dt><kbd>?</kbd></dt><dd>This list</dd></dl><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="help" aria-labelledby="help-title"><h2 id="help-title">Shortcuts</h2><dl><dt><kbd>⌘K</kbd> <kbd>Ctrl K</kbd> <kbd>/</kbd></dt><dd>Search and jump</dd><dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>Next or previous document</dd><dt><kbd>Esc</kbd></dt><dd>Close, or leave a document for the inbox</dd><dt><kbd>?</kbd></dt><dd>This list</dd></dl><form method="dialog"><button>Close</button></form></dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

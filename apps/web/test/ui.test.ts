@@ -521,3 +521,39 @@ test("a later advance reversal does not make its bank row eligible again", () =>
   assert.equal(books.bankTransactions()[0]!.canRecordAdvance, false);
   assert.equal(fields.row.children.length, 1);
 }));
+
+test("long lists are drawn a page at a time; J, K and a search result reach any row", () => withUi(async ({ $, books, nav, key, click }) => {
+  for (let i = 0; i < 105; i++) books.addDocument(Buffer.from(`%PDF-1.4\n% synthetic ${i}\n`));
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
+    + Array.from({ length: 150 }, (_, i) => `r${i},2026-01-05,COMPLETED,Shop ${i},-1.00,0.00,SGD\n`).join(""))];
+  await $("csv").onchange(); // reloads every list
+  assert.equal($("inbox").children.length, 100);
+  $("inbox-more").onclick();
+  assert.equal($("inbox").children.length, 105);
+  assert.equal($("inbox-more").hidden, true);
+  assert.equal($("bank").children.length, 100);
+
+  click("/inbox");
+  const docs = books.documents();
+  key("j");
+  assert.equal(nav.url(), `/inbox/${docs[0]!.id}`);
+  key("j"); key("j"); key("k");
+  assert.equal(nav.url(), `/inbox/${docs[1]!.id}`);
+
+  const last = books.bankTransactions().at(-1)!;
+  key("k", { metaKey: true }); // Cmd+K: the search palette
+  $("palette-q").value = last.description;
+  $("palette-q").oninput();
+  $("palette-q").onkeydown({ key: "Enter", preventDefault() {} });
+  assert.equal(nav.url(), `/bank?row=${encodeURIComponent(`SGD ${last.id}`)}`);
+  assert.equal($("bank").children.length, 150);
+  assert.equal($("bank").children.at(-1)!.attributes["aria-current"], "true");
+
+  // A category picked but not confirmed outlives an unrelated reload.
+  const picked = () => $("bank").children[0]!.find((e) => e.tagName === "SELECT")!;
+  picked().value = "travel"; picked().onchange();
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\nnew,2026-01-01,COMPLETED,Old,-1.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  assert.equal(picked().value, "travel");
+}));

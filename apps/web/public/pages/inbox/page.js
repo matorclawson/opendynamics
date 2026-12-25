@@ -1,5 +1,5 @@
 // Inbox and one document: original, review, posting, payment and the journal legs behind it.
-import { $, api, distinct, el, postJson, row, say } from "../../shell/dom.js";
+import { $, api, distinct, el, paged, postJson, row, say } from "../../shell/dom.js";
 
 // Amounts arrive as decimal strings with two places; compare and subtract them as whole cents.
 const cents = (s) => BigInt(s.replace(".", ""));
@@ -21,7 +21,9 @@ export function createInbox({ state, guard, refresh }) {
   const values = () => JSON.stringify([...form.elements].filter((f) => f.name).map((f) => f.value));
   const formEdited = () => values() !== baseline;
   const creditEdited = () => ["invoice", "number", "date", "amount"].some((n) => credit.elements[n].value !== "");
-  const hasDraft = () => filledFor !== null && filledFor === selected && (formEdited() || creditEdited() || applyEdited() || undoEdited() || $("reversal-date").value !== dateBaseline);
+  const hasDraft = () => filledFor !== null && filledFor === selected && (formEdited() || creditEdited() || applyEdited() || undoEdited() || $("reversal-date").value !== dateBaseline || creditDateEdited());
+
+  const creditDateEdited = () => Boolean(current()?.creditNote) && $("credit-reversal-date").value !== current().creditNote.date;
 
   // Advances paid to this supplier: what is applied here, and what could still be.
   let applyFields = null; // the apply controls on screen, and what was suggested in them
@@ -140,8 +142,8 @@ export function createInbox({ state, guard, refresh }) {
     $("unsaved").hidden = !formEdited();
   }
 
-  function list() {
-    $("inbox").replaceChildren(...state.docs.map((d) => {
+  const rows = paged($("inbox-more"), (count) => {
+    $("inbox").replaceChildren(...state.docs.slice(0, count).map((d) => {
       const a = el("a", "", "item");
       a.href = `/inbox/${d.id}`;
       a.setAttribute("data-link", "");
@@ -151,7 +153,14 @@ export function createInbox({ state, guard, refresh }) {
       li.append(a);
       return li;
     }));
+  });
+  let revealed = null;
+  function list() {
+    rows.render(state.docs.length, state.docs.findIndex((d) => d.id === selected) + 1);
     $("inbox-empty").hidden = state.docs.length > 0;
+    // Only on arriving at a document: a reload must not move the list under the reader.
+    if (selected !== revealed) $("inbox").children[state.docs.findIndex((d) => d.id === selected)]?.scrollIntoView?.({ block: "nearest" });
+    revealed = selected;
   }
 
   function render() {
@@ -295,6 +304,11 @@ export function createInbox({ state, guard, refresh }) {
 
   return {
     hasDraft,
+    /** The document `by` places along the list from the open one, for J and K. */
+    neighbour(by) {
+      const at = state.docs.findIndex((d) => d.id === selected);
+      return state.docs[at < 0 ? 0 : at + by]?.id;
+    },
     discard: () => { filledFor = null; applyFields = null; undoDates.clear(); },
     open(id) {
       if (id !== selected) filledFor = null;
