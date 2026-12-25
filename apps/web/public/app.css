@@ -86,8 +86,8 @@ label.button { flex-direction: row; }
 .actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin: .75rem 0 0; }
 .actions label { flex: 1; min-width: 8rem; }
 #payment, #advance-panel:not(:empty) { margin-top: 1rem; }
-#advance-form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
-#advance-form label { flex: 1; min-width: 12rem; }
+.advance { display: inline-flex; flex-wrap: wrap; gap: .4rem; align-items: center; vertical-align: middle; }
+.advance input { width: 12rem; }
 .advances { margin-top: 1.25rem; }
 #advances td:last-child { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 #advances input { width: 10rem; }
@@ -105,7 +105,7 @@ td { border-bottom: 1px solid var(--zeo-border-hair); }
 .num { text-align: right; white-space: nowrap; }
 td.mono { white-space: nowrap; }
 .scroll { overflow-x: auto; }
-#bank td:last-child { white-space: nowrap; }
+#bank td:nth-child(2) { overflow-wrap: anywhere; }
 #bank select { width: 12rem; margin-right: .5rem; }
 #bank td button { margin-right: .5rem; }
 #range { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }

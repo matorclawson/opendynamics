@@ -1,8 +1,45 @@
 // Imported bank rows and their expense categories.
-import { $, api, distinct, el, postJson, row, say } from "../../shell/dom.js";
+import { $, api, el, postJson, row, say } from "../../shell/dom.js";
 
 export function createBank({ state, guard, refresh }) {
   // Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
+  const advancing = new Map(); // bank row -> supplier being typed for "Paid in advance"
+  // The supplier is usually named in the bank line itself.
+  const namedIn = (text) => state.docs.flatMap((d) => (d.review ? [d.review.vendor] : [])).find((v) => text.toLowerCase().includes(v.toLowerCase())) ?? "";
+
+  function advanceControls(t, key) {
+    const box = el("span", "", "advance");
+    const show = () => {
+      if (!advancing.has(key)) {
+        const start = el("button", "Paid in advance");
+        start.type = "button";
+        start.onclick = () => { say(""); advancing.set(key, namedIn(t.description)); show(); };
+        return box.replaceChildren(start);
+      }
+      const vendor = Object.assign(document.createElement("input"), { value: advancing.get(key) });
+      vendor.setAttribute("list", "suppliers");
+      vendor.setAttribute("aria-label", `Supplier paid in advance: ${t.description}`);
+      vendor.oninput = () => { say(""); advancing.set(key, vendor.value); };
+      const record = el("button", "Record advance", "primary");
+      record.type = "button";
+      record.onclick = guard(async () => {
+        if (!vendor.value.trim()) throw new Error("Name the supplier who was paid.");
+        if (!confirm(`Record ${t.currency} ${t.amount} of ${t.date} as paid in advance to ${vendor.value}?`)) return;
+        await postJson("/api/advances", { bankId: t.id, currency: t.currency, revision: t.revision, vendor: vendor.value });
+        advancing.delete(key);
+        say("Advance recorded.");
+        await refresh();
+      });
+      vendor.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); record.onclick(); } };
+      const cancel = el("button", "Cancel");
+      cancel.type = "button";
+      cancel.onclick = () => { advancing.delete(key); show(); };
+      box.replaceChildren(vendor, record, cancel);
+    };
+    show();
+    return box;
+  }
+
   function categoryCell(t) {
     const td = document.createElement("td"), select = document.createElement("select"), save = el("button", "Confirm");
     select.append(new Option("— choose —", ""), ...state.accounts.map((a) => new Option(a.name, a.id)));
@@ -16,6 +53,8 @@ export function createBank({ state, guard, refresh }) {
       await refresh();
     });
     td.append(select, save, el("small", t.changed ? " changed: confirm again" : t.category ? "" : t.suggestion ? " suggested" : ""));
+    if (t.usedAs) td.append(el("small", ` ${t.usedAs}`));
+    if (t.canRecordAdvance) td.append(advanceControls(t, `${t.currency} ${t.id}`));
     return td;
   }
 
@@ -25,18 +64,6 @@ export function createBank({ state, guard, refresh }) {
     $("csv").value = "";
     const { added, unchanged } = await api("/api/bank/import", { method: "POST", body: file });
     say(`Imported ${added} new or changed rows; ${unchanged} unchanged.`);
-    await refresh();
-  });
-
-  $("advance-form").oninput = () => say("");
-  $("advance-form").onsubmit = guard(async () => {
-    const { row: chosen, vendor } = $("advance-form").elements;
-    const t = state.bank.find((x) => `${x.currency} ${x.id}` === chosen.value);
-    if (!t) throw new Error("Choose the payment that was made in advance.");
-    if (!confirm(`Record ${t.currency} ${t.amount} of ${t.date} as paid in advance to ${vendor.value}?`)) return;
-    await postJson("/api/advances", { bankId: t.id, currency: t.currency, revision: t.revision, vendor: vendor.value });
-    $("advance-form").reset();
-    say("Advance recorded.");
     await refresh();
   });
 
@@ -72,11 +99,6 @@ export function createBank({ state, guard, refresh }) {
     reversalDates.clear();
     $("advances").replaceChildren(...state.advances.map((a) => advanceRow(a, typed.get(a.id))));
     $("advances-empty").hidden = state.advances.length > 0;
-    const select = $("advance-form").elements.row, chosen = select.value;
-    const free = state.bank.filter((t) => t.canRecordAdvance);
-    const names = distinct(free, (t) => `${t.date} · ${t.currency} ${t.amount} · ${t.description}`, (t) => t.id);
-    select.replaceChildren(new Option("— choose —", ""), ...free.map((t, i) => new Option(names[i], `${t.currency} ${t.id}`)));
-    select.value = free.some((t) => `${t.currency} ${t.id}` === chosen) ? chosen : "";
     const vendors = [...new Set(state.docs.flatMap((d) => (d.review ? [d.review.vendor] : [])))];
     $("suppliers").replaceChildren(...vendors.map((n) => new Option(n, n)));
   }
