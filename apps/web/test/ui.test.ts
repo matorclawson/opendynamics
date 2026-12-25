@@ -633,3 +633,26 @@ test("a credit note's invoice is found by typing and chosen with one press", () 
   assert.equal(chosen(), id);
   assert.equal($("credit-more").textContent, "No invoice matches.");
 }));
+
+test("a bank row offers the invoice it pays, and one confirm records it", () => withUi(async ({ $, books, confirms, upload, type, save, click }) => {
+  for (const [tag, vendor, amount] of [["a", "Acme Cloud", "60.00"], ["b", "Globex", "60.00"], ["c", "Initech", "75.00"]] as const) {
+    await upload(tag); type({ ...invoice, vendor, amount, number: tag }); await save(); await $("post").onclick();
+  }
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
+    + "p,2026-02-05,COMPLETED,GLOBEX,-60.00,0.00,SGD\nlate,2026-06-01,COMPLETED,Acme Cloud,-60.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  const offers = (description: string) => {
+    const tr = $("bank").children.find((r) => r.textContent.includes(description))!;
+    const found: string[] = [];
+    tr.find((e) => { if (e.tagName === "BUTTON" && e.textContent.startsWith("Pays ")) found.push(e.textContent); return false; });
+    return { found, press: () => tr.find((e) => e.textContent === found[0] && e.tagName === "BUTTON")!.onclick() };
+  };
+  assert.deepEqual(offers("GLOBEX").found, ["Pays Globex b", "Pays Acme Cloud a"]); // the named supplier first
+  assert.deepEqual(offers("Acme Cloud").found, []); // more than 60 days after the invoices
+  const asked = confirms.asked;
+  await offers("GLOBEX").press();
+  assert.equal(confirms.asked, asked + 1);
+  assert.equal(books.documents().find((d) => d.review?.vendor === "Globex")!.status, "paid");
+  assert.deepEqual(offers("GLOBEX").found, []); // the row is used
+}));

@@ -73,6 +73,7 @@ label.zeo-btn { flex-direction: row; }
 #as-credit { margin-top: 1rem; border-top: 1px solid var(--zeo-border-hair); padding-top: .75rem; }
 #as-credit summary { cursor: pointer; font-weight: 600; }
 #credit-form { display: flex; flex-direction: column; gap: .6rem; margin-top: .75rem; }
+.zeo-btn.pays { text-transform: none; letter-spacing: normal; text-align: left; white-space: normal; height: auto; min-height: 2rem; padding: .5rem .75rem; line-height: 1.35; }
 .picks { display: flex; flex-direction: column; gap: .4rem; }
 .picks .zeo-btn { justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; text-transform: none; letter-spacing: normal; font-family: var(--zeo-font-mono); font-weight: 400; line-height: 1.35; height: auto; padding: .5rem .75rem; flex: none; }
 #credit-form .pair { grid-template-columns: minmax(0, 1fr) 7rem; }
