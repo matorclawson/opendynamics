@@ -11,6 +11,16 @@ export function createBank({ state, guard, refresh }) {
     $("confirm-all").textContent = `Confirm ${n} suggestions`;
   }
   let drawn = null; // the list the rows on screen were built from
+  let payOnly = false, list = []; // the rows the table is showing: all of them, or those that pay an invoice
+  function choose() {
+    const paying = state.bank.filter((t) => payable(t).length);
+    payOnly = payOnly && paying.length > 0;
+    list = payOnly ? paying : state.bank;
+    $("only-paying").hidden = paying.length === 0;
+    $("only-paying").textContent = `Pays an invoice (${paying.length})`;
+    $("only-paying").setAttribute("aria-pressed", String(payOnly));
+  }
+  $("only-paying").onclick = () => { say(""); payOnly = !payOnly; wanted = null; choose(); draw(); };
   const line = (t) => {
     const what = el("td", t.description);
     // Said only when it is not the usual case.
@@ -20,15 +30,15 @@ export function createBank({ state, guard, refresh }) {
   };
   const lines = paged($("bank-more"), (count) => {
     // A further page is added below; rows already there keep their focus and what is open on them.
-    if (drawn === state.bank && $("bank").children.length <= count) $("bank").append(...state.bank.slice($("bank").children.length, count).map(line));
-    else $("bank").replaceChildren(...state.bank.slice(0, count).map(line));
-    drawn = state.bank;
-    suggested = state.bank.slice(0, count).filter((t) => !t.category && t.suggestion);
+    if (drawn === list && $("bank").children.length <= count) $("bank").append(...list.slice($("bank").children.length, count).map(line));
+    else $("bank").replaceChildren(...list.slice(0, count).map(line));
+    drawn = list;
+    suggested = list.slice(0, count).filter((t) => !t.category && t.suggestion);
     countSuggestions();
   });
   function draw() {
-    const at = state.bank.findIndex((t) => `${t.currency} ${t.id}` === wanted);
-    lines.render(state.bank.length, at + 1);
+    const at = list.findIndex((t) => `${t.currency} ${t.id}` === wanted);
+    lines.render(list.length, at + 1);
     [...$("bank").children].forEach((tr, i) => tr.setAttribute("aria-current", String(i === at)));
     return $("bank").children[at];
   }
@@ -206,6 +216,7 @@ export function createBank({ state, guard, refresh }) {
     /** `?row=` names one transaction: draw as far as it, mark it and bring it into view. */
     open(search) {
       wanted = new URLSearchParams(search).get("row");
+      if (wanted && payOnly) { payOnly = false; choose(); } // the row asked for may not be one of those
       const tr = draw();
       if (!tr || !wanted) return;
       tr.scrollIntoView?.({ block: "center" });
@@ -215,6 +226,7 @@ export function createBank({ state, guard, refresh }) {
     async load() {
       state.bank = await api("/api/bank");
       indexOwing();
+      choose();
       draw();
       $("bank-empty").hidden = state.bank.length > 0;
       state.advances = await api("/api/advances");

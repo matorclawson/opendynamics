@@ -650,9 +650,18 @@ test("a bank row offers the invoice it pays, and one confirm records it", () => 
   };
   assert.deepEqual(offers("GLOBEX").found, ["Pays Globex b", "Pays Acme Cloud a"]); // the named supplier first
   assert.deepEqual(offers("Acme Cloud").found, []); // more than 60 days after the invoices
+  const only = $("only-paying"), rows = () => $("bank").children.length;
+  assert.equal(only.textContent, "Pays an invoice (1)");
+  only.onclick();
+  assert.equal(rows(), 1);
+  only.onclick();
+  assert.equal(rows(), 2);
+  only.onclick();
   const asked = confirms.asked;
   await offers("GLOBEX").press();
   assert.equal(confirms.asked, asked + 1);
   assert.equal(books.documents().find((d) => d.review?.vendor === "Globex")!.status, "paid");
   assert.deepEqual(offers("GLOBEX").found, []); // the row is used
+  assert.equal(only.hidden, true); // nothing left to filter to, so every row is back
+  assert.equal(rows(), 2);
 }));
