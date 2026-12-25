@@ -26,7 +26,7 @@ export function createInbox({ state, guard, refresh }) {
   // Advances paid to this supplier: what is applied here, and what could still be.
   let applyFields = null; // the apply controls on screen, and what was suggested in them
   const undoDates = new Map(); // application id -> its reversal date input and the date it started with
-  const applyEdited = () => Boolean(applyFields) && ["amount", "date"].some((n) => applyFields[n].value !== applyFields.suggested[n]);
+  const applyEdited = () => Boolean(applyFields) && (applyFields.typed.amount || applyFields.typed.date);
   const undoEdited = () => [...undoDates.values()].some((u) => u.input.value !== u.initial);
   const field = (text, node) => { const l = el("label", text); l.append(node); return l; };
   const dateInput = (value, min) => Object.assign(document.createElement("input"), { type: "date", value, min });
@@ -38,7 +38,7 @@ export function createInbox({ state, guard, refresh }) {
       for (const [id, u] of undoDates) if (u.input.value !== u.initial) typed.dates.set(id, u.input.value);
       if (applyFields) {
         typed.advance = applyFields.select.value;
-        for (const n of ["amount", "date"]) if (applyFields[n].value !== applyFields.suggested[n]) typed[n] = applyFields[n].value;
+        for (const n of ["amount", "date"]) if (applyFields.typed[n]) typed[n] = applyFields[n].value;
       }
     }
     applyFields = null;
@@ -71,19 +71,21 @@ export function createInbox({ state, guard, refresh }) {
     const options = usable.map((a) => new Option(`${a.remaining} left · ${named.get(a.id)}`, a.id));
     select.append(...options);
     const amount = document.createElement("input"), date = dateInput("", "");
-    const controls = { select, amount, date, suggested: { amount: "", date: "" } };
+    // Typed is remembered from the keystroke: a typed value can equal one advance's suggestion and not the next.
+    const controls = { select, amount, date, suggested: { amount: "", date: "" }, typed: { amount: false, date: false } };
+    for (const n of ["amount", "date"]) controls[n].oninput = () => { say(""); controls.typed[n] = controls[n].value !== controls.suggested[n]; };
     // Another advance brings new suggestions, but never over something typed.
     const fill = () => {
       const a = usable.find((x) => x.id === select.value) ?? usable[0];
       const left = cents(a.remaining);
       const next = { amount: money(left < owed ? left : owed), date: a.date > d.review.date ? a.date : d.review.date };
-      for (const n of ["amount", "date"]) if (controls[n].value === controls.suggested[n]) controls[n].value = next[n];
+      for (const n of ["amount", "date"]) if (!controls.typed[n]) controls[n].value = next[n];
       controls.suggested = next;
     };
     select.value = usable.some((a) => a.id === typed.advance) ? typed.advance : usable[0].id;
     select.onchange = () => { say(""); fill(); };
     fill();
-    for (const n of ["amount", "date"]) if (typed[n] !== undefined) controls[n].value = typed[n];
+    for (const n of ["amount", "date"]) if (typed[n] !== undefined) { controls[n].value = typed[n]; controls.typed[n] = true; }
     applyFields = controls;
     const apply = el("button", "Apply advance", "primary");
     apply.type = "button";

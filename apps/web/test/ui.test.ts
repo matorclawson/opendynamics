@@ -416,7 +416,7 @@ test("an advance is recorded from the bank, applied on the invoice and undone ag
   const amount = panel.find((e) => e.tagName === "INPUT" && !e.type)!;
   assert.equal(amount.value, "60.00");
   assert.equal(unload(), false);
-  amount.value = "50.00";
+  amount.value = "50.00"; amount.oninput();
   assert.equal(unload(), true);
   confirms.answer = true;
   await panel.find((e) => e.tagName === "BUTTON" && e.textContent === "Apply advance")!.onclick();
@@ -455,7 +455,7 @@ test("advances: the ledger's supplier matching, distinct choices, and nothing ty
   assert.equal(select().children.length, 2);
   const [one, two] = select().children;
   assert.notEqual(one!.textContent, two!.textContent);
-  amount().value = "12.34";
+  amount().value = "12.34"; amount().oninput();
   select().value = two!.value; select().onchange();
   assert.equal(amount().value, "12.34");
   await csv("third"); // an unrelated reload
@@ -476,4 +476,30 @@ test("advances: the ledger's supplier matching, distinct choices, and nothing ty
   await csv("fifth");
   assert.equal(bankDate().value, "2026-02-21");
   assert.equal(books.advances().length, 2);
+}));
+
+test("a typed amount that matches one advance's suggestion survives the next choice", () => withUi(async ({ $, upload, type, save, click, nav }) => {
+  await upload("a");
+  type(invoice);
+  await save();
+  await $("post").onclick();
+  const posted = nav.url();
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
+    + [60, 40, 30].map((n) => `a${n},2026-01-05,COMPLETED,Deposit ${n},-${n}.00,0.00,SGD\n`).join(""))];
+  await $("csv").onchange();
+  const fields = $("advance-form").elements;
+  for (let i = 0; i < 3; i++) {
+    fields.row.value = fields.row.children[1]!.value; fields.vendor.value = invoice.vendor;
+    await $("advance-form").onsubmit();
+  }
+  click(posted);
+  const panel = $("advance-panel");
+  const select = panel.find((e) => e.tagName === "SELECT")!, amount = panel.find((e) => e.tagName === "INPUT" && !e.type)!;
+  const pick = (left: string) => { select.value = select.children.find((o) => o.textContent.startsWith(`${left} left`))!.value; select.onchange(); };
+  pick("60.00");
+  amount.value = "40.00"; amount.oninput();
+  pick("40.00");
+  pick("30.00");
+  assert.equal(amount.value, "40.00");
 }));
