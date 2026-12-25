@@ -300,8 +300,10 @@ export class Books {
 
   /** Active advances, what is left of each, and where the rest went. */
   advances() {
-    return this.all<{ entry_id: string; vendor_key: string; currency: string; amount: bigint; upstream_id: string; date: string }>(
-      `SELECT a.entry_id, a.vendor_key, a.currency, a.amount, a.upstream_id, e.accounting_date AS date FROM active_advance a
+    return this.all<{ entry_id: string; vendor_key: string; currency: string; amount: bigint; upstream_id: string; description: string; date: string }>(
+      `SELECT a.entry_id, a.vendor_key, a.currency, a.amount, a.upstream_id, t.description, e.accounting_date AS date FROM active_advance a
+       JOIN bank_transaction t ON t.company_id = a.company_id AND t.provider = a.provider AND t.upstream_id = a.upstream_id
+         AND t.currency = a.currency AND t.revision = a.revision
        JOIN journal_entry e ON e.company_id = a.company_id AND e.id = a.entry_id WHERE a.company_id = ? ORDER BY e.accounting_date, a.entry_id`, this.company)
       .map((a) => {
         const used = this.all<{ entry_id: string; invoice_document_id: string; amount: bigint; date: string }>(
@@ -309,7 +311,7 @@ export class Books {
            JOIN journal_entry e ON e.company_id = p.company_id AND e.id = p.entry_id
            WHERE p.company_id = ? AND p.advance_entry_id = ? ORDER BY e.accounting_date, p.entry_id`, this.company, a.entry_id);
         return {
-          id: a.entry_id, vendor: a.vendor_key, currency: a.currency, amount: formatAmount(a.amount), bankId: a.upstream_id, date: a.date,
+          id: a.entry_id, vendor: a.vendor_key, currency: a.currency, amount: formatAmount(a.amount), bankId: a.upstream_id, description: a.description, date: a.date,
           remaining: formatAmount(used.reduce((left, p) => left - p.amount, a.amount)),
           applications: used.map((p) => ({ id: p.entry_id, invoice: p.invoice_document_id, amount: formatAmount(p.amount), date: p.date })),
         };
@@ -582,8 +584,8 @@ export class Books {
       "SELECT id, media_type, received_at FROM document WHERE company_id = ? ORDER BY received_at DESC, id", this.company,
     ).map((d) => {
       // Show what was typed; the normalized keys are only for duplicate detection.
-      const r = this.one<{ version: bigint; vendor: string; number: string; accounting_date: string; currency: string; amount: bigint; expense_account_id: string }>(
-        `SELECT r.version, r.accounting_date, r.currency, r.amount, r.expense_account_id,
+      const r = this.one<{ version: bigint; vendor: string; number: string; accounting_date: string; currency: string; amount: bigint; expense_account_id: string; vendor_key: string }>(
+        `SELECT r.version, r.vendor_key, r.accounting_date, r.currency, r.amount, r.expense_account_id,
            COALESCE(json_extract(x.result, '$.vendor'), r.vendor_key) AS vendor,
            COALESCE(json_extract(x.result, '$.number'), r.number_key) AS number
          FROM expense_review r JOIN expense_extraction x
@@ -605,6 +607,8 @@ export class Books {
         supplierHolds: credited && this.credited(d.id, "supplier-credits") ? formatAmount(this.credited(d.id, "supplier-credits")) : null,
         creditNote: note ? { invoice: note.invoice_document_id, number: note.number_key, amount: formatAmount(note.amount), currency: noteEntry!.currency, date: noteEntry!.date } : null,
         paidOn: paid?.date ?? null,
+        // The ledger's own supplier key, so the screen matches advances exactly as posting does.
+        supplierKey: r?.vendor_key ?? null,
         review: r ? { version: Number(r.version), vendor: r.vendor, number: r.number, date: r.accounting_date, currency: r.currency, amount: formatAmount(r.amount), expenseAccount: r.expense_account_id } : null,
       };
     });
@@ -652,11 +656,19 @@ export class Books {
   }
 
   bankTransactions() {
-    return this.latestBank().map((t) => ({
-      id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
-      fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? suggestCategory(t.description),
-      revision: Number(t.revision), changed: !t.category && t.previous !== null,
-    }));
+    return this.latestBank().map((t) => {
+      const usedAs = this.advanceOfRow(t.upstream_id, t.currency) ? "advance" : this.activeMatchOfRow(t.upstream_id, t.currency) ? "payment" : null;
+      const canRecordAdvance = usedAs === null && t.state === "COMPLETED" && t.amount < 0n && t.fee === 0n
+        && t.booked_date !== null
+        && t.booked_date >= this.lastAdvanceUndo(t.upstream_id, t.currency)
+        && t.booked_date >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency);
+      return {
+        usedAs, canRecordAdvance,
+        id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
+        fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? suggestCategory(t.description),
+        revision: Number(t.revision), changed: !t.category && t.previous !== null,
+      };
+    });
   }
 
   categorize(upstreamId: string, currency: string, revision: bigint, account: string): void {
