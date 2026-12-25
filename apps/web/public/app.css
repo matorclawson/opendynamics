@@ -100,7 +100,6 @@ td { border-bottom: 1px solid var(--zeo-border-hair); }
 .num { text-align: right; white-space: nowrap; }
 td.mono { white-space: nowrap; }
 .scroll { overflow-x: auto; }
-#bank td:last-child { white-space: nowrap; }
 /* Long unbroken bank references wrap instead of widening the page. */
 #bank td:nth-child(2) { overflow-wrap: anywhere; }
 #bank select { width: 9rem; margin-right: .5rem; }
