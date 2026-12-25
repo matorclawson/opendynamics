@@ -118,3 +118,10 @@ test("originals are served only from the isolated preview origin", () => withApp
   const cross = await call("POST", `/api/documents/${id}/reverse`, { date: "2026-01-01" }, { origin: `http://127.0.0.1:${previewPort}` });
   assert.equal(cross.status, 403);
 }));
+
+test("every stylesheet and script the page links is served", () => withApp(async ({ call }) => {
+  const page = (await call("GET", "/")).data as string;
+  const linked = [...page.matchAll(/<(?:link|script)[^>]*?(?:href|src)="(\/[^"]+\.(?:css|js))"/g)].map((m) => m[1]!);
+  assert.ok(linked.includes("/zeo-components.css") && linked.includes("/app.js"), linked.join());
+  for (const path of linked) assert.equal((await call("GET", path)).status, 200, path);
+}));
