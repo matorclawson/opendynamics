@@ -11,6 +11,16 @@ export function createBank({ state, guard, refresh }) {
     $("confirm-all").textContent = `Confirm ${n} suggestions`;
   }
   let drawn = null; // the list the rows on screen were built from
+  let payOnly = false, list = []; // the rows the table is showing: all of them, or those that pay an invoice
+  function choose() {
+    const paying = state.bank.filter((t) => payable(t).length);
+    payOnly = payOnly && paying.length > 0;
+    list = payOnly ? paying : state.bank;
+    $("only-paying").hidden = paying.length === 0;
+    $("only-paying").textContent = `Pays an invoice (${paying.length})`;
+    $("only-paying").setAttribute("aria-pressed", String(payOnly));
+  }
+  $("only-paying").onclick = () => { say(""); payOnly = !payOnly; wanted = null; choose(); draw(); };
   const line = (t) => {
     const what = el("td", t.description);
     // Said only when it is not the usual case.
@@ -20,15 +30,15 @@ export function createBank({ state, guard, refresh }) {
   };
   const lines = paged($("bank-more"), (count) => {
     // A further page is added below; rows already there keep their focus and what is open on them.
-    if (drawn === state.bank && $("bank").children.length <= count) $("bank").append(...state.bank.slice($("bank").children.length, count).map(line));
-    else $("bank").replaceChildren(...state.bank.slice(0, count).map(line));
-    drawn = state.bank;
-    suggested = state.bank.slice(0, count).filter((t) => !t.category && t.suggestion);
+    if (drawn === list && $("bank").children.length <= count) $("bank").append(...list.slice($("bank").children.length, count).map(line));
+    else $("bank").replaceChildren(...list.slice(0, count).map(line));
+    drawn = list;
+    suggested = list.slice(0, count).filter((t) => !t.category && t.suggestion);
     countSuggestions();
   });
   function draw() {
-    const at = state.bank.findIndex((t) => `${t.currency} ${t.id}` === wanted);
-    lines.render(state.bank.length, at + 1);
+    const at = list.findIndex((t) => `${t.currency} ${t.id}` === wanted);
+    lines.render(list.length, at + 1);
     [...$("bank").children].forEach((tr, i) => tr.setAttribute("aria-current", String(i === at)));
     return $("bank").children[at];
   }
@@ -41,6 +51,36 @@ export function createBank({ state, guard, refresh }) {
     const line = fold(text);
     const hits = new Map(state.docs.flatMap((d) => (d.review && line.includes(fold(d.review.vendor)) ? [[fold(d.review.vendor), d.review.vendor]] : [])));
     return hits.size === 1 ? [...hits.values()][0] : "";
+  }
+
+  // Posted invoices by currency and what is still owed, so a row can offer the ones it pays exactly.
+  let owing = new Map();
+  const cents = (s) => BigInt(s.replace(".", ""));
+  function indexOwing() {
+    owing = new Map();
+    for (const d of state.docs) {
+      if (d.status !== "posted") continue;
+      const key = `${d.review.currency} ${cents(d.review.amount) - cents(d.credited ?? "0.00") - cents(d.applied ?? "0.00")}`;
+      owing.set(key, [...(owing.get(key) ?? []), d]);
+    }
+  }
+  // The same window the server uses. It has the last word: an undone payment or a later credit can still refuse.
+  function payable(t) {
+    if (t.usedAs || t.state !== "COMPLETED" || cents(t.fee) !== 0n || cents(t.amount) >= 0n || !t.date) return [];
+    const days = (d) => (Date.parse(t.date) - Date.parse(d.review.date)) / 86_400_000;
+    const named = (d) => Number(fold(t.description).includes(fold(d.review.vendor)));
+    return (owing.get(`${t.currency} ${-cents(t.amount)}`) ?? []).filter((d) => days(d) >= 0 && days(d) <= 60).sort((a, b) => named(b) - named(a)).slice(0, 3);
+  }
+  function paysButton(t, d) {
+    const b = el("button", `Pays ${d.review.vendor} ${d.review.number}`, "pays");
+    b.type = "button";
+    b.onclick = guard(async () => {
+      if (!confirm(`Record this bank row as the payment of ${d.review.vendor} ${d.review.number}?\n${t.date} ${t.currency} ${t.amount} ${t.description}`)) return;
+      await postJson(`/api/documents/${d.id}/match`, { bankId: t.id, revision: t.revision });
+      say("Payment recorded.");
+      await refresh();
+    }, { reloadOnError: true });
+    return b;
   }
 
   function advanceControls(t, key) {
@@ -113,6 +153,7 @@ export function createBank({ state, guard, refresh }) {
     });
     td.append(select, save, el("small", t.changed ? " changed: confirm again" : t.category ? "" : t.suggestion ? " suggested" : ""));
     if (t.usedAs) td.append(el("span", t.usedAs, "zeo-stamp ok"));
+    td.append(...payable(t).map((d) => paysButton(t, d)));
     if (t.canRecordAdvance) td.append(advanceControls(t, key));
     return td;
   }
@@ -175,6 +216,7 @@ export function createBank({ state, guard, refresh }) {
     /** `?row=` names one transaction: draw as far as it, mark it and bring it into view. */
     open(search) {
       wanted = new URLSearchParams(search).get("row");
+      if (wanted && payOnly) { payOnly = false; choose(); } // the row asked for may not be one of those
       const tr = draw();
       if (!tr || !wanted) return;
       tr.scrollIntoView?.({ block: "center" });
@@ -183,6 +225,8 @@ export function createBank({ state, guard, refresh }) {
     },
     async load() {
       state.bank = await api("/api/bank");
+      indexOwing();
+      choose();
       draw();
       $("bank-empty").hidden = state.bank.length > 0;
       state.advances = await api("/api/advances");

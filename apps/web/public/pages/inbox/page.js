@@ -1,5 +1,6 @@
 // Inbox and one document: original, review, posting, payment and the journal legs behind it.
 import { $, api, distinct, el, paged, postJson, row, say } from "../../shell/dom.js";
+import { search } from "../../shell/search.js";
 
 // Amounts arrive as decimal strings with two places; compare and subtract them as whole cents.
 const cents = (s) => BigInt(s.replace(".", ""));
@@ -77,7 +78,11 @@ export function createInbox({ state, guard, refresh }) {
     const amount = document.createElement("input"), date = dateInput("", "");
     // Typed is remembered from the keystroke: a typed value can equal one advance's suggestion and not the next.
     const controls = { select, amount, date, suggested: { amount: "", date: "" }, typed: { amount: false, date: false } };
-    for (const n of ["amount", "date"]) controls[n].oninput = () => { say(""); controls.typed[n] = controls[n].value !== controls.suggested[n]; };
+    // The switch says what it will do; the suggestion is usually right, so changing it is folded away.
+    const apply = el("button", "", "primary");
+    const when = el("p", "", "hint");
+    const naming = () => { apply.textContent = `Apply ${d.review.currency} ${amount.value} advance`; when.textContent = `Dated ${date.value}.`; };
+    for (const n of ["amount", "date"]) controls[n].oninput = () => { say(""); controls.typed[n] = controls[n].value !== controls.suggested[n]; naming(); };
     // Another advance brings new suggestions, but never over something typed.
     const fill = () => {
       const a = usable.find((x) => x.id === select.value) ?? usable[0];
@@ -85,13 +90,14 @@ export function createInbox({ state, guard, refresh }) {
       const next = { amount: money(left < owed ? left : owed), date: a.date > d.review.date ? a.date : d.review.date };
       for (const n of ["amount", "date"]) if (!controls.typed[n]) controls[n].value = next[n];
       controls.suggested = next;
+      naming();
     };
     select.value = usable.some((a) => a.id === typed.advance) ? typed.advance : usable[0].id;
     select.onchange = () => { say(""); fill(); };
     fill();
     for (const n of ["amount", "date"]) if (typed[n] !== undefined) { controls[n].value = typed[n]; controls.typed[n] = true; }
+    naming();
     applyFields = controls;
-    const apply = el("button", "Apply advance", "primary");
     apply.type = "button";
     apply.onclick = guard(async () => {
       if (!confirm(`Apply ${d.review.currency} ${amount.value} of the advance (${named.get(select.value)}) to this invoice, dated ${date.value}?`)) return;
@@ -100,22 +106,54 @@ export function createInbox({ state, guard, refresh }) {
       say("Advance applied.");
       await refresh();
     });
-    const actions = el("div", "", "actions");
-    actions.append(field("Amount", amount), field("Date", date), apply);
-    box.append(el("h3", "Advance paid to this supplier"), field("Advance", select), actions);
+    const change = el("details", "", "undo"), inputs = el("div", "", "actions"), actions = el("div", "", "actions");
+    inputs.append(field("Amount", amount), field("Date", date));
+    change.append(el("summary", "Change amount or date"), inputs);
+    change.open = controls.typed.amount || controls.typed.date; // what was typed stays in sight
+    const which = field("Advance", select);
+    which.hidden = usable.length < 2;
+    actions.append(apply);
+    box.append(el("h3", "Advance paid to this supplier"), which, actions, when, change);
   }
+
+  // Which invoice a credit note is for: type to narrow, press one. There can be hundreds.
+  let targets = []; // { id, text } for every invoice that can still be credited
+  function drawTargets() {
+    const chosen = credit.elements.invoice.value;
+    const found = search($("credit-find").value, targets, targets.length);
+    const shown = found.slice(0, 6);
+    const picked = targets.find((t) => t.id === chosen);
+    if (picked && !shown.includes(picked)) shown.unshift(picked); // the choice never drops out of sight
+    $("credit-targets").replaceChildren(...shown.map((t) => {
+      const b = el("button", t.text);
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(t.id === chosen));
+      b.onclick = () => { say(""); credit.elements.invoice.value = t.id; drawTargets(); };
+      return b;
+    }));
+    const more = found.filter((t) => !shown.includes(t)).length;
+    $("credit-more").hidden = found.length > 0 && !more;
+    $("credit-more").textContent = found.length ? `${more} more. Type to narrow.` : "No invoice matches.";
+  }
+  const clearCredit = () => { credit.reset(); credit.elements.invoice.value = ""; }; // reset() leaves hidden inputs alone
+  $("credit-find").oninput = drawTargets;
+  $("credit-find").onkeydown = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault(); // choose, don't record
+    const first = search($("credit-find").value, targets, 1)[0];
+    if (first && $("credit-find").value.trim()) { credit.elements.invoice.value = first.id; drawTargets(); }
+  };
 
   // A document that is not posted can be the supplier's credit note for one that is.
   function creditPanel(d, fresh) {
     const open = d.status === "received" || d.status === "reviewed";
     const left = (x) => cents(x.review.amount) - cents(x.credited ?? "0.00");
-    const targets = state.docs.filter((x) => (x.status === "posted" || x.status === "paid") && x.review && !x.applied && left(x) > 0n);
+    targets = state.docs.filter((x) => (x.status === "posted" || x.status === "paid") && x.review && !x.applied && left(x) > 0n)
+      .map((x) => ({ id: x.id, text: `${x.review.currency} ${money(left(x))} left · ${x.review.vendor} ${x.review.number}` }));
     $("as-credit").hidden = !open || targets.length === 0;
-    if (fresh) { credit.reset(); $("as-credit").open = false; }
-    const chosen = fresh ? "" : credit.elements.invoice.value;
-    credit.elements.invoice.replaceChildren(new Option("— choose invoice —", ""), ...targets.map((x) =>
-      new Option(`${money(left(x))} left · ${x.review.vendor} ${x.review.number}`, x.id)));
-    credit.elements.invoice.value = targets.some((x) => x.id === chosen) ? chosen : "";
+    if (fresh) { clearCredit(); $("as-credit").open = false; }
+    if (!targets.some((t) => t.id === credit.elements.invoice.value)) credit.elements.invoice.value = "";
+    drawTargets();
     const note = d.creditNote;
     form.hidden = Boolean(note);
     $("credit-view").hidden = !note;
@@ -294,7 +332,7 @@ export function createInbox({ state, guard, refresh }) {
     if (!invoice) throw new Error("Choose the invoice this credit note is for.");
     if (!confirm(`Record credit note ${body.number} for ${invoice.review.currency} ${body.amount} against ${label(invoice)}?`)) return;
     await postJson(`/api/documents/${id}/credit-note`, body);
-    if (selected === id) credit.reset();
+    if (selected === id) clearCredit();
     say("Credit note recorded.");
     await refresh();
   }, { reloadOnError: false });

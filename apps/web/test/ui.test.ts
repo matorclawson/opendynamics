@@ -333,9 +333,9 @@ test("an uploaded document can be recorded as a credit note and reversed from th
   await upload("note");
   assert.equal($("as-credit").hidden, false);
   const fields = $("credit-form").elements;
-  const target = fields.invoice.children[1]!;
+  const target = $("credit-targets").children[0]!;
   assert.match(target.textContent, /120\.50 left · Acme Cloud INV-1/);
-  fields.invoice.value = target.value; fields.number.value = "CN-1"; fields.date.value = "2026-02-01"; fields.amount.value = "20.50";
+  target.onclick(); fields.number.value = "CN-1"; fields.date.value = "2026-02-01"; fields.amount.value = "20.50";
   confirms.answer = false;
   click("/bank"); // a half-entered credit note is an unsaved edit
   assert.equal(confirms.asked, 2);
@@ -423,7 +423,7 @@ test("an advance is recorded from the bank, applied on the invoice and undone ag
   amount.value = "50.00"; amount.oninput();
   assert.equal(unload(), true);
   confirms.answer = true;
-  await panel.find((e) => e.tagName === "BUTTON" && e.textContent === "Apply advance")!.onclick();
+  await panel.find((e) => e.tagName === "BUTTON" && /^Apply [A-Z]{3} .* advance$/.test(e.textContent))!.onclick();
   assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-70.50");
   assert.equal($("reversal").hidden, true);
   assert.match(panel.textContent, /SGD 50\.00 of the advance paid 2026-01-05 applied on 2026-01-31/);
@@ -462,7 +462,7 @@ test("advances: the ledger's supplier matching, distinct choices, and nothing ty
   assert.equal(amount().value, "12.34");
   assert.equal(select().value, two!.value);
 
-  await panel.find((e) => e.tagName === "BUTTON" && e.textContent === "Apply advance")!.onclick();
+  await panel.find((e) => e.tagName === "BUTTON" && /^Apply [A-Z]{3} .* advance$/.test(e.textContent))!.onclick();
   assert.equal(unload(), false);
   const undoDate = () => panel.find((e) => e.attributes["aria-label"] === "Reversal date for the applied advance")!;
   undoDate().value = "2026-02-20";
@@ -610,4 +610,77 @@ test("the advance action prefills a supplier only when the bank line names exact
   assert.equal(offered("Transfer to Acme Cloud"), "");
   assert.equal(offered("Transfer to GLOBEX"), "Globex");
   assert.equal(offered("Deposit"), "");
+}));
+
+test("a credit note's invoice is found by typing and chosen with one press", () => withUi(async ({ $, upload, type, save, click, nav }) => {
+  for (let n = 1; n <= 9; n++) {
+    await upload(`i${n}`); type({ ...invoice, vendor: n === 9 ? "Globex" : "Acme Cloud", number: `INV-${n}` }); await save(); await $("post").onclick();
+  }
+  await upload("note");
+  const find = $("credit-find"), shown = () => $("credit-targets").children.map((b) => b.textContent);
+  const chosen = () => $("credit-form").elements.invoice.value;
+  assert.equal(shown().length, 6);
+  assert.match($("credit-more").textContent, /^3 more/);
+  find.value = "globex"; find.oninput();
+  assert.deepEqual(shown(), ["SGD 120.50 left · Globex INV-9"]);
+  find.onkeydown({ key: "Enter", preventDefault() {} });
+  const id = chosen();
+  assert.notEqual(id, "");
+  find.value = "acme"; find.oninput(); // the choice stays in sight while the search moves on
+  assert.equal(shown()[0], "SGD 120.50 left · Globex INV-9");
+  assert.equal($("credit-targets").children[0]!.attributes["aria-pressed"], "true");
+  find.value = "nothing"; find.oninput();
+  assert.equal(chosen(), id);
+  assert.equal($("credit-more").textContent, "No invoice matches.");
+}));
+
+test("a bank row offers the invoice it pays, and one confirm records it", () => withUi(async ({ $, books, confirms, upload, type, save, click }) => {
+  for (const [tag, vendor, amount] of [["a", "Acme Cloud", "60.00"], ["b", "Globex", "60.00"], ["c", "Initech", "75.00"]] as const) {
+    await upload(tag); type({ ...invoice, vendor, amount, number: tag }); await save(); await $("post").onclick();
+  }
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
+    + "p,2026-02-05,COMPLETED,GLOBEX,-60.00,0.00,SGD\nlate,2026-06-01,COMPLETED,Acme Cloud,-60.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  const offers = (description: string) => {
+    const tr = $("bank").children.find((r) => r.textContent.includes(description))!;
+    const found: string[] = [];
+    tr.find((e) => { if (e.tagName === "BUTTON" && e.textContent.startsWith("Pays ")) found.push(e.textContent); return false; });
+    return { found, press: () => tr.find((e) => e.textContent === found[0] && e.tagName === "BUTTON")!.onclick() };
+  };
+  assert.deepEqual(offers("GLOBEX").found, ["Pays Globex b", "Pays Acme Cloud a"]); // the named supplier first
+  assert.deepEqual(offers("Acme Cloud").found, []); // more than 60 days after the invoices
+  const only = $("only-paying"), rows = () => $("bank").children.length;
+  assert.equal(only.textContent, "Pays an invoice (1)");
+  only.onclick();
+  assert.equal(rows(), 1);
+  only.onclick();
+  assert.equal(rows(), 2);
+  only.onclick();
+  const asked = confirms.asked;
+  await offers("GLOBEX").press();
+  assert.equal(confirms.asked, asked + 1);
+  assert.equal(books.documents().find((d) => d.review?.vendor === "Globex")!.status, "paid");
+  assert.deepEqual(offers("GLOBEX").found, []); // the row is used
+  assert.equal(only.hidden, true); // nothing left to filter to, so every row is back
+  assert.equal(rows(), 2);
+}));
+
+test("applying an advance is one switch that names the amount, with the fields folded away", () => withUi(async ({ $, books, upload, type, save, click, nav }) => {
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\ndep,2026-01-05,COMPLETED,Deposit,-60.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  await payInAdvance($, 0, "Acme Cloud");
+  click("/inbox");
+  await upload("a"); type(invoice); await save(); await $("post").onclick();
+  const panel = $("advance-panel");
+  const apply = () => panel.find((e) => e.tagName === "BUTTON" && e.textContent.startsWith("Apply "))!;
+  assert.equal(apply().textContent, "Apply SGD 60.00 advance");
+  assert.equal(panel.find((e) => e.tagName === "SELECT" )!.value !== "", true);
+  assert.equal(panel.find((e) => e.tagName === "DETAILS")!.open, false);
+  const amount = panel.find((e) => e.tagName === "INPUT" && !e.type)!;
+  amount.value = "25.00"; amount.oninput();
+  assert.equal(apply().textContent, "Apply SGD 25.00 advance");
+  await apply().onclick();
+  assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-95.50");
 }));
