@@ -1,0 +1,274 @@
+/* ============================================================================
+ * ZEO DESIGN SYSTEM v1.2 — CANONICAL TOKEN SHEET ("ZEO Hardware Lab")
+ * Single source of truth across ALL ZEO software products.
+ *
+ * Light Mode:  Putty Desk (#EFECE4) + India Ink tactile switches (#141413)
+ * Dark Mode:   Option D1 "Pure Inverted Chalk Print" (#181715 + #EFECE4 rules)
+ * Accent:      Unique per product via html[data-zeo-app="<product>"]
+ * Theme flag:  html[data-zeo-theme="light" | "dark"] (NEVER data-palette/data-appearance)
+ * Fonts:       Self-hosted local .woff2 (Space Grotesk, Instrument Sans, Spline Sans Mono)
+ *
+ * DO NOT EDIT LOCALLY. Sync byte-for-byte from:
+ *   org-architect/design-system/zeo-v1.2/zeo-tokens.css
+ * Enforced by: check-zeo-tokens.mjs (ADR-002 Law 3)
+ * ============================================================================ */
+
+:root,
+html[data-zeo-theme="light"] {
+  color-scheme: light;
+
+  /* ── Surfaces ────────────────────────────────────────────────────────────── */
+  --zeo-bg: #efece4;            /* Putty desk canvas */
+  --zeo-surface: #f9f8f4;       /* Drafting sheet / list pane */
+  --zeo-card: #ffffff;          /* Elevated card / detail sheet */
+  --zeo-inset: #e5e1d6;         /* Recessed well / table header / hover */
+  --zeo-popover: #ffffff;       /* Menus, dialogs, command palette */
+
+  /* ── Borders (Direction B + Option D1: Ink/Chalk frames & offsets on cards/switches, hairlines strictly for inner dividers) ─ */
+  --zeo-border-hair: #c9c3b4;   /* Inner table/row divider inside a framed card */
+  --zeo-border-ink: #141413;    /* Outer card frames, switches, inputs, selected rows */
+  --zeo-border-card: 1.5px solid var(--zeo-border-ink);
+  --zeo-border-control: 1.5px solid var(--zeo-border-ink);
+
+  /* ── Ink & Typography Color ──────────────────────────────────────────────── */
+  --zeo-ink: #141413;           /* Primary text */
+  --zeo-ink-2: #4f4d46;         /* Secondary text */
+  --zeo-ink-3: #6e6a60;         /* Muted metadata (WCAG AA on #F9F8F4/#FFF) */
+
+  /* ── Dark Instrument Left Rail (Shared Family Anchor) ───────────────────── */
+  --zeo-rail-bg: #1b1a18;
+  --zeo-rail-edge: #141413;
+  --zeo-rail-border: #2e2c28;
+  --zeo-rail-ink: #f4f1ea;
+  --zeo-rail-muted: #9e998e;
+  --zeo-rail-active: #2b2925;
+
+  /* ── Tactile Offset Shadows (India Ink on Putty Paper) ──────────────────── */
+  --zeo-shadow-switch: 2px 2px 0 #141413;
+  --zeo-shadow-switch-active: 1px 1px 0 #141413;
+  --zeo-shadow-card: 2px 2px 0 #141413;
+  --zeo-shadow-modal: 4px 4px 0 #141413;
+  --zeo-scrim: rgba(20, 20, 19, 0.48);
+
+  /* ── Semantic Status Stamps ─────────────────────────────────────────────── */
+  --zeo-ok-bg: #dcefe3;
+  --zeo-ok-ink: #115e34;
+  --zeo-warn-bg: #fbf0d6;
+  --zeo-warn-ink: #8a5208;
+  --zeo-err-bg: #fadcd9;
+  --zeo-err-ink: #a12018;
+  --zeo-info-bg: #dfe9fb;
+  --zeo-info-ink: #1e429f;
+
+  /* ── Default Marker Accent (overridden per data-zeo-app) ────────────────── */
+  --zeo-accent: #ea4b00;
+  --zeo-accent-hover: #c93f00;
+  --zeo-accent-ink: #ffffff;
+  --zeo-focus: #141413;
+
+  /* ── Typography Families ────────────────────────────────────────────────── */
+  --zeo-font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+  --zeo-font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --zeo-font-mono: "Spline Sans Mono", ui-monospace, SFMono-Regular, monospace;
+  --zeo-font-serif: "Newsreader", Georgia, serif;
+
+  /* ── Typography Scale (Hard Floor: 12px meta, 14px body — zero micro-walls) */
+  --zeo-text-display: 1.75rem;  /* 28px */
+  --zeo-text-h1: 1.5rem;        /* 24px — single page/item title size */
+  --zeo-text-h2: 1.0625rem;     /* 17px — section heading */
+  --zeo-text-h3: 0.9375rem;     /* 15px — card / list title */
+  --zeo-text-body: 0.875rem;    /* 14px — default body copy */
+  --zeo-text-sm: 0.8125rem;     /* 13px — dense table cell / button */
+  --zeo-text-meta: 0.75rem;     /* 12px — hard readable floor */
+  --zeo-leading-tight: 1.2;
+  --zeo-leading-body: 1.5;
+  --zeo-tracking-head: -0.025em;
+  --zeo-tracking-eyebrow: 0.1em;
+
+  /* ── Spacing Scale (4px base grid) ──────────────────────────────────────── */
+  --zeo-space-1: 4px;
+  --zeo-space-2: 8px;
+  --zeo-space-3: 12px;
+  --zeo-space-4: 16px;
+  --zeo-space-5: 20px;
+  --zeo-space-6: 24px;
+  --zeo-space-8: 32px;
+  --zeo-space-10: 40px;
+  --zeo-space-12: 48px;
+
+  /* ── Geometry & Uniform Controls (0px Layout Jump Law) ──────────────────── */
+  --zeo-r-sm: 3px;              /* Buttons, inputs, tags, nav items */
+  --zeo-r-md: 4px;              /* Cards, panels, modals, search bar */
+  --zeo-r-pill: 999px;          /* Status stamps only */
+  --zeo-ctrl-h: 32px;           /* Standard desktop button/input height */
+  --zeo-ctrl-h-lg: 36px;        /* Primary CTA / search input */
+  --zeo-ctrl-h-mobile: 40px;    /* Touch target floor */
+  --zeo-icon-plate: 40px;       /* Uniform item-header icon plate across ALL item types */
+
+  /* ── Fixed Suite Shell Geometry (NEVER mutates across sibling views!) ───── */
+  --zeo-rail-w: 220px;
+  --zeo-topbar-h: 48px;
+  --zeo-list-w: 320px;
+  --zeo-detail-max: 880px;
+
+  /* ── Layering & Motion ──────────────────────────────────────────────────── */
+  --zeo-z-base: 1;
+  --zeo-z-sticky: 20;
+  --zeo-z-popover: 40;
+  --zeo-z-modal: 60;
+  --zeo-z-toast: 80;
+  --zeo-dur-fast: 120ms;
+  --zeo-ease-snap: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ============================================================================
+ * ZEO DARK MODE — OPTION D1 LOCKED ("PURE INVERTED CHALK PRINT")
+ * Crisp #EFECE4 putty-chalk ink rules & 2.5px #EFECE4 offset shadows on deep
+ * matte carbon (#181715). Calm #3A3731 hairlines for containers. Zero dead black.
+ * ============================================================================ */
+html[data-zeo-theme="dark"] {
+  color-scheme: dark;
+
+  --zeo-bg: #181715;
+  --zeo-surface: #1f1e1b;
+  --zeo-card: #24231f;
+  --zeo-inset: #131210;
+  --zeo-popover: #24231f;
+
+  --zeo-border-hair: #3a3731;
+  --zeo-border-ink: #efece4;
+
+  --zeo-ink: #f7f4ec;
+  --zeo-ink-2: #c7c1b4;
+  --zeo-ink-3: #969083;
+
+  --zeo-rail-bg: #121110;
+  --zeo-rail-edge: #2e2c28;
+  --zeo-rail-border: #2a2824;
+  --zeo-rail-ink: #f7f4ec;
+  --zeo-rail-muted: #969083;
+  --zeo-rail-active: #262420;
+
+  --zeo-shadow-switch: 2.5px 2.5px 0 #efece4;
+  --zeo-shadow-switch-active: 1px 1px 0 #efece4;
+  --zeo-shadow-card: 2.5px 2.5px 0 #efece4;
+  --zeo-shadow-modal: 4px 4px 0 #efece4;
+  --zeo-scrim: rgba(0, 0, 0, 0.68);
+
+  --zeo-ok-bg: #142e20;
+  --zeo-ok-ink: #7ce8aa;
+  --zeo-warn-bg: #362811;
+  --zeo-warn-ink: #f7cb6b;
+  --zeo-err-bg: #3c1614;
+  --zeo-err-ink: #ff948a;
+  --zeo-info-bg: #162442;
+  --zeo-info-ink: #93b8ff;
+
+  --zeo-accent: #ff5c1a;
+  --zeo-accent-hover: #ff7338;
+  --zeo-accent-ink: #141413;
+  --zeo-focus: #efece4;
+}
+
+/* ============================================================================
+ * PER-PRODUCT UNIQUE MARKER ACCENTS (7 ZEO Products — One Family, Distinct Key)
+ * Set <html data-zeo-app="openpassword" data-zeo-theme="light|dark">
+ * ============================================================================ */
+html[data-zeo-app="openpassword"] {
+  --zeo-accent: #ea4b00;
+  --zeo-accent-hover: #c93f00;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="openpassword"][data-zeo-theme="dark"] {
+  --zeo-accent: #ff5c1a;
+  --zeo-accent-hover: #ff773d;
+  --zeo-accent-ink: #141413;
+}
+
+html[data-zeo-app="nonlinear"] {
+  --zeo-accent: #2351d4;
+  --zeo-accent-hover: #1b41b0;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="nonlinear"][data-zeo-theme="dark"] {
+  --zeo-accent: #6b93ff;
+  --zeo-accent-hover: #8aaaff;
+  --zeo-accent-ink: #141413;
+}
+
+html[data-zeo-app="opendynamics"] {
+  --zeo-accent: #156b45;
+  --zeo-accent-hover: #0f5436;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="opendynamics"][data-zeo-theme="dark"] {
+  --zeo-accent: #34c782;
+  --zeo-accent-hover: #52d698;
+  --zeo-accent-ink: #141413;
+}
+
+html[data-zeo-app="openagentinbox"] {
+  --zeo-accent: #0e7c7b;
+  --zeo-accent-hover: #0a6362;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="openagentinbox"][data-zeo-theme="dark"] {
+  --zeo-accent: #2ec4b6;
+  --zeo-accent-hover: #4ed3c6;
+  --zeo-accent-ink: #141413;
+}
+
+html[data-zeo-app="harnessdoctor"] {
+  --zeo-accent: #c85a00;
+  --zeo-accent-hover: #a64a00;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="harnessdoctor"][data-zeo-theme="dark"] {
+  --zeo-accent: #ff942e;
+  --zeo-accent-hover: #ffa854;
+  --zeo-accent-ink: #141413;
+}
+
+html[data-zeo-app="pomar"] {
+  --zeo-accent: #5b3fd9;
+  --zeo-accent-hover: #492fc0;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="pomar"][data-zeo-theme="dark"] {
+  --zeo-accent: #9a82ff;
+  --zeo-accent-hover: #b09dff;
+  --zeo-accent-ink: #141413;
+}
+
+html[data-zeo-app="chaperone"] {
+  --zeo-accent: #9a2b6e;
+  --zeo-accent-hover: #7d2158;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="chaperone"][data-zeo-theme="dark"] {
+  --zeo-accent: #e56cb5;
+  --zeo-accent-hover: #ed89c5;
+  --zeo-accent-ink: #141413;
+}
+
+html[data-zeo-app="editorialstudio"] {
+  --zeo-accent: #c92424;
+  --zeo-accent-hover: #a81c1c;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="editorialstudio"][data-zeo-theme="dark"] {
+  --zeo-accent: #f05252;
+  --zeo-accent-hover: #f57373;
+  --zeo-accent-ink: #141413;
+}
+
+html[data-zeo-app="broadcastingstudio"] {
+  --zeo-accent: #7c28b8;
+  --zeo-accent-hover: #631d96;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="broadcastingstudio"][data-zeo-theme="dark"] {
+  --zeo-accent: #b56bff;
+  --zeo-accent-hover: #c98fff;
+  --zeo-accent-ink: #141413;
+}
