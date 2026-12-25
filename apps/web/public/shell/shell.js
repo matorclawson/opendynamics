@@ -63,7 +63,7 @@ export function createShell({ records, navigate, isBusy, onDocument, step }) {
   };
   const find = () => {
     const commands = [
-      { text: "Go to Inbox", href: "/inbox" }, { text: "Go to Bank", href: "/bank" }, { text: "Import a bank CSV", href: "/bank/import" },
+      { text: "Go to Inbox", href: "/inbox" }, { text: "Go to Bank", href: "/bank" }, { text: "Import a bank CSV", run: () => { navigate("/bank/import"); $("csv").click(); } },
       { text: "Go to Reports", href: "/reports" }, { text: "Expense report", href: "/reports/expenses" }, { text: "Trial balance", href: "/reports/trial-balance" },
       { text: "Settings: About", href: "/settings/about" }, { text: "Add a PDF or image", run: () => $("file").click() }, { text: "Change theme", run: nextTheme },
     ];

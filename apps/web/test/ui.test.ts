@@ -550,7 +550,7 @@ test("long lists are drawn a page at a time; J, K and a search result reach any 
   assert.equal(picked().value, "travel");
 }));
 
-test("little is typed twice: supplier defaults, category memory, one confirm for all suggestions", () => withUi(async ({ $, books, upload, type, click }) => {
+test("little is typed twice: supplier defaults, category memory, one confirm for all suggestions", () => withUi(async ({ $, books, upload, type, click, unload }) => {
   await upload("a");
   type({ ...invoice, currency: "EUR", expenseAccount: "travel" });
   await $("post").onclick();
@@ -559,6 +559,10 @@ test("little is typed twice: supplier defaults, category memory, one confirm for
   form.vendor.value = "  acme cloud "; form.vendor.onchange();
   assert.equal(form.currency.value, "EUR");
   assert.equal(form.expenseAccount.value, "travel");
+  // What was chosen by hand is not overwritten by the supplier's habit.
+  form.currency.value = "GBP"; form.currency.onchange();
+  form.vendor.onchange();
+  assert.equal(form.currency.value, "GBP");
 
   click("/bank");
   const csv = async (...ids: string[]) => {
@@ -572,7 +576,20 @@ test("little is typed twice: supplier defaults, category memory, one confirm for
   await csv("t2", "t3"); // the same wording again
   assert.equal(select(0).value, "office");
   assert.equal($("confirm-all").textContent, "Confirm 2 suggestions");
+  // A cleared suggestion is left out rather than breaking the batch, and is remembered as a draft.
+  select(0).value = ""; select(0).onchange();
+  assert.equal($("confirm-all").hidden, true);
+  assert.equal(unload(), true);
+  select(0).value = "office"; select(0).onchange();
   await $("confirm-all").onclick();
   assert.deepEqual(books.bankTransactions().map((t) => t.category), ["office", "office", "office"]);
   assert.equal($("confirm-all").hidden, true);
+}));
+
+test("one refused category in a batch leaves every row unchanged", () => withUi(async ({ $, books, click }) => {
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\nx,2026-01-05,COMPLETED,One,-1.00,0.00,SGD\ny,2026-01-05,COMPLETED,Two,-1.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  assert.throws(() => books.categorizeAll([{ id: "x", currency: "SGD", revision: 1n, account: "travel" }, { id: "y", currency: "SGD", revision: 1n, account: "no-such" }]));
+  assert.deepEqual(books.bankTransactions().map((t) => t.category), [null, null]);
 }));

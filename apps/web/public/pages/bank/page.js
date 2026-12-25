@@ -5,23 +5,31 @@ export function createBank({ state, guard, refresh }) {
   // Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
   const unconfirmed = new Map(); // bank row -> category chosen but not yet confirmed
   let wanted = null; // the row a search result asked for
+  function countSuggestions() {
+    const n = suggested.filter((t) => unconfirmed.get(`${t.currency} ${t.id}`) !== "").length;
+    $("confirm-all").hidden = n < 2;
+    $("confirm-all").textContent = `Confirm ${n} suggestions`;
+  }
+  let drawn = null; // the list the rows on screen were built from
+  const line = (t) => {
+    const what = el("td", t.description);
+    // Said only when it is not the usual case.
+    if (t.state !== "COMPLETED") what.append(el("span", t.state, "zeo-stamp warn"));
+    if (t.fee !== "0.00") what.append(el("small", ` fee ${grouped(t.fee)}`));
+    return row(el("td", t.date ?? "", "mono"), what, el("td", `${t.currency} ${grouped(t.amount)}`, "num"), categoryCell(t));
+  };
   const lines = paged($("bank-more"), (count) => {
-    $("bank").replaceChildren(...state.bank.slice(0, count).map((t) => {
-      const what = el("td", t.description);
-      // Said only when it is not the usual case.
-      if (t.state !== "COMPLETED") what.append(el("span", t.state, "zeo-stamp warn"));
-      if (t.fee !== "0.00") what.append(el("small", ` fee ${grouped(t.fee)}`));
-      const tr = row(el("td", t.date ?? "", "mono"), what, el("td", `${t.currency} ${grouped(t.amount)}`, "num"), categoryCell(t));
-      if (`${t.currency} ${t.id}` === wanted) tr.setAttribute("aria-current", "true");
-      return tr;
-    }));
+    // A further page is added below; rows already there keep their focus and what is open on them.
+    if (drawn === state.bank && $("bank").children.length <= count) $("bank").append(...state.bank.slice($("bank").children.length, count).map(line));
+    else $("bank").replaceChildren(...state.bank.slice(0, count).map(line));
+    drawn = state.bank;
     suggested = state.bank.slice(0, count).filter((t) => !t.category && t.suggestion);
-    $("confirm-all").hidden = suggested.length < 2;
-    $("confirm-all").textContent = `Confirm ${suggested.length} suggestions`;
+    countSuggestions();
   });
   function draw() {
     const at = state.bank.findIndex((t) => `${t.currency} ${t.id}` === wanted);
     lines.render(state.bank.length, at + 1);
+    [...$("bank").children].forEach((tr, i) => tr.setAttribute("aria-current", String(i === at)));
     return $("bank").children[at];
   }
 
@@ -35,7 +43,7 @@ export function createBank({ state, guard, refresh }) {
       if (!advancing.has(key)) {
         const start = el("button", "Paid in advance");
         start.type = "button";
-        start.onclick = () => { say(""); advancing.set(key, namedIn(t.description)); show(); };
+        start.onclick = () => { say(""); advancing.set(key, namedIn(t.description)); show()?.focus?.(); };
         return box.replaceChildren(start);
       }
       const vendor = Object.assign(document.createElement("input"), { value: advancing.get(key) });
@@ -57,6 +65,7 @@ export function createBank({ state, guard, refresh }) {
       cancel.type = "button";
       cancel.onclick = () => { advancing.delete(key); show(); };
       box.replaceChildren(vendor, record, cancel);
+      return vendor;
     };
     show();
     return box;
@@ -65,15 +74,15 @@ export function createBank({ state, guard, refresh }) {
   // One confirmation for every suggestion on screen, instead of one per row.
   let suggested = [];
   $("confirm-all").onclick = guard(async () => {
-    if (!confirm(`Confirm the ${suggested.length} suggested categories shown?`)) return;
-    for (const t of suggested) {
-      const key = `${t.currency} ${t.id}`;
-      await postJson("/api/bank/category", { id: t.id, currency: t.currency, revision: t.revision, account: unconfirmed.get(key) ?? t.suggestion });
-      unconfirmed.delete(key);
-    }
-    say(`Confirmed ${suggested.length} categories.`);
+    // A row whose suggestion was cleared is left alone.
+    const rows = suggested.map((t) => ({ id: t.id, currency: t.currency, revision: t.revision, account: unconfirmed.get(`${t.currency} ${t.id}`) ?? t.suggestion }))
+      .filter((r) => r.account).slice(0, 300);
+    if (!confirm(`Confirm ${rows.length} categories as shown?`)) return;
+    await postJson("/api/bank/categories", { rows });
+    for (const r of rows) unconfirmed.delete(`${r.currency} ${r.id}`);
+    say(`Confirmed ${rows.length} categories.`);
     await refresh();
-  }, { reloadOnError: true });
+  });
 
   function categoryCell(t) {
     const td = document.createElement("td"), select = document.createElement("select"), save = el("button", "Confirm");
@@ -87,6 +96,7 @@ export function createBank({ state, guard, refresh }) {
     select.onchange = () => {
       say("");
       if (select.value === offered) unconfirmed.delete(key); else unconfirmed.set(key, select.value);
+      countSuggestions();
       sync();
     };
     sync();
@@ -154,10 +164,16 @@ export function createBank({ state, guard, refresh }) {
   }
 
   return {
+    /** A choice made and not yet confirmed would be lost with the page. */
+    hasDraft: () => unconfirmed.size > 0 || advancing.size > 0,
     /** `?row=` names one transaction: draw as far as it, mark it and bring it into view. */
     open(search) {
       wanted = new URLSearchParams(search).get("row");
-      draw()?.scrollIntoView?.({ block: "center" });
+      const tr = draw();
+      if (!tr || !wanted) return;
+      tr.scrollIntoView?.({ block: "center" });
+      tr.tabIndex = -1;
+      tr.focus?.(); // keyboard use carries on from the row that was asked for
     },
     async load() {
       state.bank = await api("/api/bank");

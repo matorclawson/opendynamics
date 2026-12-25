@@ -76,7 +76,7 @@ router = createRouter({
   render,
 });
 addEventListener("popstate", (e) => router.popstate(e.state));
-addEventListener("beforeunload", (e) => { if (inbox.hasDraft()) e.preventDefault(); });
+addEventListener("beforeunload", (e) => { if (inbox.hasDraft() || bank.hasDraft()) e.preventDefault(); });
 addEventListener("click", (e) => {
   // Modified and middle clicks keep their native meaning.
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

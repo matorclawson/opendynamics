@@ -153,6 +153,14 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           if (typeof entryId !== "string") throw new UserError("entryId must be a string");
           return reply(201, books.reverseOpeningBalances(entryId));
         }
+        if (path === "/api/bank/categories") {
+          const { rows } = await json(req, ["rows"]);
+          type Row = { id: string; currency: string; revision: bigint; account: string };
+          const ok = (r: any): r is Row => typeof r?.id === "string" && typeof r.currency === "string" && typeof r.account === "string" && typeof r.revision === "bigint";
+          if (!Array.isArray(rows) || !rows.every(ok)) throw new UserError("rows must each name id, currency, revision and account");
+          books.categorizeAll(rows);
+          return reply(201, {});
+        }
         if (path === "/api/bank/category") {
           const o = await json(req, ["id", "currency", "revision", "account"]);
           if (typeof o["id"] !== "string" || typeof o["currency"] !== "string" || typeof o["account"] !== "string" || typeof o["revision"] !== "bigint")

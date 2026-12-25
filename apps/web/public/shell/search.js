@@ -1,5 +1,6 @@
 // Small fuzzy ranking: every word typed must be found, as a word start, a substring, a subsequence or a one-letter slip.
-const words = (s) => s.toLowerCase().split(/[^\p{L}\p{N}.]+/u).filter(Boolean);
+// Folded as the ledger folds supplier names, so "STRASSE" finds "Straße".
+const words = (s) => s.normalize("NFKC").toUpperCase().toLowerCase().split(/[^\p{L}\p{N}.]+/u).filter(Boolean);
 
 function subsequence(needle, hay) {
   let i = 0;

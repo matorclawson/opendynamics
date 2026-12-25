@@ -52,7 +52,7 @@
           <div class="pair"><label>Currency<select name="currency"><option>SGD</option><option>EUR</option><option>GBP</option><option>USD</option><option>MXN</option></select></label>
           <label>Total<input name="amount" required inputmode="decimal" pattern="[0-9]{1,17}(\.[0-9]{1,2})?"></label></div>
           <label>Category<select name="expenseAccount"></select></label>
-          <p id="unsaved" class="stamp warn" hidden>Unsaved changes: save before posting</p>
+          <p id="unsaved" class="stamp warn" hidden>Unsaved changes. “Post to ledger” saves them first.</p>
           <div class="actions"><button id="save" class="zeo-btn">Save review</button><button type="button" id="post" class="zeo-btn primary">Post to ledger</button></div>
         </form>
         <details id="as-credit" hidden><summary>This is a supplier credit note</summary>
@@ -67,7 +67,7 @@
         <div id="credit-view" hidden><p id="credit-text"></p>
           <details class="undo"><summary>Undo</summary><div class="actions"><label>Reversal date<input id="credit-reversal-date" type="date"></label><button type="button" id="credit-reverse" class="zeo-btn">Reverse credit note</button></div></details></div>
         <p id="credited" class="hint" hidden></p>
-        <details id="reversal" class="undo" hidden><summary>Undo</summary><div class="actions"><label>Reversal date<input id="reversal-date" type="date"></label><button type="button" id="reverse" class="zeo-btn">Reverse</button></div></details>
+        <details id="reversal" class="undo" hidden><summary>Undo</summary><div class="actions"><label>Reversal date<input id="reversal-date" type="date"></label><button type="button" id="reverse" class="zeo-btn">Reverse</button><button type="button" id="unmatch" class="zeo-btn" hidden>Undo payment</button></div></details>
         <div id="advance-panel"></div>
         <div id="payment"></div>
       </div>

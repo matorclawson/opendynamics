@@ -675,12 +675,19 @@ export class Books {
   }
 
   categorize(upstreamId: string, currency: string, revision: bigint, account: string): void {
+    this.categorizeAll([{ id: upstreamId, currency, revision, account }]);
+  }
+
+  /** All or nothing: one refused row leaves every row as it was. */
+  categorizeAll(rows: { id: string; currency: string; revision: bigint; account: string }[]): void {
     this.tx(() => {
+      for (const { id: upstreamId, currency, revision, account } of rows) {
       const v = this.one<{ v: bigint }>(
         "SELECT COALESCE(max(version), 0) + 1 AS v FROM bank_category WHERE company_id = ? AND provider = 'revolut-csv' AND upstream_id = ? AND currency = ?",
         this.company, upstreamId, currency)!.v;
       this.run("INSERT INTO bank_category VALUES (?,'revolut-csv',?,?,?,?,?,?,?)",
         this.company, upstreamId, currency, v, revision, account, this.reviewer, new Date().toISOString());
+      }
     });
   }
 
@@ -695,9 +702,10 @@ export class Books {
        FROM journal_entry e
        JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id
        JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id
-       LEFT JOIN expense_link k ON k.company_id = e.company_id AND (k.entry_id = COALESCE(e.reverses_id, e.id) OR k.document_id =
-         (SELECT m.document_id FROM bank_match m WHERE m.company_id = e.company_id AND m.entry_id = COALESCE(e.reverses_id, e.id))
-         OR k.document_id = (SELECT p.invoice_document_id FROM advance_application p WHERE p.company_id = e.company_id AND p.entry_id = COALESCE(e.reverses_id, e.id)))
+       LEFT JOIN expense_link k ON k.company_id = e.company_id AND k.document_id = COALESCE(
+         (SELECT x.document_id FROM expense_link x WHERE x.company_id = e.company_id AND x.entry_id = COALESCE(e.reverses_id, e.id)),
+         (SELECT m.document_id FROM bank_match m WHERE m.company_id = e.company_id AND m.entry_id = COALESCE(e.reverses_id, e.id)),
+         (SELECT p.invoice_document_id FROM advance_application p WHERE p.company_id = e.company_id AND p.entry_id = COALESCE(e.reverses_id, e.id)))
        LEFT JOIN advance v ON v.company_id = e.company_id AND v.entry_id = COALESCE(e.reverses_id, e.id)
        LEFT JOIN credit_note n ON n.company_id = e.company_id AND n.entry_id = COALESCE(e.reverses_id, e.id)
        LEFT JOIN document d ON d.company_id = e.company_id AND d.id = COALESCE(k.document_id, n.document_id)

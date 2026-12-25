@@ -16,7 +16,7 @@ export function label(d) {
 export function createInbox({ state, guard, refresh }) {
   const form = $("form"), credit = $("credit-form");
   // The draft is whatever differs from what was last filled in from the books or saved.
-  let filter = "todo", categoryTyped = false;
+  let filter = "todo", categoryTyped = false, currencyTyped = false, listScroll = 0;
   let selected = null, filledFor = null, shownOriginal = null, baseline = "", dateBaseline = "";
   const current = () => state.docs.find((d) => d.id === selected);
   const values = () => JSON.stringify([...form.elements].filter((f) => f.name).map((f) => f.value));
@@ -138,6 +138,8 @@ export function createInbox({ state, guard, refresh }) {
     for (const f of form.elements) f.disabled = !open;
     $("post").disabled = !open;
     $("reverse").disabled = d.status !== "posted";
+    $("reverse").hidden = d.status === "paid";
+    $("unmatch").hidden = d.status !== "paid";
     $("reversal-date").disabled = d.status !== "posted" && d.status !== "paid";
     // A credited invoice cannot be reversed until its credit notes are.
     $("reversal").hidden = d.status !== "paid" && (d.status !== "posted" || Boolean(d.credited || d.applied));
@@ -194,7 +196,7 @@ export function createInbox({ state, guard, refresh }) {
     $("doc-status").textContent = d.status.replace("-", " ");
     $("doc-status").className = stamp(d.status);
     const fresh = filledFor !== d.id;
-    if (fresh) categoryTyped = false;
+    if (fresh) categoryTyped = currencyTyped = false;
     $("suppliers").replaceChildren(...[...new Set(state.docs.flatMap((x) => (x.review ? [x.review.vendor] : [])))].map((v) => new Option(v, v)));
     // A reload must never overwrite what the operator typed.
     if (fresh || !formEdited()) {
@@ -217,23 +219,23 @@ export function createInbox({ state, guard, refresh }) {
     journal().catch((e) => say(e.message));
   }
 
+  // Undoing sits with its date, inside the one fold.
+  $("unmatch").onclick = guard(async () => {
+    const d = current(), date = $("reversal-date").value;
+    if (!date || date < d.paidOn) throw new Error("Set the reversal date to the payment date or later.");
+    if (!confirm(`Undo the payment of ${d.paidOn}, reversal dated ${date}?`)) return;
+    await postJson(`/api/documents/${d.id}/unmatch`, { date });
+    dateBaseline = date;
+    say("Payment undone.");
+    await refresh();
+  });
+
   // Payment panel for the selected invoice: confirm one possible bank row, or undo the payment.
   async function payment() {
     const d = current(), box = $("payment");
     box.replaceChildren();
     if (d?.status === "paid") {
-      const undo = el("button", "Undo payment");
-      undo.type = "button";
-      undo.onclick = guard(async () => {
-        const date = $("reversal-date").value;
-        if (!date || date < d.paidOn) throw new Error("Set the reversal date to the payment date or later.");
-        if (!confirm(`Undo the payment of ${d.paidOn}, reversal dated ${date}?`)) return;
-        await postJson(`/api/documents/${d.id}/unmatch`, { date });
-        dateBaseline = date;
-        say("Payment undone.");
-        await refresh();
-      });
-      box.append(el("p", `Paid on ${d.paidOn}.`), undo);
+      box.append(el("p", `Paid on ${d.paidOn}.`));
     } else if (d?.status === "posted") {
       const candidates = await api(`/api/documents/${d.id}/payment-candidates`);
       if (selected !== d.id) return;
@@ -267,6 +269,7 @@ export function createInbox({ state, guard, refresh }) {
 
   form.oninput = () => { say(""); buttons(); };
   form.elements.expenseAccount.onchange = () => { categoryTyped = true; };
+  form.elements.currency.onchange = () => { currencyTyped = true; };
   // A known supplier brings the currency and category of their last invoice, so neither is typed twice.
   form.elements.vendor.onchange = () => {
     if (current()?.status !== "received") return;
@@ -274,7 +277,7 @@ export function createInbox({ state, guard, refresh }) {
     const last = state.docs.filter((x) => x.review && x.id !== selected && same(x.review.vendor) === same(form.elements.vendor.value))
       .sort((a, b) => b.review.date.localeCompare(a.review.date))[0];
     if (!last) return;
-    form.elements.currency.value = last.review.currency;
+    if (!currencyTyped) form.elements.currency.value = last.review.currency;
     if (!categoryTyped) form.elements.expenseAccount.value = last.review.expenseAccount;
   };
   for (const [name, value] of [["show-todo", "todo"], ["show-all", "all"]]) $(name).onclick = () => {
@@ -347,8 +350,12 @@ export function createInbox({ state, guard, refresh }) {
     discard: () => { filledFor = null; applyFields = null; undoDates.clear(); },
     open(id) {
       if (id !== selected) filledFor = null;
+      // On a narrow screen list and document share the page: start a document at its top, and come back to the same place.
+      const moved = id !== selected && typeof matchMedia === "function" && matchMedia("(max-width: 47.99rem)").matches;
+      if (moved && !selected) listScroll = scrollY;
       selected = id;
       render();
+      if (moved) scrollTo(0, id ? 0 : listScroll);
     },
     render,
     title: () => (current() ? label(current()) : "Document"),
