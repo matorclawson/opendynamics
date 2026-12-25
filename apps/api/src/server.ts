@@ -120,6 +120,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/trial-balance") return reply(200, books.trialBalance());
         if (path === "/api/bank") return reply(200, books.bankTransactions());
         if (path === "/api/opening-balances") return reply(200, books.openingBalances());
+        if (path === "/api/advances") return reply(200, books.advances());
         const c = /^\/api\/documents\/([0-9a-f-]{36})\/payment-candidates$/.exec(path);
         if (c) return reply(200, books.paymentCandidates(c[1]!));
         if (path === "/api/reports/expenses") return reply(200, books.expenseReport(...range()));
@@ -164,6 +165,30 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           if (!runner) throw new UserError("no extraction runner is configured", 501);
           const c = books.content(s[1]!);
           return reply(200, { verified: false, proposal: await propose(runner, c.bytes, c.mediaType) });
+        }
+        if (path === "/api/advances") {
+          const o = await json(req, ["bankId", "currency", "revision", "vendor"]);
+          if (typeof o["bankId"] !== "string" || typeof o["currency"] !== "string" || typeof o["vendor"] !== "string" || typeof o["revision"] !== "bigint")
+            throw new UserError("bankId, currency and vendor must be strings and revision an integer");
+          if (!(await gate.approve({ documentId: o["bankId"], reviewVersion: o["revision"] })).approved) throw new UserError("payment not approved", 403);
+          return reply(201, books.recordAdvance({ bankId: o["bankId"], currency: o["currency"], revision: o["revision"], vendor: o["vendor"] }));
+        }
+        const advance = /^\/api\/advances\/([0-9a-f-]{36})\/(apply|reverse)$/.exec(path);
+        if (advance) {
+          if (advance[2] === "apply") {
+            const o = await json(req, ["invoice", "amount", "date"]);
+            if (typeof o["invoice"] !== "string" || typeof o["amount"] !== "string" || typeof o["date"] !== "string") throw new UserError("invoice, amount and date must be strings");
+            return reply(201, books.applyAdvance(advance[1]!, { invoice: o["invoice"], amount: o["amount"], date: o["date"] }));
+          }
+          const { date } = await json(req, ["date"]);
+          if (typeof date !== "string") throw new UserError("date must be a string");
+          return reply(201, books.reverseAdvance(advance[1]!, date));
+        }
+        const application = /^\/api\/advance-applications\/([0-9a-f-]{36})\/reverse$/.exec(path);
+        if (application) {
+          const { date } = await json(req, ["date"]);
+          if (typeof date !== "string") throw new UserError("date must be a string");
+          return reply(201, books.reverseApplication(application[1]!, date));
         }
         const credit = /^\/api\/documents\/([0-9a-f-]{36})\/credit-note(\/reverse)?$/.exec(path);
         if (credit) {

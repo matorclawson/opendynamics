@@ -26,6 +26,7 @@ const CHART: [string, string, string, string][] = [
   ["bank", "1000", "Bank", "asset"],
   ["opening-equity", "3000", "Opening balance equity", "equity"],
   ["supplier-credits", "1200", "Supplier credits", "asset"],
+  ["supplier-advances", "1300", "Supplier advances", "asset"],
 ];
 
 function sniff(b: Buffer): string | undefined {
@@ -179,13 +180,14 @@ export class Books {
   /** Reversal keeps the document posted and its invoice number used, permanently. */
   reverse(id: string, date: string): { entryId: string } {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new UserError("date must be YYYY-MM-DD");
-    return this.tx(() => {
+    return this.refusals(() => {
       const k = this.link(id);
       if (!k) throw new UserError("document is not posted", 409);
       if (k.reversal) throw new UserError("already reversed", 409);
       const o = this.one<{ currency: string; accounting_date: string }>("SELECT currency, accounting_date FROM journal_entry WHERE company_id = ? AND id = ?", this.company, k.entry_id)!;
       if (this.payment(id)) throw new UserError("this invoice has a payment; undo the payment first", 409);
       if (this.credited(id) > 0n) throw new UserError("this invoice has a credit note; reverse the credit note first", 409);
+      if (this.applied(id) > 0n) throw new UserError("an advance is applied to this invoice; reverse the application first", 409);
       const creditReversed = this.lastCreditReversal(id);
       if (date < creditReversed) throw new UserError(`reversal cannot be dated before its credit note was reversed (${creditReversed})`);
       if (date < o.accounting_date) throw new UserError("reversal cannot be dated before the original");
@@ -213,6 +215,107 @@ export class Books {
       .reduce((sum, n) => (!relieves || n.relieves === relieves ? sum + n.amount : sum), 0n);
   }
 
+  /** Active advance applications against an invoice. */
+  private applied(invoiceId: string): bigint {
+    return this.all<{ amount: bigint }>("SELECT amount FROM active_application WHERE company_id = ? AND invoice_document_id = ?", this.company, invoiceId)
+      .reduce((sum, a) => sum + a.amount, 0n);
+  }
+
+  /**
+   * The database holds the dating and amount rules for advances (migration 0010), so they are written once.
+   * Its refusals are worded for the person making the entry.
+   */
+  private refusals<T>(fn: () => T): T {
+    try { return this.tx(fn); }
+    catch (e) { if ((e as { code?: string }).code === "ERR_SQLITE_ERROR") throw new UserError((e as Error).message, 409); throw e; }
+  }
+
+  private dated(date: string): void {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !new Date(`${date}T00:00:00Z`).toJSON()?.startsWith(date)) throw new UserError("date must be a real date, YYYY-MM-DD");
+  }
+
+  private postPair(debit: string, credit: string, amount: bigint, currency: string, date: string, memo: string, record: (entry: string) => void): string {
+    const entry = randomUUID();
+    this.run("INSERT INTO journal_line VALUES (?,?,1,?,?,0)", this.company, entry, debit, amount);
+    this.run("INSERT INTO journal_line VALUES (?,?,2,?,0,?)", this.company, entry, credit, amount);
+    record(entry);
+    this.run("INSERT INTO journal_entry VALUES (?,?,?,?,?,?,NULL)", this.company, entry, this.nextSeq(), currency, date, memo);
+    return entry;
+  }
+
+  /** Record a whole bank outflow as paid to a supplier ahead of their invoice. */
+  recordAdvance(input: { bankId: string; currency: string; revision: bigint; vendor: string }): { advanceId: string } {
+    const vendor = businessKey(input.vendor);
+    if (!vendor || vendor.length > 200) throw new UserError("supplier name is required (max 200 characters)");
+    return this.refusals(() => {
+      const t = this.latestBank().find((x) => x.upstream_id === input.bankId && x.currency === input.currency);
+      if (!t || BigInt(t.revision) !== input.revision) throw new UserError("that bank row changed or is missing; reload and choose again", 409);
+      if (t.state !== "COMPLETED" || t.fee !== 0n || t.amount >= 0n) throw new UserError("only a completed payment out, without a fee, can be an advance", 409);
+      return { advanceId: this.postPair("supplier-advances", "bank", -t.amount, t.currency, t.booked_date!, "supplier advance", (entry) =>
+        this.run("INSERT INTO advance VALUES (?,?,?,'revolut-csv',?,?,?,?,?,?)",
+          this.company, entry, vendor, t.upstream_id, t.currency, t.revision, -t.amount, this.reviewer, new Date().toISOString())) };
+    });
+  }
+
+  private activeAdvance(advanceId: string) {
+    const a = this.one<{ currency: string; amount: bigint }>("SELECT currency, amount FROM active_advance WHERE company_id = ? AND entry_id = ?", this.company, advanceId);
+    if (!a) throw new UserError("no such active advance", 404);
+    return a;
+  }
+
+  applyAdvance(advanceId: string, input: { invoice: string; amount: string; date: string }): { applicationId: string } {
+    this.dated(input.date);
+    return this.refusals(() => {
+      const a = this.activeAdvance(advanceId);
+      let amount: bigint;
+      try { amount = parseAmount(input.amount, a.currency); } catch (e) { throw new UserError((e as Error).message); }
+      if (amount <= 0n) throw new UserError("amount must be positive");
+      this.document(input.invoice);
+      return { applicationId: this.postPair("payables", "supplier-advances", amount, a.currency, input.date, "advance applied", (entry) =>
+        this.run("INSERT INTO advance_application VALUES (?,?,?,?,?,?,?)",
+          this.company, entry, advanceId, input.invoice, amount, this.reviewer, new Date().toISOString())) };
+    });
+  }
+
+  reverseAdvance(advanceId: string, date: string): { entryId: string } {
+    this.dated(date);
+    return this.refusals(() => {
+      const a = this.activeAdvance(advanceId);
+      if (this.one("SELECT 1 FROM active_application WHERE company_id = ? AND advance_entry_id = ?", this.company, advanceId))
+        throw new UserError("this advance has been applied; reverse the application first", 409);
+      return { entryId: this.mirror(advanceId, a.currency, date, "advance reversal") };
+    });
+  }
+
+  reverseApplication(applicationId: string, date: string): { entryId: string } {
+    this.dated(date);
+    return this.refusals(() => {
+      const p = this.one<{ currency: string }>(
+        `SELECT e.currency FROM active_application a JOIN journal_entry e ON e.company_id = a.company_id AND e.id = a.entry_id
+         WHERE a.company_id = ? AND a.entry_id = ?`, this.company, applicationId);
+      if (!p) throw new UserError("no such active application", 404);
+      return { entryId: this.mirror(applicationId, p.currency, date, "advance application reversal") };
+    });
+  }
+
+  /** Active advances, what is left of each, and where the rest went. */
+  advances() {
+    return this.all<{ entry_id: string; vendor_key: string; currency: string; amount: bigint; upstream_id: string; date: string }>(
+      `SELECT a.entry_id, a.vendor_key, a.currency, a.amount, a.upstream_id, e.accounting_date AS date FROM active_advance a
+       JOIN journal_entry e ON e.company_id = a.company_id AND e.id = a.entry_id WHERE a.company_id = ? ORDER BY e.accounting_date, a.entry_id`, this.company)
+      .map((a) => {
+        const used = this.all<{ entry_id: string; invoice_document_id: string; amount: bigint; date: string }>(
+          `SELECT p.entry_id, p.invoice_document_id, p.amount, e.accounting_date AS date FROM active_application p
+           JOIN journal_entry e ON e.company_id = p.company_id AND e.id = p.entry_id
+           WHERE p.company_id = ? AND p.advance_entry_id = ? ORDER BY e.accounting_date, p.entry_id`, this.company, a.entry_id);
+        return {
+          id: a.entry_id, vendor: a.vendor_key, currency: a.currency, amount: formatAmount(a.amount), bankId: a.upstream_id, date: a.date,
+          remaining: formatAmount(used.reduce((left, p) => left - p.amount, a.amount)),
+          applications: used.map((p) => ({ id: p.entry_id, invoice: p.invoice_document_id, amount: formatAmount(p.amount), date: p.date })),
+        };
+      });
+  }
+
   /** The last day a reversed credit still counted this document or supplier number, or "" if never. */
   private evidenceUsedUntil(documentId: string, vendor: string, number: string): string {
     return this.one<{ d: string | null }>(
@@ -227,9 +330,12 @@ export class Books {
   private paymentFloor(invoiceId: string): string {
     return this.one<{ d: string | null }>(
       `SELECT max(CASE WHEN r.id IS NULL THEN e.accounting_date WHEN r.accounting_date > e.accounting_date THEN r.accounting_date END) AS d
-       FROM credit_note n JOIN journal_entry e ON e.company_id = n.company_id AND e.id = n.entry_id
+       FROM (SELECT company_id, entry_id FROM credit_note UNION ALL SELECT company_id, entry_id FROM advance_application) n
+       JOIN journal_entry e ON e.company_id = n.company_id AND e.id = n.entry_id
        LEFT JOIN journal_entry r ON r.company_id = n.company_id AND r.reverses_id = n.entry_id
-       WHERE n.company_id = ? AND n.invoice_document_id = ? AND n.relieves = 'payables'`, this.company, invoiceId)!.d ?? "";
+       WHERE n.company_id = ?1 AND n.entry_id IN (
+         SELECT entry_id FROM credit_note WHERE company_id = ?1 AND invoice_document_id = ?2 AND relieves = 'payables'
+         UNION ALL SELECT entry_id FROM advance_application WHERE company_id = ?1 AND invoice_document_id = ?2)`, this.company, invoiceId)!.d ?? "";
   }
 
   private lastCreditReversal(invoiceId: string, relieves = "%"): string {
@@ -247,7 +353,7 @@ export class Books {
     if (!number || number.length > 200) throw new UserError("credit note number is required (max 200 characters)");
     if (/[^ -~]/.test(number)) throw new UserError("credit note number may use only plain letters, digits and punctuation");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new UserError("date must be YYYY-MM-DD");
-    return this.tx(() => {
+    return this.refusals(() => {
       this.document(documentId);
       if (this.link(documentId)) throw new UserError("document is already posted as an invoice", 409);
       this.document(input.invoice);
@@ -263,6 +369,7 @@ export class Books {
       if (amount <= 0n) throw new UserError("amount must be positive");
       if (this.one("SELECT 1 FROM active_credit_note WHERE company_id = ? AND (document_id = ? OR (vendor_key = ? AND number_key = ?))", this.company, documentId, v.vendor_key, number))
         throw new UserError("this document or credit note number is already recorded", 409);
+      if (this.applied(input.invoice) > 0n) throw new UserError("an advance is applied to this invoice; reverse the application first", 409);
       const left = v.amount - this.credited(input.invoice);
       if (amount > left) throw new UserError(`only ${formatAmount(left)} of this invoice is left to credit`, 409);
       const paid = this.payment(input.invoice);
@@ -283,7 +390,7 @@ export class Books {
 
   reverseCreditNote(documentId: string, date: string): { entryId: string } {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new UserError("date must be YYYY-MM-DD");
-    return this.tx(() => {
+    return this.refusals(() => {
       const n = this.creditOf(documentId);
       if (!n) throw new UserError("document has no active credit note", 409);
       if (n.relieves === "payables" && this.payment(n.invoice_document_id)) throw new UserError("this invoice has a payment; undo the payment first", 409);
@@ -379,6 +486,16 @@ export class Books {
       this.company, upstreamId, currency);
   }
 
+  private advanceOfRow(upstreamId: string, currency: string) {
+    return this.one("SELECT 1 FROM active_advance WHERE company_id = ? AND provider = 'revolut-csv' AND upstream_id = ? AND currency = ?", this.company, upstreamId, currency);
+  }
+
+  private lastAdvanceUndo(upstreamId: string, currency: string): string {
+    return this.one<{ d: string | null }>(
+      `SELECT max(u.accounting_date) AS d FROM advance a JOIN journal_entry u ON u.company_id = a.company_id AND u.reverses_id = a.entry_id
+       WHERE a.company_id = ? AND a.upstream_id = ? AND a.currency = ?`, this.company, upstreamId, currency)!.d ?? "";
+  }
+
   /** Latest effective date of any payment undo matching the condition, or "" if none. */
   private lastUndo(where: "m.document_id = ?" | "m.upstream_id = ? AND m.currency = ?", ...args: string[]): string {
     return this.one<{ d: string | null }>(
@@ -420,11 +537,11 @@ export class Books {
     const day = (offset: number) => new Date(Date.parse(`${v.accounting_date}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
     const from = v.accounting_date, to = day(60);
     const invoiceUndone = this.lastUndo("m.document_id = ?", documentId);
-    const due = v.amount - this.credited(documentId, "payables");
+    const due = v.amount - this.credited(documentId, "payables") - this.applied(documentId);
     const floor = this.paymentFloor(documentId);
     return this.latestBank()
       .filter((t) => t.state === "COMPLETED" && t.fee === 0n && due > 0n && t.amount === -due && t.booked_date! >= floor && t.currency === v.currency &&
-        t.booked_date! >= from && t.booked_date! <= to && !this.activeMatchOfRow(t.upstream_id, t.currency) &&
+        t.booked_date! >= from && t.booked_date! <= to && !this.activeMatchOfRow(t.upstream_id, t.currency) && !this.advanceOfRow(t.upstream_id, t.currency) && t.booked_date! >= this.lastAdvanceUndo(t.upstream_id, t.currency) &&
         t.booked_date! >= invoiceUndone && t.booked_date! >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency))
       .map((t) => ({ id: t.upstream_id, currency: t.currency, revision: Number(t.revision), date: t.booked_date!,
         amount: formatAmount(t.amount), description: t.description, namesVendor: businessKey(t.description).includes(v.vendor_key) }));
@@ -432,7 +549,7 @@ export class Books {
 
   /** The caller names the bank row revision it saw. */
   match(documentId: string, upstreamId: string, revision: bigint): { entryId: string } {
-    return this.tx(() => {
+    return this.refusals(() => {
       const c = this.paymentCandidates(documentId).find((x) => x.id === upstreamId && BigInt(x.revision) === revision);
       if (!c) throw new UserError("that bank row is no longer a possible payment; reload and choose again", 409);
       const amount = -this.latestBank().find((t) => t.upstream_id === upstreamId && t.currency === c.currency)!.amount;
@@ -449,7 +566,7 @@ export class Books {
   /** Undo a payment match by reversing its journal; the history stays. */
   unmatch(documentId: string, date: string): { entryId: string } {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new UserError("date must be YYYY-MM-DD");
-    return this.tx(() => {
+    return this.refusals(() => {
       const p = this.payment(documentId);
       if (!p) throw new UserError("document has no payment to undo", 409);
       if (date < p.date) throw new UserError("reversal cannot be dated before the payment");
@@ -477,11 +594,13 @@ export class Books {
       const note = k ? undefined : this.creditOf(d.id);
       const noteEntry = note && this.one<{ currency: string; date: string }>("SELECT currency, accounting_date AS date FROM journal_entry WHERE company_id = ? AND id = ?", this.company, note.entry_id);
       const credited = k ? this.credited(d.id) : 0n;
-      const full = k && r && credited === r.amount;
+      const applied = k ? this.applied(d.id) : 0n;
+      const full = k && r && credited + applied === r.amount;
       return {
         id: d.id, mediaType: d.media_type, receivedAt: d.received_at,
-        status: note ? "credit-note" : k ? (k.reversal ? "reversed" : paid ? "paid" : full ? "credited" : "posted") : r ? "reviewed" : "received",
+        status: note ? "credit-note" : k ? (k.reversal ? "reversed" : paid ? "paid" : full ? (applied ? "settled" : "credited") : "posted") : r ? "reviewed" : "received",
         credited: credited ? formatAmount(credited) : null,
+        applied: applied ? formatAmount(applied) : null,
         // Only credits given after payment are money the supplier holds; earlier ones reduced what was paid.
         supplierHolds: credited && this.credited(d.id, "supplier-credits") ? formatAmount(this.credited(d.id, "supplier-credits")) : null,
         creditNote: note ? { invoice: note.invoice_document_id, number: note.number_key, amount: formatAmount(note.amount), currency: noteEntry!.currency, date: noteEntry!.date } : null,
@@ -557,12 +676,14 @@ export class Books {
     // A reversal carries the vendor, number and original of the entry it reverses.
     return this.all<{ date: string; seq: bigint; entry: string; currency: string; code: string; name: string; type: string; debit: bigint; credit: bigint; vendor: string | null; number: string | null; sha256: string | null }>(
       `SELECT e.accounting_date AS date, e.seq, e.id AS entry, e.currency, a.code, a.name, a.type, l.debit, l.credit,
-         COALESCE(k.vendor_key, n.vendor_key) AS vendor, COALESCE(k.number_key, n.number_key) AS number, d.sha256
+         COALESCE(k.vendor_key, n.vendor_key, v.vendor_key) AS vendor, COALESCE(k.number_key, n.number_key) AS number, d.sha256
        FROM journal_entry e
        JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id
        JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id
        LEFT JOIN expense_link k ON k.company_id = e.company_id AND (k.entry_id = COALESCE(e.reverses_id, e.id) OR k.document_id =
-         (SELECT m.document_id FROM bank_match m WHERE m.company_id = e.company_id AND m.entry_id = COALESCE(e.reverses_id, e.id)))
+         (SELECT m.document_id FROM bank_match m WHERE m.company_id = e.company_id AND m.entry_id = COALESCE(e.reverses_id, e.id))
+         OR k.document_id = (SELECT p.invoice_document_id FROM advance_application p WHERE p.company_id = e.company_id AND p.entry_id = COALESCE(e.reverses_id, e.id)))
+       LEFT JOIN advance v ON v.company_id = e.company_id AND v.entry_id = COALESCE(e.reverses_id, e.id)
        LEFT JOIN credit_note n ON n.company_id = e.company_id AND n.entry_id = COALESCE(e.reverses_id, e.id)
        LEFT JOIN document d ON d.company_id = e.company_id AND d.id = COALESCE(k.document_id, n.document_id)
        WHERE e.company_id = ? AND e.accounting_date BETWEEN ? AND ?
@@ -623,13 +744,22 @@ export class Books {
       // always the latest imported; there is no history of them by date.
       const matched = this.matchesAsOf(to), open = this.invoicesAsOf(to), bank = this.latestBank();
       const paid = new Set(matched.map((m) => m.document_id));
-      // Invoices that credit notes had cleared by the period end need no payment.
+      // Invoices owing nothing at the period end (credit notes, applied advances) need no payment.
       const cleared = new Set(this.all<{ document_id: string }>(
-        `SELECT k.document_id FROM expense_link k JOIN expense_review v ON v.company_id = k.company_id AND v.document_id = k.document_id AND v.version = k.review_version
-         WHERE k.company_id = ?1 AND v.amount = (SELECT sum(n.amount) FROM credit_note n JOIN journal_entry e ON e.company_id = n.company_id AND e.id = n.entry_id
-           WHERE n.company_id = k.company_id AND n.invoice_document_id = k.document_id AND n.relieves = 'payables' AND e.accounting_date <= ?2
-             AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = n.company_id AND r.reverses_id = n.entry_id AND r.accounting_date <= ?2))`,
-        this.company, to).map((r) => r.document_id));
+        `SELECT i.document_id FROM invoice_entry i
+         JOIN journal_entry e ON e.company_id = i.company_id AND COALESCE(e.reverses_id, e.id) = i.entry_id AND e.accounting_date <= ?2
+         JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id AND l.account_id = 'payables'
+         WHERE i.company_id = ?1 GROUP BY i.document_id HAVING sum(l.credit - l.debit) = 0`, this.company, to).map((r) => r.document_id));
+      // Advances as of the period end, with what was still unused then.
+      const advances = this.all<{ upstream_id: string; currency: string; vendor_key: string; revision: bigint; date: string; left: bigint }>(
+        `SELECT a.upstream_id, a.currency, a.vendor_key, a.revision,
+           (SELECT accounting_date FROM journal_entry p WHERE p.company_id = a.company_id AND p.id = a.entry_id) AS date,
+           sum(l.debit - l.credit) AS left FROM advance a
+         JOIN journal_entry e ON e.company_id = a.company_id AND e.accounting_date <= ?2 AND COALESCE(e.reverses_id, e.id) IN
+           (SELECT a.entry_id UNION ALL SELECT entry_id FROM advance_application WHERE company_id = a.company_id AND advance_entry_id = a.entry_id)
+         JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id AND l.account_id = 'supplier-advances'
+         WHERE a.company_id = ?1 AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = a.company_id AND r.reverses_id = a.entry_id AND r.accounting_date <= ?2)
+         GROUP BY a.entry_id`, this.company, to);
       const rowKey = (id: string, currency: string) => JSON.stringify([id, currency]);
       const rows = new Map(bank.map((t) => [rowKey(t.upstream_id, t.currency), t]));
       const matchOf = new Map(matched.map((m) => [rowKey(m.upstream_id, m.currency), m]));
@@ -640,7 +770,7 @@ export class Books {
       const docs = this.all<{ id: string; sha256: string; media_type: string }>(
         "SELECT id, sha256, media_type FROM document WHERE company_id = ? ORDER BY sha256", this.company);
       const files: Entry[] = [
-        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion. Opening balances are included only if entered.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nReconciliation is only the one-to-one payment matches you confirmed; no fees, FX, partial payments or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices (those cleared by credit notes are left out; amounts credited after payment are on account 1200) and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
+        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion. Opening balances are included only if entered.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nReconciliation is only the one-to-one payment matches you confirmed; no fees, FX, partial payments or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices (those cleared by credit notes or advances are left out; unused supplier advances are listed; amounts credited after payment are on account 1200) and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
         { name: "ledger.csv", data: Buffer.from(this.ledgerCsv(from, to)) },
         { name: "trial-balance.csv", data: csv("currency,account_code,account_name,net_debit_as_of_end", [...balance.values()]
           .sort((a, b) => (a.currency + a.code < b.currency + b.code ? -1 : 1)).map((v) => [v.currency, v.code, v.name, formatAmount(v.net)]), 3) },
@@ -661,13 +791,20 @@ export class Books {
           // A category is not a match. Changed rows are listed if the row OR its payment falls in the period.
           ...bank.flatMap((t) => {
             const m = matchOf.get(rowKey(t.upstream_id, t.currency));
-            return !m && inPeriod(t.booked_date) ? [["bank_unreconciled", t.upstream_id, describe(t)]] : [];
+            const advanced = advances.some((a) => a.upstream_id === t.upstream_id && a.currency === t.currency);
+            return !m && !advanced && inPeriod(t.booked_date) ? [["bank_unreconciled", t.upstream_id, describe(t)]] : [];
           }),
           ...matched.flatMap((m) => {
             const t = rows.get(rowKey(m.upstream_id, m.currency))!;
             return m.revision !== t.revision && (inPeriod(t.booked_date) || inPeriod(m.date))
               ? [["bank_changed_after_match", t.upstream_id, describe(t)]] : [];
-          })]) },
+          }),
+          ...advances.flatMap((a) => {
+            const t = rows.get(rowKey(a.upstream_id, a.currency))!;
+            return a.revision !== t.revision && (inPeriod(t.booked_date) || inPeriod(a.date))
+              ? [["bank_changed_after_advance", t.upstream_id, describe(t)]] : [];
+          }),
+          ...advances.filter((a) => a.left > 0n).map((a) => ["advance_unapplied", a.upstream_id, `${a.vendor_key} ${a.currency} ${formatAmount(a.left)}`])]) },
       ];
       const extension: Record<string, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" };
       // content() re-hashes each original, so a damaged file fails the export instead of shipping.
@@ -684,7 +821,8 @@ export class Books {
       `WITH own(entry_id) AS (
          SELECT entry_id FROM expense_link WHERE company_id = ?1 AND document_id = ?2
          UNION SELECT entry_id FROM bank_match WHERE company_id = ?1 AND document_id = ?2
-         UNION SELECT entry_id FROM credit_note WHERE company_id = ?1 AND (invoice_document_id = ?2 OR document_id = ?2))
+         UNION SELECT entry_id FROM credit_note WHERE company_id = ?1 AND (invoice_document_id = ?2 OR document_id = ?2)
+         UNION SELECT entry_id FROM advance_application WHERE company_id = ?1 AND invoice_document_id = ?2)
        SELECT e.accounting_date AS date, e.memo, a.code, a.name, l.debit, l.credit FROM journal_entry e
        JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id
        JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id

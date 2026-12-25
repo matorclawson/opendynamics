@@ -65,7 +65,7 @@ main { padding: 1.25rem; }
 .card-head > .stamp { flex: none; }
 .alert { background: var(--zeo-err-bg); color: var(--zeo-err-ink); }
 .stamp { display: inline-block; width: fit-content; font-size: .6875rem; text-transform: uppercase; padding: .05rem .4rem; border: 1px solid currentColor; border-radius: var(--zeo-r-sm); background: var(--zeo-inset); color: var(--zeo-ink-2); white-space: nowrap; }
-.stamp.posted, .stamp.paid, .stamp.credited { background: var(--zeo-ok-bg); color: var(--zeo-ok-ink); }
+.stamp.posted, .stamp.paid, .stamp.credited, .stamp.settled { background: var(--zeo-ok-bg); color: var(--zeo-ok-ink); }
 .stamp.reviewed, .stamp.warn { background: var(--zeo-warn-bg); color: var(--zeo-warn-ink); }
 .stamp.reversed { background: var(--zeo-err-bg); color: var(--zeo-err-ink); }
 
