@@ -101,7 +101,9 @@ td { border-bottom: 1px solid var(--zeo-border-hair); }
 td.mono { white-space: nowrap; }
 .scroll { overflow-x: auto; }
 #bank td:last-child { white-space: nowrap; }
-#bank select { width: 12rem; margin-right: .5rem; }
+/* Long unbroken bank references wrap instead of widening the page. */
+#bank td:nth-child(2) { overflow-wrap: anywhere; }
+#bank select { width: 9rem; margin-right: .5rem; }
 #bank td button { margin-right: .5rem; }
 #range { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
 #range label { min-width: 10rem; }
