@@ -66,7 +66,7 @@ test("UTF-8 and UTF-16 databases: valid rows upgrade, NUL ids are refused", () =
     };
     const good = make();
     seed(good, "doc-\u00e9\u0100");
-    assert.deepEqual(migrate(good), ["0004_input_bounds.sql", "0005_bank.sql", "0006_reconciliation.sql", "0007_no_advance_payment.sql", "0008_opening_balance.sql", "0009_credit_note.sql", "0010_advance.sql"], enc);
+    assert.deepEqual(migrate(good), ["0004_input_bounds.sql", "0005_bank.sql", "0006_reconciliation.sql", "0007_no_advance_payment.sql", "0008_opening_balance.sql", "0009_credit_note.sql", "0010_advance.sql", "0011_advance_check_speed.sql"], enc);
     good.prepare("INSERT INTO account VALUES ('c1','\u0100','1','n','asset')").run();
     assert.throws(() => good.prepare("INSERT INTO account VALUES ('c1',?,'2','n','asset')").run("a\0b"), /identifier/, enc);
     const bad = make();
