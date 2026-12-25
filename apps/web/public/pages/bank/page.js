@@ -1,5 +1,6 @@
 // Imported bank rows and their expense categories.
 import { $, api, el, grouped, paged, postJson, row, say } from "../../shell/dom.js";
+import { search } from "../../shell/search.js";
 
 export function createBank({ state, guard, refresh }) {
   // Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
@@ -69,7 +70,7 @@ export function createBank({ state, guard, refresh }) {
     if (t.usedAs || t.state !== "COMPLETED" || cents(t.fee) !== 0n || cents(t.amount) >= 0n || !t.date) return [];
     const days = (d) => (Date.parse(t.date) - Date.parse(d.review.date)) / 86_400_000;
     const named = (d) => Number(fold(t.description).includes(fold(d.review.vendor)));
-    return (owing.get(`${t.currency} ${-cents(t.amount)}`) ?? []).filter((d) => days(d) >= 0 && days(d) <= 60).sort((a, b) => named(b) - named(a)).slice(0, 3);
+    return (owing.get(`${t.currency} ${-cents(t.amount)}`) ?? []).filter((d) => days(d) >= 0 && days(d) <= 60).sort((a, b) => named(b) - named(a));
   }
   function paysButton(t, d) {
     const b = el("button", `Pays ${d.review.vendor} ${d.review.number}`, "pays");
@@ -81,6 +82,31 @@ export function createBank({ state, guard, refresh }) {
       await refresh();
     }, { reloadOnError: true });
     return b;
+  }
+
+  // Three are offered at once; when more fit, all of them are one press away and can be searched.
+  function paysControls(t) {
+    const all = payable(t);
+    if (all.length <= 3) return all.map((d) => paysButton(t, d));
+    const box = el("span", "", "picks"), items = all.map((d) => ({ d, text: `${d.review.vendor} ${d.review.number} ${d.review.date}` }));
+    const open = el("button", `All ${all.length} invoices it could pay`);
+    open.type = "button";
+    open.onclick = () => {
+      const find = Object.assign(document.createElement("input"), { type: "search", placeholder: "Supplier, number or date" });
+      find.setAttribute("aria-label", `Invoice paid by ${t.description}`);
+      const found = el("span", "", "picks all"), none = el("small", "No invoice matches.");
+      const list = () => {
+        const hits = search(find.value, items, items.length);
+        found.replaceChildren(...hits.map((x) => paysButton(t, x.d)));
+        none.hidden = hits.length > 0;
+      };
+      find.oninput = list;
+      list();
+      box.replaceChildren(find, found, none);
+      find.focus?.();
+    };
+    box.replaceChildren(...all.slice(0, 3).map((d) => paysButton(t, d)), open);
+    return [box];
   }
 
   function advanceControls(t, key) {
@@ -153,7 +179,7 @@ export function createBank({ state, guard, refresh }) {
     });
     td.append(select, save, el("small", t.changed ? " changed: confirm again" : t.category ? "" : t.suggestion ? " suggested" : ""));
     if (t.usedAs) td.append(el("span", t.usedAs, "zeo-stamp ok"));
-    td.append(...payable(t).map((d) => paysButton(t, d)));
+    td.append(...paysControls(t));
     if (t.canRecordAdvance) td.append(advanceControls(t, key));
     return td;
   }

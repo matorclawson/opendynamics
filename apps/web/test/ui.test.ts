@@ -684,3 +684,22 @@ test("applying an advance is one switch that names the amount, with the fields f
   await apply().onclick();
   assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-95.50");
 }));
+
+test("every invoice a bank row could pay can be reached, not only the first three", () => withUi(async ({ $, books, upload, type, save, click }) => {
+  for (let n = 1; n <= 5; n++) {
+    await upload(`e${n}`); type({ ...invoice, vendor: `Supplier ${n}`, number: `E-${n}`, amount: "100.00" }); await save(); await $("post").onclick();
+  }
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\ng,2026-02-05,COMPLETED,Transfer,-100.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  const tr = () => $("bank").children[0]!;
+  const offered = () => { const found: string[] = []; tr().find((e) => { if (e.tagName === "BUTTON" && e.textContent.startsWith("Pays ")) found.push(e.textContent); return false; }); return found; };
+  assert.equal(offered().length, 3);
+  tr().find((e) => e.textContent === "All 5 invoices it could pay" && e.tagName === "BUTTON")!.onclick();
+  assert.equal(offered().length, 5);
+  const find = tr().find((e) => e.tagName === "INPUT" && e.type === "search")!;
+  find.value = "E-5"; find.oninput();
+  assert.deepEqual(offered(), ["Pays Supplier 5 E-5"]);
+  await tr().find((e) => e.textContent === "Pays Supplier 5 E-5" && e.tagName === "BUTTON")!.onclick();
+  assert.equal(books.documents().find((d) => d.review?.number === "E-5")!.status, "paid");
+}));
