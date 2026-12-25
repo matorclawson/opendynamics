@@ -14,7 +14,7 @@ const WEB = fileURLToPath(new URL("../../web/public/", import.meta.url));
 // An explicit list: there is no path-to-file fallback.
 const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", woff2: "font/woff2" };
 const STATIC = new Map([
-  "app.js", "app.css", "tokens.css", "fonts.css",
+  "app.js", "app.css", "zeo-tokens.css", "zeo-components.css", "fonts.css",
   "shell/dom.js", "shell/router.js", "shell/routes.js", "shell/search.js", "shell/shell.js",
   "pages/inbox/page.js", "pages/bank/page.js", "pages/reports/page.js",
   ...["instrumentsans", "spacegrotesk", "splinesansmono"].flatMap((f) => [`fonts/${f}-latin.woff2`, `fonts/${f}-latin-ext.woff2`]),

@@ -46,6 +46,7 @@ test("match pays the invoice once; reversal is blocked until the payment is undo
   assert.throws(() => t.books.reverse(a, "2026-03-20"), /undo the payment/);
   assert.throws(() => t.books.unmatch(a, "2026-03-11"), /before the payment/);
   t.books.unmatch(a, "2026-03-12");
+  assert.equal(t.books.bankTransactions()[0]!.canRecordAdvance, true);
   assert.deepEqual(t.net(), { "1000": "0.00", "2000": "-20.00", "6100": "20.00" });
   assert.throws(() => t.books.unmatch(a, "2026-03-12"), /no payment/);
   t.books.match(b, "p", 1n);
@@ -104,6 +105,7 @@ test("an undo takes effect on its date: no double count, early reversal or rewri
   const march = () => t.books.accountantPack("2026-03-01", "2026-03-31").toString("latin1");
   const before = march();
   t.books.unmatch(a, "2026-04-01");
+  assert.equal(t.books.bankTransactions().find((row) => row.id === "p")!.canRecordAdvance, false);
   assert.ok(march() === before, "a later undo leaves the March pack byte-identical");
   assert.match(t.books.accountantPack("2026-04-01", "2026-04-30").toString("latin1"), new RegExp(`"invoice_without_payment","${a}"`));
   assert.throws(() => t.books.match(b, "p", 1n), /no longer/, "same row cannot pay twice in March");

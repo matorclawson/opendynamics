@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenDynamics</title>
 <link rel="stylesheet" href="/fonts.css">
-<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/zeo-tokens.css">
+<link rel="stylesheet" href="/zeo-components.css">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -68,6 +69,7 @@
           <div class="actions"><label>Reversal date<input id="credit-reversal-date" type="date"></label><button type="button" id="credit-reverse">Reverse credit note</button></div></div>
         <p id="credited" class="hint" hidden></p>
         <div id="reversal" class="actions" hidden><label>Reversal date<input id="reversal-date" type="date"></label><button type="button" id="reverse">Reverse</button></div>
+        <div id="advance-panel"></div>
         <div id="payment"></div>
       </div>
       <div id="legs-box" class="card wide-card" hidden><h2>Journal legs</h2><div class="scroll"><table class="ledger"><thead><tr><th>Date</th><th>Account</th><th>Memo</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody id="legs"></tbody></table></div></div>
@@ -78,6 +80,11 @@
       <p class="hint">Revolut Business CSV export.</p>
       <table class="ledger stack"><thead><tr><th>Date</th><th>Description</th><th>State</th><th class="num">Amount</th><th class="num">Fee</th><th>Category</th></tr></thead><tbody id="bank"></tbody></table>
       <p id="bank-empty" class="hint">No bank rows yet. Import a CSV to match payments.</p></div>
+    <div class="card advances"><h2>Supplier advances</h2>
+      <p class="hint">Money paid to a supplier before their invoice. Record it with “Paid in advance” on its bank row, then apply it on the invoice.</p>
+      <datalist id="suppliers"></datalist>
+      <div class="scroll"><table class="ledger stack"><thead><tr><th>Paid</th><th>Supplier</th><th class="num">Amount</th><th class="num">Left</th><th>Undo</th></tr></thead><tbody id="advances"></tbody></table></div>
+      <p id="advances-empty" class="hint">No advances recorded.</p></div>
   </section>
   <section id="page-reports" class="page" hidden>
     <div class="card"><h1>Reports</h1><p class="actions"><a class="button" href="/reports/expenses" data-link>Expense report</a><a class="button" href="/reports/trial-balance" data-link>Trial balance</a></p></div>

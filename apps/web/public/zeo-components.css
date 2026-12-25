@@ -1,0 +1,391 @@
+/* ============================================================================
+ * ZEO DESIGN SYSTEM v1.2 — CANONICAL HARDWARE LAB SHELL & COMPONENT KIT
+ * Matches the locked visual reference sheets 1:1:
+ *   - references/zeo-suite-v1.1-light.png (Direction B Putty Desk)
+ *   - references/zeo-dark-mode-option-d1.png (Option D1 Pure Inverted Chalk Print)
+ *
+ * Sync byte-for-byte with zeo-tokens.css. Import AFTER zeo-tokens.css.
+ * Every ZEO product shares this EXACT shell, rail, topbar, user card, tactile
+ * card, key-value spec table, active list row, and pressable switch grammar.
+ * ============================================================================ */
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--zeo-bg);
+  color: var(--zeo-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  font-family: var(--zeo-font-sans);
+  font-size: var(--zeo-text-body);
+  line-height: var(--zeo-leading-body);
+}
+
+/* ── 1. Fixed Suite Shell (220px Dark Rail + Topbar 48px + Content) ─────── */
+.zeo-shell {
+  display: grid;
+  grid-template-columns: var(--zeo-rail-w) minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+.zeo-rail {
+  background: var(--zeo-rail-bg);
+  color: var(--zeo-rail-ink);
+  border-right: 1.5px solid var(--zeo-rail-edge);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 12px;
+  gap: 16px;
+}
+
+.zeo-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px;
+  font-family: var(--zeo-font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--zeo-rail-ink);
+  text-decoration: none;
+}
+
+.zeo-brand-mark {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--zeo-r-sm);
+  background: var(--zeo-accent);
+  color: var(--zeo-accent-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.zeo-rail-section {
+  font-family: var(--zeo-font-mono);
+  font-size: 10px; /* zeo-eyebrow */
+  letter-spacing: var(--zeo-tracking-eyebrow);
+  text-transform: uppercase;
+  color: var(--zeo-rail-muted);
+  padding: 0 8px;
+  margin-bottom: 4px;
+}
+
+.zeo-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.zeo-nav a,
+.zeo-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--zeo-r-sm);
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--zeo-rail-muted);
+  font-family: var(--zeo-font-sans);
+  font-size: var(--zeo-text-sm);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.zeo-nav a:hover,
+.zeo-nav button:hover {
+  background: var(--zeo-rail-active);
+  color: var(--zeo-rail-ink);
+}
+
+.zeo-nav a[aria-current="page"],
+.zeo-nav button[aria-current="page"] {
+  background: var(--zeo-rail-active);
+  color: var(--zeo-rail-ink);
+  border-color: var(--zeo-rail-border);
+  box-shadow: inset 3px 0 0 var(--zeo-accent);
+  font-weight: 600;
+}
+
+.zeo-nav-count {
+  margin-left: auto;
+  font-family: var(--zeo-font-mono);
+  font-size: 11px; /* zeo-eyebrow */
+  padding: 1px 6px;
+  border-radius: var(--zeo-r-sm);
+  background: var(--zeo-rail-border);
+  color: var(--zeo-rail-ink);
+}
+
+.zeo-nav-count.accent {
+  background: var(--zeo-accent);
+  color: var(--zeo-accent-ink);
+  font-weight: 700;
+}
+
+/* Framed Bottom-Left User Identity Card (Mandatory on ALL 7 ZEO products) */
+.zeo-user-card {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--zeo-r-md);
+  border: 1.5px solid var(--zeo-rail-ink);
+  background: var(--zeo-rail-active);
+  box-shadow: 2px 2px 0 var(--zeo-rail-ink);
+  color: var(--zeo-rail-ink);
+}
+
+.zeo-user-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--zeo-r-sm);
+  border: 1px solid var(--zeo-rail-border);
+  background: var(--zeo-rail-bg);
+  font-family: var(--zeo-font-mono);
+  font-size: 11px; /* zeo-eyebrow */
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.zeo-user-meta {
+  min-width: 0;
+  line-height: 1.25;
+}
+.zeo-user-meta strong {
+  display: block;
+  font-size: var(--zeo-text-meta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.zeo-user-meta small {
+  display: block;
+  font-family: var(--zeo-font-mono);
+  font-size: 10px; /* zeo-eyebrow */
+  color: var(--zeo-rail-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 2. Top Instrument Bar (48px — Mandatory on ALL 7 ZEO products) ─────── */
+.zeo-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--zeo-bg);
+}
+
+.zeo-topbar {
+  height: var(--zeo-topbar-h);
+  padding: 0 18px;
+  background: var(--zeo-surface);
+  border-bottom: 1.5px solid var(--zeo-border-ink);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.zeo-crumb {
+  font-family: var(--zeo-font-mono);
+  font-size: var(--zeo-text-meta);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--zeo-ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.zeo-crumb strong {
+  color: var(--zeo-ink);
+}
+
+.zeo-topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.zeo-search {
+  height: var(--zeo-ctrl-h);
+  min-width: 220px;
+  padding: 0 10px;
+  border-radius: var(--zeo-r-sm);
+  border: var(--zeo-border-control);
+  background: var(--zeo-card);
+  color: var(--zeo-ink);
+  font-family: var(--zeo-font-sans);
+  font-size: var(--zeo-text-sm);
+}
+
+/* ── 3. Fixed 2-Pane Split (0px Shift Across Sibling Views!) ────────────── */
+.zeo-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: var(--zeo-list-w) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.zeo-list-pane {
+  background: var(--zeo-surface);
+  border-right: 1.5px solid var(--zeo-border-ink);
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.zeo-detail-pane {
+  padding: 20px 26px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ── 4. Direction B + Option D1 Tactile Cards & Selected Rows ───────────── */
+.zeo-card {
+  background: var(--zeo-card);
+  border: var(--zeo-border-card);
+  border-radius: var(--zeo-r-md);
+  box-shadow: var(--zeo-shadow-card);
+}
+
+.zeo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--zeo-r-md);
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--zeo-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.zeo-row:hover {
+  background: var(--zeo-inset);
+}
+
+.zeo-row[aria-current="page"],
+.zeo-row.is-active {
+  background: var(--zeo-card);
+  border-color: var(--zeo-border-ink);
+  box-shadow: var(--zeo-shadow-card);
+}
+
+/* ── 5. Pressable Hardware Switches (Direction B + Option D1 Signature) ─── */
+.zeo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--zeo-ctrl-h);
+  padding: 0 12px;
+  border-radius: var(--zeo-r-sm);
+  border: var(--zeo-border-control);
+  background: var(--zeo-card);
+  color: var(--zeo-ink);
+  box-shadow: var(--zeo-shadow-switch);
+  font-family: var(--zeo-font-display);
+  font-size: var(--zeo-text-meta);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: transform var(--zeo-dur-fast) var(--zeo-ease-snap), box-shadow var(--zeo-dur-fast) var(--zeo-ease-snap);
+}
+
+.zeo-btn:active {
+  transform: translate(1px, 1px);
+  box-shadow: var(--zeo-shadow-switch-active);
+}
+
+.zeo-btn.primary {
+  background: var(--zeo-accent);
+  color: var(--zeo-accent-ink);
+}
+
+.zeo-btn.primary:hover {
+  background: var(--zeo-accent-hover);
+}
+
+/* ── 6. Monospace Key-Value Spec Table & Status Stamps ──────────────────── */
+.zeo-eyebrow {
+  font-family: var(--zeo-font-mono);
+  font-size: 11px; /* zeo-eyebrow */
+  font-weight: 600;
+  letter-spacing: var(--zeo-tracking-eyebrow);
+  text-transform: uppercase;
+  color: var(--zeo-ink-2);
+}
+
+.zeo-kv {
+  width: 100%;
+  border-collapse: collapse;
+}
+.zeo-kv tr + tr {
+  border-top: 1px solid var(--zeo-border-hair);
+}
+.zeo-kv th {
+  width: 140px;
+  padding: 10px 14px;
+  text-align: left;
+  font-family: var(--zeo-font-mono);
+  font-size: 11px; /* zeo-eyebrow */
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--zeo-ink-2);
+}
+.zeo-kv td {
+  padding: 10px 14px;
+  font-family: var(--zeo-font-mono);
+  font-size: var(--zeo-text-sm);
+  color: var(--zeo-ink);
+  text-align: right;
+}
+
+.zeo-stamp {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--zeo-r-sm);
+  border: 1.5px solid var(--zeo-border-ink);
+  font-family: var(--zeo-font-mono);
+  font-size: 11px; /* zeo-eyebrow */
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.zeo-stamp.ok { background: var(--zeo-ok-bg); color: var(--zeo-ok-ink); border-color: var(--zeo-ok-ink); }
+.zeo-stamp.warn { background: var(--zeo-warn-bg); color: var(--zeo-warn-ink); border-color: var(--zeo-warn-ink); }
+.zeo-stamp.err { background: var(--zeo-err-bg); color: var(--zeo-err-ink); border-color: var(--zeo-err-ink); }
+
+/* ── 7. Tactile Modal Sheet ─────────────────────────────────────────────── */
+.zeo-modal {
+  background: var(--zeo-popover);
+  border: var(--zeo-border-card);
+  border-radius: var(--zeo-r-md);
+  box-shadow: var(--zeo-shadow-modal);
+  color: var(--zeo-ink);
+}

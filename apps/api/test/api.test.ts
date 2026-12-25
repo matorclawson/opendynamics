@@ -131,3 +131,10 @@ test("/health names the version and commit running, and claims no release time i
   assert.deepEqual([preview.status, preview.data], [200, data]);
   assert.equal((await call("GET", "/health", undefined, { host: "evil.example" }, "preview")).status, 403);
 }));
+
+test("every stylesheet and script the page links is served", () => withApp(async ({ call }) => {
+  const page = (await call("GET", "/")).data as string;
+  const linked = [...page.matchAll(/<(?:link|script)[^>]*?(?:href|src)="(\/[^"]+\.(?:css|js))"/g)].map((m) => m[1]!);
+  assert.ok(linked.includes("/zeo-components.css") && linked.includes("/app.js"), linked.join());
+  for (const path of linked) assert.equal((await call("GET", path)).status, 200, path);
+}));
