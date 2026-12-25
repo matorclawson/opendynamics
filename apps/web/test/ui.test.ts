@@ -423,7 +423,7 @@ test("an advance is recorded from the bank, applied on the invoice and undone ag
   amount.value = "50.00"; amount.oninput();
   assert.equal(unload(), true);
   confirms.answer = true;
-  await panel.find((e) => e.tagName === "BUTTON" && e.textContent === "Apply advance")!.onclick();
+  await panel.find((e) => e.tagName === "BUTTON" && /^Apply [A-Z]{3} .* advance$/.test(e.textContent))!.onclick();
   assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-70.50");
   assert.equal($("reversal").hidden, true);
   assert.match(panel.textContent, /SGD 50\.00 of the advance paid 2026-01-05 applied on 2026-01-31/);
@@ -462,7 +462,7 @@ test("advances: the ledger's supplier matching, distinct choices, and nothing ty
   assert.equal(amount().value, "12.34");
   assert.equal(select().value, two!.value);
 
-  await panel.find((e) => e.tagName === "BUTTON" && e.textContent === "Apply advance")!.onclick();
+  await panel.find((e) => e.tagName === "BUTTON" && /^Apply [A-Z]{3} .* advance$/.test(e.textContent))!.onclick();
   assert.equal(unload(), false);
   const undoDate = () => panel.find((e) => e.attributes["aria-label"] === "Reversal date for the applied advance")!;
   undoDate().value = "2026-02-20";
@@ -664,4 +664,23 @@ test("a bank row offers the invoice it pays, and one confirm records it", () => 
   assert.deepEqual(offers("GLOBEX").found, []); // the row is used
   assert.equal(only.hidden, true); // nothing left to filter to, so every row is back
   assert.equal(rows(), 2);
+}));
+
+test("applying an advance is one switch that names the amount, with the fields folded away", () => withUi(async ({ $, books, upload, type, save, click, nav }) => {
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\ndep,2026-01-05,COMPLETED,Deposit,-60.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  await payInAdvance($, 0, "Acme Cloud");
+  click("/inbox");
+  await upload("a"); type(invoice); await save(); await $("post").onclick();
+  const panel = $("advance-panel");
+  const apply = () => panel.find((e) => e.tagName === "BUTTON" && e.textContent.startsWith("Apply "))!;
+  assert.equal(apply().textContent, "Apply SGD 60.00 advance");
+  assert.equal(panel.find((e) => e.tagName === "SELECT" )!.value !== "", true);
+  assert.equal(panel.find((e) => e.tagName === "DETAILS")!.open, false);
+  const amount = panel.find((e) => e.tagName === "INPUT" && !e.type)!;
+  amount.value = "25.00"; amount.oninput();
+  assert.equal(apply().textContent, "Apply SGD 25.00 advance");
+  await apply().onclick();
+  assert.equal(books.trialBalance().find((r) => r.code === "2000")!.net, "-95.50");
 }));

@@ -78,7 +78,11 @@ export function createInbox({ state, guard, refresh }) {
     const amount = document.createElement("input"), date = dateInput("", "");
     // Typed is remembered from the keystroke: a typed value can equal one advance's suggestion and not the next.
     const controls = { select, amount, date, suggested: { amount: "", date: "" }, typed: { amount: false, date: false } };
-    for (const n of ["amount", "date"]) controls[n].oninput = () => { say(""); controls.typed[n] = controls[n].value !== controls.suggested[n]; };
+    // The switch says what it will do; the suggestion is usually right, so changing it is folded away.
+    const apply = el("button", "", "primary");
+    const when = el("p", "", "hint");
+    const naming = () => { apply.textContent = `Apply ${d.review.currency} ${amount.value} advance`; when.textContent = `Dated ${date.value}.`; };
+    for (const n of ["amount", "date"]) controls[n].oninput = () => { say(""); controls.typed[n] = controls[n].value !== controls.suggested[n]; naming(); };
     // Another advance brings new suggestions, but never over something typed.
     const fill = () => {
       const a = usable.find((x) => x.id === select.value) ?? usable[0];
@@ -86,13 +90,14 @@ export function createInbox({ state, guard, refresh }) {
       const next = { amount: money(left < owed ? left : owed), date: a.date > d.review.date ? a.date : d.review.date };
       for (const n of ["amount", "date"]) if (!controls.typed[n]) controls[n].value = next[n];
       controls.suggested = next;
+      naming();
     };
     select.value = usable.some((a) => a.id === typed.advance) ? typed.advance : usable[0].id;
     select.onchange = () => { say(""); fill(); };
     fill();
     for (const n of ["amount", "date"]) if (typed[n] !== undefined) { controls[n].value = typed[n]; controls.typed[n] = true; }
+    naming();
     applyFields = controls;
-    const apply = el("button", "Apply advance", "primary");
     apply.type = "button";
     apply.onclick = guard(async () => {
       if (!confirm(`Apply ${d.review.currency} ${amount.value} of the advance (${named.get(select.value)}) to this invoice, dated ${date.value}?`)) return;
@@ -101,9 +106,14 @@ export function createInbox({ state, guard, refresh }) {
       say("Advance applied.");
       await refresh();
     });
-    const actions = el("div", "", "actions");
-    actions.append(field("Amount", amount), field("Date", date), apply);
-    box.append(el("h3", "Advance paid to this supplier"), field("Advance", select), actions);
+    const change = el("details", "", "undo"), inputs = el("div", "", "actions"), actions = el("div", "", "actions");
+    inputs.append(field("Amount", amount), field("Date", date));
+    change.append(el("summary", "Change amount or date"), inputs);
+    change.open = controls.typed.amount || controls.typed.date; // what was typed stays in sight
+    const which = field("Advance", select);
+    which.hidden = usable.length < 2;
+    actions.append(apply);
+    box.append(el("h3", "Advance paid to this supplier"), which, actions, when, change);
   }
 
   // Which invoice a credit note is for: type to narrow, press one. There can be hundreds.
