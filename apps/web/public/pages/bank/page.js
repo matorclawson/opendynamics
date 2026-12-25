@@ -73,7 +73,7 @@ export function createBank({ state, guard, refresh }) {
     $("advances").replaceChildren(...state.advances.map((a) => advanceRow(a, typed.get(a.id))));
     $("advances-empty").hidden = state.advances.length > 0;
     const select = $("advance-form").elements.row, chosen = select.value;
-    const free = state.bank.filter((t) => t.state === "COMPLETED" && !t.usedAs && t.amount.startsWith("-") && t.fee === "0.00");
+    const free = state.bank.filter((t) => t.canRecordAdvance);
     const names = distinct(free, (t) => `${t.date} · ${t.currency} ${t.amount} · ${t.description}`, (t) => t.id);
     select.replaceChildren(new Option("— choose —", ""), ...free.map((t, i) => new Option(names[i], `${t.currency} ${t.id}`)));
     select.value = free.some((t) => `${t.currency} ${t.id}` === chosen) ? chosen : "";

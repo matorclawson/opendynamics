@@ -656,12 +656,19 @@ export class Books {
   }
 
   bankTransactions() {
-    return this.latestBank().map((t) => ({
-      usedAs: this.advanceOfRow(t.upstream_id, t.currency) ? "advance" : this.activeMatchOfRow(t.upstream_id, t.currency) ? "payment" : null,
-      id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
-      fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? suggestCategory(t.description),
-      revision: Number(t.revision), changed: !t.category && t.previous !== null,
-    }));
+    return this.latestBank().map((t) => {
+      const usedAs = this.advanceOfRow(t.upstream_id, t.currency) ? "advance" : this.activeMatchOfRow(t.upstream_id, t.currency) ? "payment" : null;
+      const canRecordAdvance = usedAs === null && t.state === "COMPLETED" && t.amount < 0n && t.fee === 0n
+        && t.booked_date !== null
+        && t.booked_date >= this.lastAdvanceUndo(t.upstream_id, t.currency)
+        && t.booked_date >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency);
+      return {
+        usedAs, canRecordAdvance,
+        id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
+        fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? suggestCategory(t.description),
+        revision: Number(t.revision), changed: !t.category && t.previous !== null,
+      };
+    });
   }
 
   categorize(upstreamId: string, currency: string, revision: bigint, account: string): void {

@@ -428,6 +428,7 @@ test("an advance is recorded from the bank, applied on the invoice and undone ag
   click("/bank");
   await $("advances").find((e) => e.tagName === "BUTTON" && e.textContent === "Reverse")!.onclick();
   assert.deepEqual(books.advances(), []);
+  assert.equal(fields.row.children[1]!.value, "SGD dep"); // a same-day correction releases the row
 }));
 
 test("advances: the ledger's supplier matching, distinct choices, and nothing typed is replaced", () => withUi(async ({ $, books, upload, type, save, click, nav, unload }) => {
@@ -502,4 +503,21 @@ test("a typed amount that matches one advance's suggestion survives the next cho
   pick("40.00");
   pick("30.00");
   assert.equal(amount.value, "40.00");
+}));
+
+test("a later advance reversal does not make its bank row eligible again", () => withUi(async ({ $, books, click }) => {
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\ndep,2026-01-05,COMPLETED,Deposit,-60.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  const fields = $("advance-form").elements;
+  fields.row.value = fields.row.children[1]!.value;
+  fields.vendor.value = "ACME";
+  await $("advance-form").onsubmit();
+  const date = $("advances").find(e => e.tagName === "INPUT")!;
+  date.value = "2026-02-01";
+  await $("advances").find(e => e.tagName === "BUTTON" && e.textContent === "Reverse")!.onclick();
+  assert.deepEqual(books.advances(), []);
+  assert.equal(books.bankTransactions()[0]!.usedAs, null);
+  assert.equal(books.bankTransactions()[0]!.canRecordAdvance, false);
+  assert.equal(fields.row.children.length, 1);
 }));
