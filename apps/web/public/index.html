@@ -50,7 +50,7 @@
           <label>Invoice number<input name="number" required maxlength="200"></label>
           <label>Invoice date<input name="date" type="date" required></label>
           <div class="pair"><label>Currency<select name="currency"><option>SGD</option><option>EUR</option><option>GBP</option><option>USD</option><option>MXN</option></select></label>
-          <label>Total<input name="amount" required inputmode="decimal" pattern="[0-9]{1,17}(\.[0-9]{1,2})?"></label></div>
+          <label>Total (gross)<input name="amount" required inputmode="decimal" pattern="[0-9]{1,17}(\.[0-9]{1,2})?"></label></div>
           <label>Category<select name="expenseAccount"></select></label>
           <p id="unsaved" class="stamp warn" hidden>Unsaved changes. “Post to ledger” saves them first.</p>
           <div class="actions"><button id="save" class="zeo-btn">Save review</button><button type="button" id="post" class="zeo-btn primary">Post to ledger</button></div>
@@ -79,7 +79,7 @@
   </section>
   <section id="page-bank" class="page" hidden>
     <div class="card zeo-card"><div class="card-head"><h1>Bank transactions</h1><label class="zeo-btn upload">Import CSV<input id="csv" type="file" accept=".csv,text/csv"></label></div>
-      <p class="hint">Revolut Business CSV export. <button type="button" id="only-paying" class="zeo-btn" hidden></button> <button type="button" id="confirm-all" class="zeo-btn" hidden></button></p>
+      <p class="hint">Revolut Business CSV export. On a category, type its first letters and press Enter to confirm and move down. <button type="button" id="only-paying" class="zeo-btn" hidden></button> <button type="button" id="confirm-all" class="zeo-btn" hidden></button></p>
       <table class="ledger stack"><thead><tr><th>Date</th><th>Description</th><th class="num">Amount</th><th>Category</th></tr></thead><tbody id="bank"></tbody></table>
       <button type="button" id="bank-more" class="wide" hidden>Show more</button>
       <p id="bank-empty" class="hint">No bank rows yet. Import a CSV to match payments.</p></div>

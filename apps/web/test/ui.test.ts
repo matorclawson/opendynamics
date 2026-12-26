@@ -703,3 +703,16 @@ test("every invoice a bank row could pay can be reached, not only the first thre
   await tr().find((e) => e.textContent === "Pays Supplier 5 E-5" && e.tagName === "BUTTON")!.onclick();
   assert.equal(books.documents().find((d) => d.review?.number === "E-5")!.status, "paid");
 }));
+
+test("a bank category is confirmed with Enter, without reaching for the button", () => withUi(async ({ $, books, click }) => {
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\nk,2026-01-05,COMPLETED,Shop,-1.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  const select = () => $("bank").children[0]!.find((e) => e.tagName === "SELECT")!;
+  let held = false;
+  await select().onkeydown({ key: "a", preventDefault: () => { held = true; } });
+  assert.equal(held, false); // typing is the select's own business
+  select().value = "office"; select().onchange();
+  await select().onkeydown({ key: "Enter", preventDefault() {} });
+  assert.equal(books.bankTransactions()[0]!.category, "office");
+}));

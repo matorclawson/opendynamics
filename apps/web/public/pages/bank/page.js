@@ -158,7 +158,7 @@ export function createBank({ state, guard, refresh }) {
 
   function categoryCell(t) {
     const td = document.createElement("td"), select = document.createElement("select"), save = el("button", "Confirm");
-    select.append(new Option("— choose —", ""), ...state.accounts.map((a) => new Option(a.name, a.id)));
+    select.append(new Option("Choose category", ""), ...state.accounts.map((a) => new Option(a.name, a.id)));
     const offered = t.category ?? t.suggestion ?? "", key = `${t.currency} ${t.id}`;
     // A choice made but not confirmed outlives a reload of the list.
     select.value = unconfirmed.get(key) ?? offered;
@@ -177,6 +177,14 @@ export function createBank({ state, guard, refresh }) {
       unconfirmed.delete(key);
       await refresh();
     });
+    // Down the list from the keyboard: type a category's first letters, Enter confirms it and moves to the next row.
+    select.onkeydown = async (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const at = [...$("bank").children].findIndex((tr) => tr.contains?.(select));
+      if (!save.hidden) await save.onclick();
+      $("bank").children[at + 1]?.querySelector?.("select")?.focus();
+    };
     td.append(select, save, el("small", t.changed ? " changed: confirm again" : t.category ? "" : t.suggestion ? " suggested" : ""));
     if (t.usedAs) td.append(el("span", t.usedAs, "zeo-stamp ok"));
     td.append(...paysControls(t));
