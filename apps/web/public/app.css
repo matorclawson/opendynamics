@@ -38,7 +38,8 @@ details.undo { margin-top: .75rem; font-size: var(--zeo-text-sm); }
 #crumbs a { color: var(--zeo-ink-2); }
 
 main { padding: 1.25rem; }
-#msg:not(:empty) { margin: 0 0 1rem; padding: .5rem .75rem; background: var(--zeo-surface); color: var(--zeo-ink); border: 1.5px solid var(--zeo-border-ink); border-radius: var(--zeo-r-sm); }
+/* In sight from anywhere down a long list. */
+#msg:not(:empty) { position: sticky; top: 3.5rem; z-index: 1; margin: 0 0 1rem; padding: .5rem .75rem; background: var(--zeo-surface); color: var(--zeo-ink); border: 1.5px solid var(--zeo-border-ink); border-radius: var(--zeo-r-sm); }
 #msg:empty { margin: 0; }
 .card { padding: 1rem; margin: 0; min-width: 0; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin-bottom: .75rem; }

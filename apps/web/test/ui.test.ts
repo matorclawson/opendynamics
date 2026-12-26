@@ -19,7 +19,10 @@ class El {
   replaceChildren(...c: El[]) { this.children = []; this.own = ""; this.append(...c); }
   setAttribute(k: string, v: string) { this.attributes[k] = v; }
   getAttribute(k: string) { return this.attributes[k] ?? null; }
-  focus() {}
+  focus() { El.focused = this; }
+  static focused: El | null = null;
+  contains(other: El) { return Boolean(this.find((e) => e === other)); }
+  querySelector(tag: string) { return this.find((e) => e.tagName === tag.toUpperCase()) ?? null; }
   showModal() { this.open = true; }
   close() { this.open = false; }
   reset() { for (const f of this.elements) f.value = f.tagName === "SELECT" ? f.initial || f.children[0]?.value || "" : f.initial; }
@@ -716,3 +719,23 @@ test("a bank category is confirmed with Enter, without reaching for the button",
   await select().onkeydown({ key: "Enter", preventDefault() {} });
   assert.equal(books.bankTransactions()[0]!.category, "office");
 }));
+
+const gone: { path?: string } = {};
+test("Enter moves down only when the category was confirmed; a failure keeps the row and says why", () => withUi(async ({ $, books, click }) => {
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
+    + "a,2026-01-06,COMPLETED,One,-1.00,0.00,SGD\nb,2026-01-05,COMPLETED,Two,-2.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  const select = (n: number) => $("bank").children[n]!.find((e) => e.tagName === "SELECT")!;
+  const enter = (n: number) => select(n).onkeydown({ key: "Enter", preventDefault() {} });
+  gone.path = "/api/bank/category";
+  select(0).value = "office"; select(0).onchange();
+  await enter(0);
+  assert.equal(El.focused, select(0));
+  assert.match($("msg").textContent, /Failed to fetch/);
+  assert.deepEqual(books.bankTransactions().map((t) => t.category), [null, null]);
+  delete gone.path;
+  await enter(0);
+  assert.equal(El.focused, select(1));
+  assert.equal(books.bankTransactions().find((t) => t.description === "One")!.category, "office");
+}, gone));

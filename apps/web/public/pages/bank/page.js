@@ -172,8 +172,10 @@ export function createBank({ state, guard, refresh }) {
       sync();
     };
     sync();
+    let saved = false; // guard() reports a failure on screen and returns normally
     save.onclick = guard(async () => {
       await postJson("/api/bank/category", { id: t.id, currency: t.currency, revision: t.revision, account: select.value });
+      saved = true;
       unconfirmed.delete(key);
       await refresh();
     });
@@ -182,7 +184,11 @@ export function createBank({ state, guard, refresh }) {
       if (e.key !== "Enter") return;
       e.preventDefault();
       const at = [...$("bank").children].findIndex((tr) => tr.contains?.(select));
-      if (!save.hidden) await save.onclick();
+      if (!save.hidden) {
+        saved = false;
+        await save.onclick();
+        if (!saved) return select.focus(); // not confirmed: stay, with the reason on screen
+      }
       $("bank").children[at + 1]?.querySelector?.("select")?.focus();
     };
     td.append(select, save, el("small", t.changed ? " changed: confirm again" : t.category ? "" : t.suggestion ? " suggested" : ""));
