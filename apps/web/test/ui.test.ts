@@ -761,3 +761,25 @@ test("the original can be zoomed in place and put back", () => withUi(async ({ $
   assert.equal($("preview").className, "");
   assert.equal($("zoom").attributes["aria-pressed"], "false");
 }));
+
+test("an applied advance names the invoice holding it and leads to the reversal there", () => withUi(async ({ $, books, upload, type, save, click, nav }) => {
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\ndep,2026-01-05,COMPLETED,Deposit,-60.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  await payInAdvance($, 0, "Acme Cloud");
+  click("/inbox");
+  await upload("a"); type(invoice); await save(); await $("post").onclick();
+  await $("advance-panel").find((e) => e.tagName === "BUTTON" && e.textContent.startsWith("Apply "))!.onclick();
+  const posted = nav.url();
+  click("/bank");
+  const link = $("advances").find((e) => e.tagName === "A")!;
+  assert.equal(link.textContent, "SGD 60.00 on Acme Cloud INV-1");
+  const href = link.getAttribute("href")!;
+  assert.ok(href.startsWith(`${posted}?undo=`), href);
+  click(href);
+  const fold = $("advance-panel").find((e) => e.tagName === "DETAILS")!;
+  assert.equal(fold.open, true);
+  assert.equal(El.focused, fold.find((e) => e.textContent === "Reverse application" && e.tagName === "BUTTON"));
+  await El.focused!.onclick();
+  assert.deepEqual(books.advances()[0]!.applications, []);
+}));

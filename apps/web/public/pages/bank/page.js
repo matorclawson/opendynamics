@@ -274,7 +274,14 @@ export function createBank({ state, guard, refresh }) {
       await refresh();
     });
     const cell = document.createElement("td");
-    if (a.applications.length) cell.append(el("small", "applied: reverse that on the invoice first"));
+    // An applied advance is held by its invoices: name each one and go straight to where it is undone.
+    if (a.applications.length) cell.append(el("small", "Applied. Reverse it on the invoice first:"), ...a.applications.map((p) => {
+      const d = state.docs.find((x) => x.id === p.invoice);
+      const link = el("a", `${a.currency} ${grouped(p.amount)} on ${d?.review ? `${d.review.vendor} ${d.review.number}` : "its invoice"}`, "zeo-btn pays");
+      link.setAttribute("href", `/inbox/${p.invoice}?undo=${p.id}`);
+      link.setAttribute("data-link", "");
+      return link;
+    }));
     else {
       const fold = el("details", "", "undo"), controls = el("div", "", "actions");
       controls.append(date, undo);

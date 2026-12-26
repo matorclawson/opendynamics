@@ -37,6 +37,7 @@ export function createInbox({ state, guard, refresh }) {
   // Advances paid to this supplier: what is applied here, and what could still be.
   let applyFields = null; // the apply controls on screen, and what was suggested in them
   const undoDates = new Map(); // application id -> its reversal date input and the date it started with
+  const undoFolds = new Map(); // application id -> its fold and button, so a link can lead straight there
   const applyEdited = () => Boolean(applyFields) && (applyFields.typed.amount || applyFields.typed.date);
   const undoEdited = () => [...undoDates.values()].some((u) => u.input.value !== u.initial);
   const field = (text, node) => { const l = el("label", text); l.append(node); return l; };
@@ -54,6 +55,7 @@ export function createInbox({ state, guard, refresh }) {
     }
     applyFields = null;
     undoDates.clear();
+    undoFolds.clear();
     box.replaceChildren();
     if (!d.review || !["posted", "paid", "settled"].includes(d.status)) return;
     const names = distinct(state.advances, (a) => `paid ${a.date} · ${a.description}`, (a) => a.bankId);
@@ -73,6 +75,7 @@ export function createInbox({ state, guard, refresh }) {
       const line = el("details", "", "undo"), controls = el("div", "", "actions");
       controls.append(date, undo);
       line.append(el("summary", "Undo"), controls);
+      undoFolds.set(p.id, { line, undo });
       box.append(el("p", `${a.currency} ${p.amount} of the advance paid ${a.date} applied on ${p.date}. Bank row: ${a.description.replace(/\.$/, "")}.`, "hint"), line);
     }
     if (d.status !== "posted") return;
@@ -406,6 +409,14 @@ export function createInbox({ state, guard, refresh }) {
       selected = id;
       render();
       if (moved) scrollTo(0, id ? 0 : listScroll);
+    },
+    // `?undo=` names one applied advance: unfold its reversal. Called once the page is on screen, or focus would not take.
+    reveal(search) {
+      const wanted = undoFolds.get(new URLSearchParams(search).get("undo"));
+      if (!wanted) return;
+      wanted.line.open = true;
+      wanted.line.scrollIntoView?.({ block: "center" });
+      wanted.undo.focus?.();
     },
     render,
     title: () => (current() ? label(current()) : "Document"),

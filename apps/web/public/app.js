@@ -43,6 +43,7 @@ function render() {
   const match = matchRoute(location.pathname);
   if (loaded) inbox.open(match?.documentId ?? null);
   shell.route(match, inbox.title());
+  if (loaded && match?.documentId) inbox.reveal(location.search);
   if (loaded && match?.page === "page-bank") bank.open(location.search);
   if (loaded && match?.page === "page-expenses") reports.open(location.search).catch((e) => say(e.message));
 }
