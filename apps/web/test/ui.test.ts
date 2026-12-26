@@ -681,6 +681,7 @@ test("applying an advance is one switch that names the amount, with the fields f
   const panel = $("advance-panel");
   const apply = () => panel.find((e) => e.tagName === "BUTTON" && e.textContent.startsWith("Apply "))!;
   assert.equal(apply().textContent, "Apply SGD 60.00 advance");
+  assert.match(panel.textContent, /SGD 60\.00 left of the advance paid 2026-01-05: Deposit\./);
   assert.equal(panel.find((e) => e.tagName === "SELECT" )!.value !== "", true);
   assert.equal(panel.find((e) => e.tagName === "DETAILS")!.open, false);
   const amount = panel.find((e) => e.tagName === "INPUT" && !e.type)!;

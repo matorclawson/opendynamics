@@ -81,7 +81,12 @@ export function createInbox({ state, guard, refresh }) {
     // The switch says what it will do; the suggestion is usually right, so changing it is folded away.
     const apply = el("button", "", "primary");
     const when = el("p", "", "hint");
-    const naming = () => { apply.textContent = `Apply ${d.review.currency} ${amount.value} advance`; when.textContent = `Dated ${date.value}.`; };
+    const naming = () => {
+      const a = usable.find((x) => x.id === select.value) ?? usable[0];
+      apply.textContent = `Apply ${d.review.currency} ${amount.value} advance`;
+      // What there is to apply, and where it came from, without opening anything.
+      when.textContent = `Dated ${date.value}. ${a.currency} ${a.remaining} left of the advance paid ${a.date}: ${a.description.replace(/\.$/, "")}.`;
+    };
     for (const n of ["amount", "date"]) controls[n].oninput = () => { say(""); controls.typed[n] = controls[n].value !== controls.suggested[n]; naming(); };
     // Another advance brings new suggestions, but never over something typed.
     const fill = () => {
