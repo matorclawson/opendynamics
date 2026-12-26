@@ -735,3 +735,18 @@ test("one picker sets a row's category, moves on only when it saved, and says wh
   assert.equal(El.focused, pillOf($, 1));
   assert.equal(books.bankTransactions().find((t) => t.description === "One")!.category, "office");
 }, gone));
+
+test("letters typed in one picker do not carry into the next", () => withUi(async ({ $, click }) => {
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
+    + "a,2026-01-06,COMPLETED,One,-1.00,0.00,SGD\nb,2026-01-05,COMPLETED,Two,-2.00,0.00,SGD\n")];
+  await $("csv").onchange();
+  const type = (text: string) => { for (const key of text) $("category-picker").onkeydown({ key, preventDefault() {} }); };
+  pillOf($, 0).onclick();
+  type("sof");
+  assert.equal(El.focused, option($, "Software & cloud"));
+  await option($, "Software & cloud").onclick();
+  pillOf($, 1).onclick(); // straight away, well inside the typing pause
+  type("off");
+  assert.equal(El.focused, option($, "Office"));
+}));

@@ -159,6 +159,7 @@ export function createBank({ state, guard, refresh }) {
   const picker = $("category-picker"), pills = new Map(); // bank row -> its pill on screen
   const nameOf = (id) => state.accounts.find((a) => a.id === id)?.name;
   let picking = null; // the pill the picker was opened from
+  let typed = "", typedAt = 0; // letters typed to reach a category
   function closePicker() {
     if (!picker.open) return;
     picker.close();
@@ -167,6 +168,7 @@ export function createBank({ state, guard, refresh }) {
   function openPicker(t, pill) {
     const key = `${t.currency} ${t.id}`, offered = t.category ?? (skipped.has(key) ? null : t.suggestion);
     picking = pill;
+    typed = ""; // letters typed for the last row must not carry into this one
     say("");
     $("picker-error").textContent = "";
     $("picker-title").textContent = `${t.description} · ${t.currency} ${grouped(t.amount)}`;
@@ -215,7 +217,6 @@ export function createBank({ state, guard, refresh }) {
     }
     (options.find((b) => b.getAttribute("aria-pressed") === "true") ?? options[0]).focus();
   }
-  let typed = "", typedAt = 0;
   picker.onkeydown = (e) => {
     const options = [...$("picker-options").children], at = options.indexOf(document.activeElement);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
