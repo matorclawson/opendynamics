@@ -6,8 +6,10 @@ export function createBank({ state, guard, refresh }) {
   // Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
   const skipped = new Set(); // bank rows whose suggestion is left out of "confirm all"
   let wanted = null; // the row a search result asked for
+  // What one press confirms: the button counts this batch and sends exactly it.
+  const batch = () => suggested.filter((t) => !skipped.has(`${t.currency} ${t.id}`)).slice(0, 300);
   function countSuggestions() {
-    const n = suggested.filter((t) => !skipped.has(`${t.currency} ${t.id}`)).length;
+    const n = batch().length;
     $("confirm-all").hidden = n < 2;
     $("confirm-all").textContent = `Confirm ${n} suggestions`;
   }
@@ -54,23 +56,18 @@ export function createBank({ state, guard, refresh }) {
     return hits.size === 1 ? [...hits.values()][0] : "";
   }
 
-  // Posted invoices by currency and what is still owed, so a row can offer the ones it pays exactly.
-  let owing = new Map();
-  const cents = (s) => BigInt(s.replace(".", ""));
-  function indexOwing() {
-    owing = new Map();
-    for (const d of state.docs) {
-      if (d.status !== "posted") continue;
-      const key = `${d.review.currency} ${cents(d.review.amount) - cents(d.credited ?? "0.00") - cents(d.applied ?? "0.00")}`;
-      owing.set(key, [...(owing.get(key) ?? []), d]);
+  // Which invoices each row could pay. The server decides: it alone knows about undone payments and later credits.
+  let pays = new Map(); // bank row -> invoice ids
+  function indexPays(found) {
+    pays = new Map();
+    for (const p of found) {
+      const key = `${p.currency} ${p.bankId}`;
+      pays.set(key, [...(pays.get(key) ?? []), p.documentId]);
     }
   }
-  // The same window the server uses. It has the last word: an undone payment or a later credit can still refuse.
   function payable(t) {
-    if (t.usedAs || t.state !== "COMPLETED" || cents(t.fee) !== 0n || cents(t.amount) >= 0n || !t.date) return [];
-    const days = (d) => (Date.parse(t.date) - Date.parse(d.review.date)) / 86_400_000;
     const named = (d) => Number(fold(t.description).includes(fold(d.review.vendor)));
-    return (owing.get(`${t.currency} ${-cents(t.amount)}`) ?? []).filter((d) => days(d) >= 0 && days(d) <= 60).sort((a, b) => named(b) - named(a));
+    return (pays.get(`${t.currency} ${t.id}`) ?? []).flatMap((id) => state.docs.find((d) => d.id === id) ?? []).sort((a, b) => named(b) - named(a));
   }
   function paysButton(t, d) {
     const b = el("button", `Pays ${d.review.vendor} ${d.review.number}`, "pays");
@@ -146,9 +143,7 @@ export function createBank({ state, guard, refresh }) {
   // One confirmation for every suggestion on screen, instead of one per row.
   let suggested = [];
   $("confirm-all").onclick = guard(async () => {
-    // A row marked "not this one" is left alone.
-    const rows = suggested.filter((t) => !skipped.has(`${t.currency} ${t.id}`))
-      .map((t) => ({ id: t.id, currency: t.currency, revision: t.revision, account: t.suggestion })).slice(0, 300);
+    const rows = batch().map((t) => ({ id: t.id, currency: t.currency, revision: t.revision, account: t.suggestion }));
     if (!confirm(`Confirm ${rows.length} categories as shown?`)) return;
     await postJson("/api/bank/categories", { rows });
     say(`Confirmed ${rows.length} categories.`);
@@ -324,7 +319,7 @@ export function createBank({ state, guard, refresh }) {
     },
     async load() {
       state.bank = await api("/api/bank");
-      indexOwing();
+      indexPays(await api("/api/bank/payable"));
       choose();
       draw();
       $("bank-empty").hidden = state.bank.length > 0;

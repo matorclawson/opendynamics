@@ -783,3 +783,47 @@ test("an applied advance names the invoice holding it and leads to the reversal 
   await El.focused!.onclick();
   assert.deepEqual(books.advances()[0]!.applications, []);
 }));
+
+test("post never takes over a review saved elsewhere between this save and the reload", () => withUi(async ({ $, books, confirms, upload, type }) => {
+  await upload("a");
+  type(invoice);
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (path: string, options?: RequestInit) => {
+    const res = await real(path, options);
+    if (path.endsWith("/review")) books.review(books.documents()[0]!.id, { ...invoice, currency: "SGD", expenseAccount: "travel" });
+    return res;
+  }) as typeof fetch;
+  const asked = confirms.asked;
+  await $("post").onclick();
+  globalThis.fetch = real;
+  assert.equal(confirms.asked, asked);
+  assert.equal(books.documents()[0]!.status, "reviewed");
+  assert.match($("msg").textContent, /changed elsewhere/);
+}));
+
+test("a row whose payment was undone is not offered for that invoice again", () => withUi(async ({ $, books, upload, type, save, click }) => {
+  await upload("a"); type(invoice); await save(); await $("post").onclick();
+  books.importRevolut(Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\np,2026-02-01,COMPLETED,Acme Cloud,-120.50,0.00,SGD\n"));
+  const id = books.documents()[0]!.id;
+  books.match(id, "p", BigInt(books.bankTransactions()[0]!.revision));
+  books.unmatch(id, "2026-02-02");
+  assert.deepEqual(books.payable(), []);
+  click("/bank");
+  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\nq,2026-02-03,COMPLETED,Acme Cloud,-120.50,0.00,SGD\n")];
+  await $("csv").onchange();
+  assert.equal($("only-paying").textContent, "Pays an invoice (1)"); // the later row only
+}));
+
+test("the bulk button counts exactly what it confirms, past the batch limit", () => withUi(async ({ $, books, click }) => {
+  const csv = (from: number, to: number) => Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
+    + Array.from({ length: to - from }, (_, i) => `c${from + i},2026-01-05,COMPLETED,Corner shop,-1.00,0.00,SGD\n`).join(""));
+  books.importRevolut(csv(0, 1));
+  books.categorize("c0", "SGD", BigInt(books.bankTransactions()[0]!.revision), "office");
+  click("/bank");
+  $("csv").files = [csv(1, 302)];
+  await $("csv").onchange();
+  for (let i = 0; i < 3; i++) $("bank-more").onclick();
+  assert.equal($("confirm-all").textContent, "Confirm 300 suggestions");
+  await $("confirm-all").onclick();
+  assert.equal(books.bankTransactions().filter((t) => t.category === "office").length, 301);
+}));

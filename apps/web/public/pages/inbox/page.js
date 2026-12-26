@@ -367,13 +367,15 @@ export function createInbox({ state, guard, refresh }) {
   });
   $("post").onclick = guard(async () => {
     if (form.reportValidity && !form.reportValidity()) return;
+    let savedAs = null; // the version this press saved, if it saved one
     if (formEdited() || current().status === "received") {
       const id = selected, sent = values();
-      await postJson(`/api/documents/${id}/review`, Object.fromEntries(new FormData(form)));
+      savedAs = (await postJson(`/api/documents/${id}/review`, Object.fromEntries(new FormData(form)))).version;
       baseline = sent;
       await refresh();
     }
     const r = current().review;
+    if (savedAs !== null && r.version !== savedAs) throw new Error("This review was changed elsewhere while saving. Check what is shown, then post again.");
     if (!confirm(`Post ${r.currency} ${r.amount} from ${r.vendor}, invoice ${r.number}? This cannot be edited afterwards.`)) return;
     await postJson(`/api/documents/${selected}/post`, { reviewVersion: r.version });
     say("Posted.");

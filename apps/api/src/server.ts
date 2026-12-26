@@ -133,6 +133,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/accounts") return reply(200, books.accounts());
         if (path === "/api/documents") return reply(200, books.documents());
         if (path === "/api/trial-balance") return reply(200, books.trialBalance());
+        if (path === "/api/bank/payable") return reply(200, books.payable());
         if (path === "/api/bank") return reply(200, books.bankTransactions());
         if (path === "/api/opening-balances") return reply(200, books.openingBalances());
         if (path === "/api/advances") return reply(200, books.advances());

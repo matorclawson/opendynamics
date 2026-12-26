@@ -528,7 +528,7 @@ export class Books {
    * Bank rows that could have paid this invoice: same currency, exact amount, no fee, booked from the
    * invoice date to 60 days after it (advance payments are not supported). Suggestions only; the owner confirms one.
    */
-  paymentCandidates(documentId: string) {
+  paymentCandidates(documentId: string, bank?: ReturnType<Books["latestBank"]>) {
     this.document(documentId);
     const k = this.link(documentId);
     if (!k || k.reversal || this.payment(documentId)) return [];
@@ -541,12 +541,19 @@ export class Books {
     const invoiceUndone = this.lastUndo("m.document_id = ?", documentId);
     const due = v.amount - this.credited(documentId, "payables") - this.applied(documentId);
     const floor = this.paymentFloor(documentId);
-    return this.latestBank()
+    return (bank ?? this.latestBank())
       .filter((t) => t.state === "COMPLETED" && t.fee === 0n && due > 0n && t.amount === -due && t.booked_date! >= floor && t.currency === v.currency &&
         t.booked_date! >= from && t.booked_date! <= to && !this.activeMatchOfRow(t.upstream_id, t.currency) && !this.advanceOfRow(t.upstream_id, t.currency) && t.booked_date! >= this.lastAdvanceUndo(t.upstream_id, t.currency) &&
         t.booked_date! >= invoiceUndone && t.booked_date! >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency))
       .map((t) => ({ id: t.upstream_id, currency: t.currency, revision: Number(t.revision), date: t.booked_date!,
         amount: formatAmount(t.amount), description: t.description, namesVendor: businessKey(t.description).includes(v.vendor_key) }));
+  }
+
+  /** Every bank row that could pay an invoice right now, by the same rules that guard the match itself. */
+  payable(): { bankId: string; currency: string; documentId: string }[] {
+    const bank = this.latestBank();
+    return this.all<{ document_id: string }>("SELECT document_id FROM expense_link WHERE company_id = ?", this.company)
+      .flatMap(({ document_id }) => this.paymentCandidates(document_id, bank).map((c) => ({ bankId: c.id, currency: c.currency, documentId: document_id })));
   }
 
   /** The caller names the bank row revision it saw. */
