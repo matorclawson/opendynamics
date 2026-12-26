@@ -49,6 +49,15 @@ const build = (() => {
   if (!existsSync(root + ".git")) return "";
   try { return execFileSync("git", ["-C", root, "rev-parse", "--short=12", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
 })();
+// The release tag's own time when this checkout is that release; null for anything not released.
+const releasedAt = (() => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  if (!existsSync(root + ".git")) return null;
+  try {
+    const at = execFileSync("git", ["-C", root, "tag", "--points-at", "HEAD", "--list", `v${version}`, "--format=%(creatordate:iso-strict)"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return at ? new Date(at).toISOString() : null;
+  } catch { return null; }
+})();
 
 // The signed-in account of this computer: the app has no sign-in of its own.
 const userName = () => { try { return userInfo().username; } catch { return "owner"; } };
@@ -73,13 +82,18 @@ function send(res: ServerResponse, status: number, type: string, data: string | 
  * Uploaded originals are untrusted, so they are served from their own origin (a second loopback port)
  * that has no API: active content in a document cannot read or drive the books. Only the app may frame it.
  */
+// Both listeners answer it, with the same words.
+const health = () => ({ status: "ok", version: `v${version}`, commit: build, released_at: releasedAt });
+
 export function createPreview(books: Books, appPort: () => number): Server {
   return createServer((req, res) => {
     const csp = `default-src 'self'; frame-ancestors ${loopback(appPort())}; base-uri 'none'; form-action 'none'`;
     const fail = (status: number, error: string) => send(res, status, "application/json", JSON.stringify({ error }), csp);
     try {
       if (!hostAllowed(req)) return fail(403, "unexpected host");
-      const m = /^\/documents\/([0-9a-f-]{36})$/.exec(new URL(req.url ?? "/", "http://localhost").pathname);
+      const path = new URL(req.url ?? "/", "http://localhost").pathname;
+      if (req.method === "GET" && path === "/health") return send(res, 200, "application/json", JSON.stringify(health()), csp);
+      const m = /^\/documents\/([0-9a-f-]{36})$/.exec(path);
       if (req.method !== "GET" || !m) return fail(404, "not found");
       const c = books.content(m[1]!);
       return send(res, 200, c.mediaType, c.bytes, csp);
@@ -112,6 +126,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           return send(res, file || known ? 200 : 404, TYPES[name.slice(name.lastIndexOf(".") + 1)]!, readFileSync(WEB + name),
             `default-src 'self'; img-src 'self' ${from}; frame-src ${from}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
         }
+        if (path === "/health") return reply(200, health());
         if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, user: userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
