@@ -119,6 +119,19 @@ test("originals are served only from the isolated preview origin", () => withApp
   assert.equal(cross.status, 403);
 }));
 
+test("/health names the version and commit running, and claims no release time it does not have", () => withApp(async ({ call }) => {
+  const { status, data } = await call("GET", "/health");
+  assert.equal(status, 200);
+  assert.deepEqual(Object.keys(data), ["status", "version", "commit", "released_at"]);
+  assert.equal(data.status, "ok");
+  assert.match(data.version, /^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
+  assert.match(data.commit, /^([0-9a-f]{12})?$/); // empty outside a git checkout
+  assert.ok(data.released_at === null || !Number.isNaN(Date.parse(data.released_at)));
+  const preview = await call("GET", "/health", undefined, {}, "preview");
+  assert.deepEqual([preview.status, preview.data], [200, data]);
+  assert.equal((await call("GET", "/health", undefined, { host: "evil.example" }, "preview")).status, 403);
+}));
+
 test("every stylesheet and script the page links is served", () => withApp(async ({ call }) => {
   const page = (await call("GET", "/")).data as string;
   const linked = [...page.matchAll(/<(?:link|script)[^>]*?(?:href|src)="(\/[^"]+\.(?:css|js))"/g)].map((m) => m[1]!);
