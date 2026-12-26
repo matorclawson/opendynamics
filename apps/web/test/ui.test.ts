@@ -751,3 +751,13 @@ test("letters typed in one picker do not carry into the next", () => withUi(asyn
   type("off");
   assert.equal(El.focused, option($, "Office"));
 }));
+
+test("the original can be zoomed in place and put back", () => withUi(async ({ $, upload }) => {
+  await upload("a");
+  $("zoom").onclick();
+  assert.equal($("preview").className, "zoomed");
+  assert.equal($("zoom").attributes["aria-pressed"], "true");
+  $("zoom").onclick();
+  assert.equal($("preview").className, "");
+  assert.equal($("zoom").attributes["aria-pressed"], "false");
+}));

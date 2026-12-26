@@ -42,7 +42,7 @@
     <p id="pick" class="card zeo-card hint">Choose a document from the inbox to review it against its original.</p>
     <div id="missing" class="card zeo-card" hidden><p>That document is not in these books.</p><a class="zeo-btn" href="/inbox" data-link>Back to Inbox</a></div>
     <section id="detail" hidden>
-      <div class="card zeo-card original"><div class="card-head"><h2>Original</h2><a id="original" class="zeo-btn" target="_blank" rel="noopener">Open original</a></div><div id="preview"></div></div>
+      <div class="card zeo-card original"><div class="card-head"><h2>Original</h2><div class="seg"><button type="button" id="zoom" class="zeo-btn" aria-pressed="false">Zoom</button><a id="original" class="zeo-btn" target="_blank" rel="noopener">Open original</a></div></div><div id="preview" tabindex="0" aria-label="Original, scrollable when zoomed"></div></div>
       <div class="card zeo-card inspector">
         <div class="card-head"><h1 id="doc-title"></h1><span id="doc-status" class="stamp"></span></div>
         <form id="form">

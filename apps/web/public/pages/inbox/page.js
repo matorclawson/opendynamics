@@ -15,6 +15,13 @@ export function label(d) {
 }
 
 export function createInbox({ state, guard, refresh }) {
+  // Larger than the frame, scrolled in place, so small print can be read beside the fields it goes into.
+  let zoomed = false;
+  $("zoom").onclick = () => {
+    zoomed = !zoomed;
+    $("zoom").setAttribute("aria-pressed", String(zoomed));
+    $("preview").className = zoomed ? "zoomed" : "";
+  };
   const form = $("form"), credit = $("credit-form");
   // The draft is whatever differs from what was last filled in from the books or saved.
   let filter = "todo", categoryTyped = false, currencyTyped = false, listScroll = 0;
