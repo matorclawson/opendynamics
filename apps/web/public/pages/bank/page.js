@@ -4,10 +4,10 @@ import { search } from "../../shell/search.js";
 
 export function createBank({ state, guard, refresh }) {
   // Reloading resets the form, so only actions with nothing typed to lose reload after a failure.
-  const unconfirmed = new Map(); // bank row -> category chosen but not yet confirmed
+  const skipped = new Set(); // bank rows whose suggestion is left out of "confirm all"
   let wanted = null; // the row a search result asked for
   function countSuggestions() {
-    const n = suggested.filter((t) => unconfirmed.get(`${t.currency} ${t.id}`) !== "").length;
+    const n = suggested.filter((t) => !skipped.has(`${t.currency} ${t.id}`)).length;
     $("confirm-all").hidden = n < 2;
     $("confirm-all").textContent = `Confirm ${n} suggestions`;
   }
@@ -146,52 +146,102 @@ export function createBank({ state, guard, refresh }) {
   // One confirmation for every suggestion on screen, instead of one per row.
   let suggested = [];
   $("confirm-all").onclick = guard(async () => {
-    // A row whose suggestion was cleared is left alone.
-    const rows = suggested.map((t) => ({ id: t.id, currency: t.currency, revision: t.revision, account: unconfirmed.get(`${t.currency} ${t.id}`) ?? t.suggestion }))
-      .filter((r) => r.account).slice(0, 300);
+    // A row marked "not this one" is left alone.
+    const rows = suggested.filter((t) => !skipped.has(`${t.currency} ${t.id}`))
+      .map((t) => ({ id: t.id, currency: t.currency, revision: t.revision, account: t.suggestion })).slice(0, 300);
     if (!confirm(`Confirm ${rows.length} categories as shown?`)) return;
     await postJson("/api/bank/categories", { rows });
-    for (const r of rows) unconfirmed.delete(`${r.currency} ${r.id}`);
     say(`Confirmed ${rows.length} categories.`);
     await refresh();
   });
 
-  function categoryCell(t) {
-    const td = document.createElement("td"), select = document.createElement("select"), save = el("button", "Confirm");
-    select.append(new Option("Choose category", ""), ...state.accounts.map((a) => new Option(a.name, a.id)));
-    const offered = t.category ?? t.suggestion ?? "", key = `${t.currency} ${t.id}`;
-    // A choice made but not confirmed outlives a reload of the list.
-    select.value = unconfirmed.get(key) ?? offered;
-    select.setAttribute("aria-label", `Category for ${t.description}`);
-    // Nothing to confirm, no button.
-    const sync = () => { save.hidden = save.disabled = !select.value || select.value === t.category; };
-    select.onchange = () => {
-      say("");
-      if (select.value === offered) unconfirmed.delete(key); else unconfirmed.set(key, select.value);
-      countSuggestions();
-      sync();
-    };
-    sync();
-    let saved = false; // guard() reports a failure on screen and returns normally
-    save.onclick = guard(async () => {
-      await postJson("/api/bank/category", { id: t.id, currency: t.currency, revision: t.revision, account: select.value });
-      saved = true;
-      unconfirmed.delete(key);
-      await refresh();
-    });
-    // Down the list from the keyboard: type a category's first letters, Enter confirms it and moves to the next row.
-    select.onkeydown = async (e) => {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      const at = [...$("bank").children].findIndex((tr) => tr.contains?.(select));
-      if (!save.hidden) {
+  // Each row shows its category as a pill. One picker serves every row, so a long list carries no form controls.
+  const picker = $("category-picker"), pills = new Map(); // bank row -> its pill on screen
+  const nameOf = (id) => state.accounts.find((a) => a.id === id)?.name;
+  let picking = null; // the pill the picker was opened from
+  function closePicker() {
+    if (!picker.open) return;
+    picker.close();
+    picking?.focus();
+  }
+  function openPicker(t, pill) {
+    const key = `${t.currency} ${t.id}`, offered = t.category ?? (skipped.has(key) ? null : t.suggestion);
+    picking = pill;
+    say("");
+    $("picker-error").textContent = "";
+    $("picker-title").textContent = `${t.description} · ${t.currency} ${grouped(t.amount)}`;
+    const options = state.accounts.map((a) => {
+      const b = el("button", a.name);
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(a.id === offered));
+      let saved = false; // guard() reports a failure on screen and returns normally
+      const save = guard(async () => {
+        await postJson("/api/bank/category", { id: t.id, currency: t.currency, revision: t.revision, account: a.id });
+        saved = true;
+        skipped.delete(key);
+        await refresh();
+      });
+      b.onclick = async () => {
+        if (a.id === t.category) return closePicker();
         saved = false;
-        await save.onclick();
-        if (!saved) return select.focus(); // not confirmed: stay, with the reason on screen
-      }
-      $("bank").children[at + 1]?.querySelector?.("select")?.focus();
-    };
-    td.append(select, save, el("small", t.changed ? " changed: confirm again" : t.category ? "" : t.suggestion ? " suggested" : ""));
+        await save();
+        if (!saved) { $("picker-error").textContent = $("msg").textContent; return b.focus(); } // stay, with the reason in sight
+        picker.close();
+        // On to the next row, so a list can be worked down from the keyboard.
+        const keys = list.map((x) => `${x.currency} ${x.id}`), at = keys.indexOf(key);
+        (pills.get(keys[at + 1]) ?? pills.get(key))?.focus();
+      };
+      return b;
+    });
+    if (!t.category && t.suggestion && !skipped.has(key)) {
+      const skip = el("button", "Not this one: leave out of confirm all");
+      skip.type = "button";
+      skip.onclick = () => {
+        skipped.add(key);
+        pill.textContent = "Choose category"; // a rejected suggestion is not shown again
+        pill.setAttribute("aria-label", `Category for ${t.description}: ${pill.textContent}`);
+        closePicker();
+        countSuggestions();
+      };
+      options.push(skip);
+    }
+    $("picker-options").replaceChildren(...options);
+    picker.showModal();
+    // Beside the pill, kept on screen.
+    const at = pill.getBoundingClientRect?.();
+    if (at && picker.style) {
+      picker.style.left = `${Math.max(8, Math.min(at.left, innerWidth - picker.offsetWidth - 8))}px`;
+      picker.style.top = `${Math.max(8, Math.min(at.bottom + 4, innerHeight - picker.offsetHeight - 8))}px`;
+    }
+    (options.find((b) => b.getAttribute("aria-pressed") === "true") ?? options[0]).focus();
+  }
+  let typed = "", typedAt = 0;
+  picker.onkeydown = (e) => {
+    const options = [...$("picker-options").children], at = options.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      options[(at + (e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length]?.focus();
+    } else if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey) {
+      // Type a category's first letters to reach it; Enter then presses it.
+      e.preventDefault();
+      typed = (Date.now() - typedAt > 1000 ? "" : typed) + e.key.toLowerCase();
+      typedAt = Date.now();
+      options.find((b) => b.textContent.toLowerCase().startsWith(typed))?.focus();
+    }
+  };
+  picker.onclick = (e) => { if (e.target === picker) closePicker(); }; // a press outside
+
+  function categoryCell(t) {
+    const td = document.createElement("td"), key = `${t.currency} ${t.id}`;
+    const name = nameOf(t.category), hint = skipped.has(key) ? undefined : nameOf(t.suggestion);
+    const pill = el("button", name ?? (hint ? `${hint} · suggested` : "Choose category"), name ? "pill set" : "pill");
+    pill.type = "button";
+    pill.setAttribute("aria-haspopup", "dialog");
+    pill.setAttribute("aria-label", `Category for ${t.description}: ${pill.textContent}`);
+    pill.onclick = () => openPicker(t, pill);
+    pills.set(key, pill);
+    td.append(pill);
+    if (t.changed) td.append(el("small", "changed: confirm again"));
     if (t.usedAs) td.append(el("span", t.usedAs, "zeo-stamp ok"));
     td.append(...paysControls(t));
     if (t.canRecordAdvance) td.append(advanceControls(t, key));
@@ -251,10 +301,11 @@ export function createBank({ state, guard, refresh }) {
   }
 
   return {
-    /** A choice made and not yet confirmed would be lost with the page. */
-    hasDraft: () => unconfirmed.size > 0 || advancing.size > 0,
+    /** A supplier typed and not yet recorded would be lost with the page. */
+    hasDraft: () => advancing.size > 0,
     /** `?row=` names one transaction: draw as far as it, mark it and bring it into view. */
     open(search) {
+      if (picker.open) picker.close(); // left by Back
       wanted = new URLSearchParams(search).get("row");
       if (wanted && payOnly) { payOnly = false; choose(); } // the row asked for may not be one of those
       const tr = draw();

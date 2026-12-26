@@ -79,7 +79,7 @@
   </section>
   <section id="page-bank" class="page" hidden>
     <div class="card zeo-card"><div class="card-head"><h1>Bank transactions</h1><label class="zeo-btn upload">Import CSV<input id="csv" type="file" accept=".csv,text/csv"></label></div>
-      <p class="hint">Revolut Business CSV export. On a category, type its first letters and press Enter to confirm and move down. <button type="button" id="only-paying" class="zeo-btn" hidden></button> <button type="button" id="confirm-all" class="zeo-btn" hidden></button></p>
+      <p class="hint">Revolut Business CSV export. Press a category to change it; type its first letters and press Enter to move down the list. <button type="button" id="only-paying" class="zeo-btn" hidden></button> <button type="button" id="confirm-all" class="zeo-btn" hidden></button></p>
       <table class="ledger stack"><thead><tr><th>Date</th><th>Description</th><th class="num">Amount</th><th>Category</th></tr></thead><tbody id="bank"></tbody></table>
       <button type="button" id="bank-more" class="wide" hidden>Show more</button>
       <p id="bank-empty" class="hint">No bank rows yet. Import a CSV to match payments.</p></div>
@@ -111,6 +111,7 @@
 </div>
 <datalist id="suppliers"></datalist>
 <dialog id="palette" aria-label="Search"><input id="palette-q" type="search" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" placeholder="Search pages, documents and bank rows" aria-label="Search" autocomplete="off"><ul id="palette-list" role="listbox" aria-label="Results"></ul></dialog>
+<dialog id="category-picker" aria-labelledby="picker-title"><p id="picker-title"></p><p id="picker-error" role="alert"></p><div id="picker-options" class="picks"></div></dialog>
 <dialog id="help" aria-labelledby="help-title"><h2 id="help-title">Shortcuts</h2><dl><dt><kbd>⌘K</kbd> <kbd>Ctrl K</kbd> <kbd>/</kbd></dt><dd>Search and jump</dd><dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>Next or previous document</dd><dt><kbd>Esc</kbd></dt><dd>Close, or leave a document for the inbox</dd><dt><kbd>?</kbd></dt><dd>This list</dd></dl><form method="dialog"><button class="zeo-btn">Close</button></form></dialog>
 <script type="module" src="/app.js"></script>
 </body>

@@ -135,6 +135,13 @@ async function payInAdvance($: (id: string) => El, rowIndex: number, vendor: str
   await button("Record advance").onclick();
 }
 
+const pillOf = ($: (id: string) => El, row: number) => $("bank").children[row]!.find((e) => e.tagName === "BUTTON" && e.getAttribute("aria-haspopup") === "dialog")!;
+const option = ($: (id: string) => El, text: string) => $("picker-options").find((e) => e.tagName === "BUTTON" && e.textContent === text)!;
+async function choose($: (id: string) => El, row: number, category: string) {
+  pillOf($, row).onclick();
+  await option($, category).onclick();
+}
+
 const invoice = { vendor: "Acme Cloud", number: "INV-1", date: "2026-01-31", amount: "120.50", expenseAccount: "software" };
 
 test("posting saves what is on screen first, and needs confirmation", () => withUi(async ({ $, books, confirms, upload, type }) => {
@@ -244,7 +251,7 @@ test("editing the report period or a bank category clears the last message", () 
   $("range").oninput();
   assert.equal($("msg").textContent, "");
   $("msg").textContent = "Imported.";
-  $("bank").find((e) => e.tagName === "SELECT")!.onchange();
+  pillOf($, 0).onclick();
   assert.equal($("msg").textContent, "");
 }));
 
@@ -544,13 +551,6 @@ test("long lists are drawn a page at a time; J, K and a search result reach any 
   assert.equal(nav.url(), `/bank?row=${encodeURIComponent(`SGD ${last.id}`)}`);
   assert.equal($("bank").children.length, 150);
   assert.equal($("bank").children.at(-1)!.attributes["aria-current"], "true");
-
-  // A category picked but not confirmed outlives an unrelated reload.
-  const picked = () => $("bank").children[0]!.find((e) => e.tagName === "SELECT")!;
-  picked().value = "travel"; picked().onchange();
-  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\nnew,2026-01-01,COMPLETED,Old,-1.00,0.00,SGD\n")];
-  await $("csv").onchange();
-  assert.equal(picked().value, "travel");
 }));
 
 test("little is typed twice: supplier defaults, category memory, one confirm for all suggestions", () => withUi(async ({ $, books, upload, type, click, unload }) => {
@@ -573,19 +573,21 @@ test("little is typed twice: supplier defaults, category memory, one confirm for
     await $("csv").onchange();
   };
   await csv("t1");
-  const select = (n: number) => $("bank").children[n]!.find((e) => e.tagName === "SELECT")!;
-  select(0).value = "office"; select(0).onchange();
-  await $("bank").children[0]!.find((e) => e.tagName === "BUTTON" && e.textContent === "Confirm")!.onclick();
+  await choose($, 0, "Office");
   await csv("t2", "t3"); // the same wording again
-  assert.equal(select(0).value, "office");
+  assert.equal(pillOf($, 0).textContent, "Office · suggested");
   assert.equal($("confirm-all").textContent, "Confirm 2 suggestions");
-  // A cleared suggestion is left out rather than breaking the batch, and is remembered as a draft.
-  select(0).value = ""; select(0).onchange();
-  assert.equal($("confirm-all").hidden, true);
-  assert.equal(unload(), true);
-  select(0).value = "office"; select(0).onchange();
+  await csv("t4");
+  assert.equal($("confirm-all").textContent, "Confirm 3 suggestions");
+  // A suggestion marked wrong is left out of the batch.
+  pillOf($, 0).onclick();
+  option($, "Not this one: leave out of confirm all").onclick();
+  assert.equal($("confirm-all").textContent, "Confirm 2 suggestions");
   await $("confirm-all").onclick();
-  assert.deepEqual(books.bankTransactions().map((t) => t.category), ["office", "office", "office"]);
+  assert.equal(pillOf($, 0).textContent, "Choose category"); // the rejected suggestion, not confirmed
+  assert.deepEqual(books.bankTransactions().filter((t) => t.category).length, 3);
+  await choose($, 0, "Office");
+  assert.deepEqual(books.bankTransactions().map((t) => t.category), ["office", "office", "office", "office"]);
   assert.equal($("confirm-all").hidden, true);
 }));
 
@@ -707,35 +709,29 @@ test("every invoice a bank row could pay can be reached, not only the first thre
   assert.equal(books.documents().find((d) => d.review?.number === "E-5")!.status, "paid");
 }));
 
-test("a bank category is confirmed with Enter, without reaching for the button", () => withUi(async ({ $, books, click }) => {
-  click("/bank");
-  $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\nk,2026-01-05,COMPLETED,Shop,-1.00,0.00,SGD\n")];
-  await $("csv").onchange();
-  const select = () => $("bank").children[0]!.find((e) => e.tagName === "SELECT")!;
-  let held = false;
-  await select().onkeydown({ key: "a", preventDefault: () => { held = true; } });
-  assert.equal(held, false); // typing is the select's own business
-  select().value = "office"; select().onchange();
-  await select().onkeydown({ key: "Enter", preventDefault() {} });
-  assert.equal(books.bankTransactions()[0]!.category, "office");
-}));
-
 const gone: { path?: string } = {};
-test("Enter moves down only when the category was confirmed; a failure keeps the row and says why", () => withUi(async ({ $, books, click }) => {
+test("one picker sets a row's category, moves on only when it saved, and says why when it did not", () => withUi(async ({ $, books, click }) => {
   click("/bank");
   $("csv").files = [Buffer.from("ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\n"
     + "a,2026-01-06,COMPLETED,One,-1.00,0.00,SGD\nb,2026-01-05,COMPLETED,Two,-2.00,0.00,SGD\n")];
   await $("csv").onchange();
-  const select = (n: number) => $("bank").children[n]!.find((e) => e.tagName === "SELECT")!;
-  const enter = (n: number) => select(n).onkeydown({ key: "Enter", preventDefault() {} });
+  assert.equal($("bank").find((e) => e.tagName === "SELECT"), undefined); // no per-row form controls
+  assert.equal(pillOf($, 0).textContent, "Choose category");
+  pillOf($, 0).onclick();
+  assert.equal($("category-picker").open, true);
+  let stopped = false;
+  $("category-picker").onkeydown({ key: "o", preventDefault: () => { stopped = true; } });
+  assert.equal(El.focused, option($, "Office"));
+  assert.equal(stopped, true);
   gone.path = "/api/bank/category";
-  select(0).value = "office"; select(0).onchange();
-  await enter(0);
-  assert.equal(El.focused, select(0));
-  assert.match($("msg").textContent, /Failed to fetch/);
-  assert.deepEqual(books.bankTransactions().map((t) => t.category), [null, null]);
+  await option($, "Office").onclick();
+  assert.equal($("category-picker").open, true);
+  assert.equal(El.focused, option($, "Office"));
+  assert.match($("picker-error").textContent, /Failed to fetch/);
   delete gone.path;
-  await enter(0);
-  assert.equal(El.focused, select(1));
+  await option($, "Office").onclick();
+  assert.equal($("category-picker").open, false);
+  assert.equal(pillOf($, 0).textContent, "Office");
+  assert.equal(El.focused, pillOf($, 1));
   assert.equal(books.bankTransactions().find((t) => t.description === "One")!.category, "office");
 }, gone));
