@@ -2,27 +2,25 @@
 import { $, api, postJson, say } from "./dom.js";
 
 const encode = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const decode = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+export const decode = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const answer = ({ rawId, response }) => ({ id: encode(rawId), clientDataJSON: encode(response.clientDataJSON) });
 
-async function enroll(code) {
-  const o = await postJson("/api/auth/enroll-options", { code });
+// A new passkey for these books, as the server's options ask for it.
+async function create(o) {
   const made = await navigator.credentials.create({ publicKey: {
     challenge: decode(o.challenge),
     rp: { id: o.rpId, name: "OpenDynamics" },
     user: { id: decode(o.userId), name: "owner", displayName: "Owner" },
     pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+    excludeCredentials: (o.credentials ?? []).map((id) => ({ type: "public-key", id: decode(id) })),
     authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
     attestation: "none",
   } });
-  await postJson("/api/auth/enroll", {
-    ...answer(made), code,
-    authenticatorData: encode(made.response.getAuthenticatorData()),
-    publicKey: encode(made.response.getPublicKey()),
-  });
+  return { ...answer(made), authenticatorData: encode(made.response.getAuthenticatorData()), publicKey: encode(made.response.getPublicKey()) };
 }
 
-async function use() {
+// A signature by an enrolled passkey, made now.
+export async function prove() {
   const o = await postJson("/api/auth/sign-in-options", {});
   const got = await navigator.credentials.get({ publicKey: {
     challenge: decode(o.challenge),
@@ -30,8 +28,15 @@ async function use() {
     allowCredentials: o.credentials.map((id) => ({ type: "public-key", id: decode(id) })),
     userVerification: "required",
   } });
-  await postJson("/api/auth/sign-in", { ...answer(got), authenticatorData: encode(got.response.authenticatorData), signature: encode(got.response.signature) });
+  return { ...answer(got), authenticatorData: encode(got.response.authenticatorData), signature: encode(got.response.signature) };
 }
+
+const enroll = async (code) => postJson("/api/auth/enroll", { ...await create(await postJson("/api/auth/enroll-options", { code })), code });
+const use = async () => postJson("/api/auth/sign-in", await prove());
+export const addPasskey = async () => postJson("/api/auth/add", await create(await postJson("/api/auth/add-options", await prove())));
+
+// The browser's own words for a cancelled or timed-out prompt are a paragraph of specification.
+export const plain = (e) => (e.name === "NotAllowedError" ? new Error("The passkey prompt was closed. Try again.") : e);
 
 // Resolves once this browser is signed in.
 export async function signIn(guard) {
@@ -50,10 +55,7 @@ export async function signIn(guard) {
   $("signin").hidden = false;
   await new Promise((done) => {
     $("signin-form").onsubmit = guard(async () => {
-      try { await (first ? enroll($("signin-form").elements.code.value.trim()) : use()); } catch (e) {
-        // The browser's own words for a cancelled or timed-out prompt are a paragraph of specification.
-        throw e.name === "NotAllowedError" ? new Error("The passkey prompt was closed. Try again.") : e;
-      }
+      try { await (first ? enroll($("signin-form").elements.code.value.trim()) : use()); } catch (e) { throw plain(e); }
       say("");
       $("signin").hidden = true;
       $("search").disabled = false;

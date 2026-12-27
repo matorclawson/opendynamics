@@ -17,7 +17,7 @@ const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "t
 const STATIC = new Map([
   "app.js", "app.css", "zeo-tokens.css", "zeo-components.css", "fonts.css",
   "shell/dom.js", "shell/router.js", "shell/routes.js", "shell/search.js", "shell/shell.js", "shell/signin.js",
-  "pages/inbox/page.js", "pages/bank/page.js", "pages/reports/page.js",
+  "pages/inbox/page.js", "pages/settings/page.js", "pages/bank/page.js", "pages/reports/page.js",
   ...["instrumentsans", "spacegrotesk", "splinesansmono"].flatMap((f) => [`fonts/${f}-latin.woff2`, `fonts/${f}-latin-ext.woff2`]),
 ].map((f) => [`/${f}`, f]));
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
@@ -141,6 +141,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/health") return reply(200, health());
         if (path === "/api/auth") return reply(200, { enrolled: !passkeys || passkeys.enrolled, signedIn });
         if (!signedIn) throw new UserError("sign in first", 401);
+        if (passkeys && path === "/api/auth/passkeys") return reply(200, passkeys.list());
         if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, user: userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
@@ -189,6 +190,28 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           }
         }
         if (!signedIn) throw new UserError("sign in first", 401);
+        if (passkeys && path.startsWith("/api/auth/")) {
+          const at = `http://localhost:${appPort}`;
+          const strings = async (keys: readonly string[]) => {
+            const o = await json(req, keys);
+            if (!keys.every((k) => typeof o[k] === "string")) throw new UserError(`${keys.join(", ")} must be strings`);
+            return o as Record<string, string>;
+          };
+          const proof = ["id", "clientDataJSON", "authenticatorData", "signature"] as const;
+          type Proof = { id: string; clientDataJSON: string; authenticatorData: string; signature: string };
+          if (path === "/api/auth/sign-out") { await strings([]); res.setHeader("set-cookie", passkeys.signOut(req, appPort)); return reply(200, {}); }
+          if (path === "/api/auth/add-options") return reply(200, passkeys.addOptions(at, await strings(proof) as Proof));
+          if (path === "/api/auth/add") {
+            const o = await strings(["id", "clientDataJSON", "authenticatorData", "publicKey"]);
+            passkeys.add(at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string });
+            return reply(201, {});
+          }
+          if (path === "/api/auth/remove") {
+            const { remove, ...p } = await strings(["remove", ...proof]);
+            passkeys.remove(at, remove!, p as Proof);
+            return reply(200, {});
+          }
+        }
         if (path === "/api/documents") return reply(201, books.addDocument(await body(req, 8 * 1024 * 1024)));
         if (path === "/api/bank/import") return reply(201, books.importRevolut(await body(req, 5 * 1024 * 1024)));
         if (path === "/api/opening-balances") {

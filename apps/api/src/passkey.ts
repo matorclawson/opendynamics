@@ -16,10 +16,13 @@ const CODE_TRIES = 10;
 // Authenticator data flags.
 const PRESENT = 0x01, VERIFIED = 0x04, ATTESTED = 0x40;
 
-type Credential = { id: string; publicKey: string; counter: number };
+type Credential = { id: string; publicKey: string; counter: number; added: string };
 type Store = { userId: string; credentials: Credential[] };
 type Ceremony = "webauthn.create" | "webauthn.get";
+// A challenge to create is issued either against the setup code or against a signature just made.
+type Purpose = "first" | "another" | "sign-in";
 export type Response = { id: string; clientDataJSON: string; authenticatorData: string };
+export type Assertion = Response & { signature: string };
 
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest();
 const random = (bytes = 32) => randomBytes(bytes).toString("base64url");
@@ -39,8 +42,8 @@ export class Passkeys {
   readonly setupCode = random(9);
   private wrongCodes = 0;
   private readonly file: string;
-  private readonly challenges = new Map<string, { type: Ceremony; until: number }>();
-  private readonly sessions = new Map<string, number>();
+  private readonly challenges = new Map<string, { purpose: Purpose; until: number }>();
+  private readonly sessions = new Map<string, { credential: string; until: number }>();
   private readonly now: () => number;
 
   constructor(dataDir: string, now: () => number = Date.now) {
@@ -71,11 +74,11 @@ export class Passkeys {
     return this.read().credentials.length > 0;
   }
 
-  private challenge(type: Ceremony): string {
+  private challenge(purpose: Purpose): string {
     for (const [c, v] of this.challenges) if (v.until < this.now()) this.challenges.delete(c);
     if (this.challenges.size >= 100) this.challenges.delete(this.challenges.keys().next().value!);
     const c = random();
-    this.challenges.set(c, { type, until: this.now() + CHALLENGE_MS });
+    this.challenges.set(c, { purpose, until: this.now() + CHALLENGE_MS });
     return c;
   }
 
@@ -90,21 +93,22 @@ export class Passkeys {
 
   enrollOptions(code: string) {
     this.checkCode(code);
-    return { challenge: this.challenge("webauthn.create"), rpId: RP_ID, userId: this.read().userId };
+    return { challenge: this.challenge("first"), rpId: RP_ID, userId: this.read().userId };
   }
 
   signInOptions() {
-    return { challenge: this.challenge("webauthn.get"), rpId: RP_ID, credentials: this.read().credentials.map((c) => c.id) };
+    return { challenge: this.challenge("sign-in"), rpId: RP_ID, credentials: this.read().credentials.map((c) => c.id) };
   }
 
   /** What both ceremonies must show: our challenge, used once, on our origin, by a user the authenticator verified. */
-  private ceremony(type: Ceremony, origin: string, response: Response) {
+  private ceremony(purpose: Purpose, origin: string, response: Response) {
+    const type: Ceremony = purpose === "sign-in" ? "webauthn.get" : "webauthn.create";
     const clientData = bytes(response.clientDataJSON);
     let client: { type?: unknown; challenge?: unknown; origin?: unknown; crossOrigin?: unknown };
     try { client = JSON.parse(clientData.toString("utf8")); } catch { return refuse("the passkey response cannot be read"); }
     const issued = this.challenges.get(String(client?.challenge));
     this.challenges.delete(String(client?.challenge));
-    if (!issued || issued.type !== type || issued.until < this.now()) refuse("that request has expired: try again");
+    if (!issued || issued.purpose !== purpose || issued.until < this.now()) refuse("that request has expired: try again");
     if (client.type !== type || client.origin !== origin || client.crossOrigin === true) refuse("the passkey response is for another site");
     const data = bytes(response.authenticatorData);
     if (data.length < 37 || !data.subarray(0, 32).equals(sha256(RP_ID))) refuse("the passkey response is for another site");
@@ -113,20 +117,25 @@ export class Passkeys {
     return { clientData, data, flags, counter: data.readUInt32BE(33) };
   }
 
-  enroll(code: string, origin: string, response: Response & { publicKey: string }): string {
-    this.checkCode(code);
-    const { data, flags, counter } = this.ceremony("webauthn.create", origin, response);
+  private created(purpose: "first" | "another", origin: string, response: Response & { publicKey: string }): Credential {
+    const { data, flags, counter } = this.ceremony(purpose, origin, response);
     // Attested data: 16 bytes of authenticator model, then the credential id with its length.
     const id = flags & ATTESTED && data.length >= 55 ? data.subarray(55, 55 + data.readUInt16BE(53)) : Buffer.alloc(0);
     if (!id.length || id.toString("base64url") !== response.id) refuse("the passkey response names another passkey");
     publicKey(response.publicKey);
-    const store = this.read();
-    this.write({ userId: store.userId, credentials: [{ id: response.id, publicKey: response.publicKey, counter }] });
-    return this.session();
+    return { id: response.id, publicKey: response.publicKey, counter, added: new Date(this.now()).toISOString() };
   }
 
-  signIn(origin: string, response: Response & { signature: string }): string {
-    const { clientData, data, counter } = this.ceremony("webauthn.get", origin, response);
+  enroll(code: string, origin: string, response: Response & { publicKey: string }): string {
+    this.checkCode(code);
+    const credential = this.created("first", origin, response);
+    this.write({ userId: this.read().userId, credentials: [credential] });
+    return this.session(credential.id);
+  }
+
+  /** The signature of an enrolled passkey, made now. Returns that passkey's id. */
+  private assert(origin: string, response: Assertion): string {
+    const { clientData, data, counter } = this.ceremony("sign-in", origin, response);
     const store = this.read();
     const credential = store.credentials.find((c) => c.id === response.id) ?? refuse("that passkey is not enrolled for these books");
     if (!verify("sha256", Buffer.concat([data, sha256(clientData)]), publicKey(credential.publicKey), bytes(response.signature)))
@@ -135,13 +144,54 @@ export class Passkeys {
     if ((counter || credential.counter) && counter <= credential.counter) refuse("this passkey may have been copied: its use counter went backwards");
     credential.counter = counter;
     this.write(store);
-    return this.session();
+    return credential.id;
   }
 
-  private session(): string {
+  signIn(origin: string, response: Assertion): string {
+    return this.session(this.assert(origin, response));
+  }
+
+  list(): { id: string; added: string }[] {
+    return this.read().credentials.map(({ id, added }) => ({ id, added }));
+  }
+
+  // Changing who can sign in takes a fresh signature: a session alone is not enough to leave a key behind.
+  addOptions(origin: string, proof: Assertion) {
+    this.assert(origin, proof);
+    const store = this.read();
+    return { challenge: this.challenge("another"), rpId: RP_ID, userId: store.userId, credentials: store.credentials.map((c) => c.id) };
+  }
+
+  add(origin: string, response: Response & { publicKey: string }): void {
+    const credential = this.created("another", origin, response);
+    const store = this.read();
+    if (store.credentials.some((c) => c.id === credential.id)) refuse("that passkey is already enrolled");
+    this.write({ userId: store.userId, credentials: [...store.credentials, credential] });
+  }
+
+  remove(origin: string, id: string, proof: Assertion): void {
+    this.assert(origin, proof);
+    const store = this.read();
+    const left = store.credentials.filter((c) => c.id !== id);
+    if (left.length === store.credentials.length) refuse("that passkey is not enrolled for these books");
+    if (!left.length) refuse("the last passkey stays: add another before removing this one");
+    this.write({ userId: store.userId, credentials: left });
+  }
+
+  private session(credential: string): string {
     const id = random();
-    this.sessions.set(id, this.now() + SESSION_MS);
+    this.sessions.set(id, { credential, until: this.now() + SESSION_MS });
     return id;
+  }
+
+  private sessionIds(req: IncomingMessage, appPort: number): string[] {
+    const name = `od_session_${appPort}=`;
+    return (req.headers.cookie ?? "").split("; ").filter((c) => c.startsWith(name)).map((c) => c.slice(name.length));
+  }
+
+  signOut(req: IncomingMessage, appPort: number): string {
+    for (const id of this.sessionIds(req, appPort)) this.sessions.delete(id);
+    return `od_session_${appPort}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
   }
 
   /** Cookies ignore ports, so the name carries the app's: two sets of books do not sign each other out. */
@@ -150,7 +200,10 @@ export class Passkeys {
   }
 
   signedIn(req: IncomingMessage, appPort: number): boolean {
-    const name = `od_session_${appPort}=`;
-    return (req.headers.cookie ?? "").split("; ").some((c) => c.startsWith(name) && (this.sessions.get(c.slice(name.length)) ?? 0) > this.now());
+    // A session ends with the passkey that opened it: removing it, or a reset, signs it out.
+    return this.sessionIds(req, appPort).some((id) => {
+      const s = this.sessions.get(id);
+      return s !== undefined && s.until > this.now() && this.read().credentials.some((c) => c.id === s.credential);
+    });
   }
 }

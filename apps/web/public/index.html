@@ -109,6 +109,10 @@
   </section>
   <section id="page-settings" class="page" hidden>
     <div class="card zeo-card"><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Updates</dt><dd>Update the source checkout and restart. There is no in-app updater.</dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
+    <div id="security" class="card zeo-card" hidden><div class="card-head"><h2>Passkeys</h2><button type="button" id="sign-out" class="zeo-btn">Sign out</button></div>
+      <p class="hint">Any of these signs you in. Adding or removing one asks for a passkey again.</p>
+      <ul id="passkeys"></ul>
+      <button type="button" id="passkey-add" class="zeo-btn">Add a passkey</button></div>
   </section>
 </div>
 <section id="page-notfound" class="page" hidden><div class="card zeo-card"><h1>Page not found</h1><p>There is nothing at this address.</p><a class="zeo-btn" href="/inbox" data-link>Go to Inbox</a></div></section>

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -46,4 +46,13 @@ test("another program holding [::1] on the port stops the start", async (t) => {
   assert.notEqual(code, null, out);
   assert.match(out, /EADDRINUSE/);
   assert.doesNotMatch(out, /setup code/);
+});
+
+test("reset-passkeys removes the passkeys and starts nothing", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "od-main-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "passkeys.json"), "{}");
+  const child = spawn(process.execPath, [main, "reset-passkeys"], { env: { ...process.env, OPENDYNAMICS_DATA: dir } });
+  assert.equal(await new Promise((ok) => child.on("exit", ok)), 0);
+  assert.equal(existsSync(join(dir, "passkeys.json")), false);
 });

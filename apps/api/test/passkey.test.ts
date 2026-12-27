@@ -165,3 +165,32 @@ test("a damaged passkey file stops the start; it never reads as nobody enrolled"
   writeFileSync(join(dir, "passkeys.json"), "{}");
   assert.throws(() => new Passkeys(dir), /not a passkey file/);
 });
+
+test("another passkey takes a fresh signature; removing one ends its sessions; the last one stays", async (t) => {
+  const s = await start(t);
+  const { key: first, cookie } = await enrolled(s);
+  const post = (path: string, body: unknown, c = cookie) => s.call("POST", path, body, { cookie: c });
+  const proof = async (k = first) => k.get(await signInChallenge(s), s.origin);
+  const second = authenticator();
+  assert.equal((await post("/api/auth/add-options", {})).status, 400, "a session alone");
+  assert.equal((await post("/api/auth/add-options", await proof(second))).status, 403, "a stranger's signature");
+  assert.equal((await post("/api/auth/add", second.create(await signInChallenge(s), s.origin))).status, 403, "a sign-in challenge");
+  const { challenge } = (await post("/api/auth/add-options", await proof())).json;
+  assert.equal((await post("/api/auth/add", second.create(challenge, s.origin))).status, 201);
+  assert.equal((await s.call("GET", "/api/auth/passkeys", undefined, { cookie })).json.length, 2);
+  const other = (await s.call("POST", "/api/auth/sign-in", await proof(second))).cookie;
+  assert.equal((await post("/api/auth/remove", { remove: second.id, ...await proof() })).status, 200);
+  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie: other })).status, 401);
+  assert.equal((await post("/api/auth/remove", { remove: first.id, ...await proof() })).status, 403);
+  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie })).status, 200);
+});
+
+test("signing out ends the session, and so does a reset", async (t) => {
+  const s = await start(t);
+  const { key, cookie } = await enrolled(s);
+  assert.equal((await s.call("POST", "/api/auth/sign-out", {}, { cookie })).status, 200);
+  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie })).status, 401);
+  const again = (await s.call("POST", "/api/auth/sign-in", key.get(await signInChallenge(s), s.origin))).cookie;
+  rmSync(join(s.dir, "passkeys.json"));
+  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie: again })).status, 401);
+});
