@@ -54,15 +54,16 @@ async function start(t: { after(fn: () => void): void }, now?: () => number) {
   await new Promise<void>((ok) => app.listen(0, "127.0.0.1", ok));
   port = (app.address() as AddressInfo).port;
   t.after(() => { app.close(); preview.close(); books.close(); rmSync(dir, { recursive: true, force: true }); });
-  type Result = { status: number; json: any; headers: Record<string, any>; cookie: string };
+  type Result = { status: number; json: any; headers: Record<string, any>; token: string };
   const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}, to = port) =>
     new Promise<Result>((ok, fail) => {
       const req = request({ host: "127.0.0.1", port: to, method, path, headers: { host: `localhost:${to}`, "x-opendynamics": "1", ...(body === undefined || Buffer.isBuffer(body) ? {} : { "content-type": "application/json" }), ...headers } }, (res) => {
         let text = "";
         res.on("data", (c) => (text += c));
-        res.on("end", () => ok({ status: res.statusCode!, headers: res.headers, cookie: String(res.headers["set-cookie"]?.[0] ?? "").split(";")[0]!,
+        res.on("end", () => done({ status: res.statusCode!, headers: res.headers, token: "",
           json: String(res.headers["content-type"]).startsWith("application/json") ? JSON.parse(text) : text }));
       }).on("error", fail);
+      const done = (r: Result) => ok({ ...r, token: r.json?.token ?? "" });
       req.end(body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body));
     });
   return { dir, books, passkeys, call, port, previewPort, origin: `http://localhost:${port}` };
@@ -73,8 +74,10 @@ async function enrolled(s: Awaited<ReturnType<typeof start>>, key = authenticato
   const { challenge } = (await s.call("POST", "/api/auth/enroll-options", { code })).json;
   const res = await s.call("POST", "/api/auth/enroll", { code, ...key.create(challenge, s.origin) });
   assert.equal(res.status, 200, JSON.stringify(res.json));
-  return { key, cookie: res.cookie, header: String(res.headers["set-cookie"]) };
+  assert.equal(res.headers["set-cookie"], undefined);
+  return { key, token: res.token };
 }
+const as = (token: string) => ({ authorization: `Bearer ${token}` });
 const signInChallenge = async (s: Awaited<ReturnType<typeof start>>) => (await s.call("POST", "/api/auth/sign-in-options", {})).json.challenge as string;
 
 test("without a session the books are closed: every read, every write and the originals", async (t) => {
@@ -101,11 +104,8 @@ test("enrolling needs the terminal's code, once, and signs the owner in", async 
   const s = await start(t);
   assert.equal((await s.call("POST", "/api/auth/enroll-options", { code: "guess" })).status, 403);
   assert.equal(s.passkeys.enrolled, false);
-  const { cookie, header } = await enrolled(s);
-  assert.match(header, /HttpOnly; SameSite=Strict/);
-  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie })).status, 200);
-  const { id } = s.books.addDocument(Buffer.from("%PDF-1.4\nx"));
-  assert.equal((await s.call("GET", `/documents/${id}`, undefined, { cookie }, s.previewPort)).status, 200);
+  const { token } = await enrolled(s);
+  assert.equal((await s.call("GET", "/api/documents", undefined, as(token))).status, 200);
   assert.equal(statSync(join(s.dir, "passkeys.json")).mode & 0o777, 0o600);
   // The code is spent: nobody can add a second passkey with it.
   assert.equal((await s.call("POST", "/api/auth/enroll-options", { code: s.passkeys.setupCode })).status, 403);
@@ -123,7 +123,7 @@ test("signing in takes the enrolled key, on this site, with the user verified", 
     const { key } = await enrolled(s, authenticator(type));
     const good = await s.call("POST", "/api/auth/sign-in", key.get(await signInChallenge(s), s.origin));
     assert.equal(good.status, 200, type);
-    assert.equal((await s.call("GET", "/api/documents", undefined, { cookie: good.cookie })).status, 200);
+    assert.equal((await s.call("GET", "/api/documents", undefined, as(good.token))).status, 200);
     const bad = {
       "another site": { origin: `http://localhost:${s.previewPort}` },
       "another relying party": { rp: "example.com" },
@@ -151,9 +151,9 @@ test("a response cannot be replayed, and a used counter must move forward", asyn
 test("sessions and challenges run out", async (t) => {
   let clock = 0;
   const s = await start(t, () => clock);
-  const { key, cookie } = await enrolled(s);
+  const { key, token } = await enrolled(s);
   clock = 13 * 60 * 60_000;
-  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie })).status, 401);
+  assert.equal((await s.call("GET", "/api/documents", undefined, as(token))).status, 401);
   const late = await signInChallenge(s);
   clock += 6 * 60_000;
   assert.equal((await s.call("POST", "/api/auth/sign-in", key.get(late, s.origin))).status, 403);
@@ -168,8 +168,8 @@ test("a damaged passkey file stops the start; it never reads as nobody enrolled"
 
 test("another passkey takes a fresh signature; removing one ends its sessions; the last one stays", async (t) => {
   const s = await start(t);
-  const { key: first, cookie } = await enrolled(s);
-  const post = (path: string, body: unknown, c = cookie) => s.call("POST", path, body, { cookie: c });
+  const { key: first, token } = await enrolled(s);
+  const post = (path: string, body: unknown, c = token) => s.call("POST", path, body, as(c));
   const proof = async (k = first) => k.get(await signInChallenge(s), s.origin);
   const second = authenticator();
   assert.equal((await post("/api/auth/add-options", {})).status, 400, "a session alone");
@@ -177,20 +177,40 @@ test("another passkey takes a fresh signature; removing one ends its sessions; t
   assert.equal((await post("/api/auth/add", second.create(await signInChallenge(s), s.origin))).status, 403, "a sign-in challenge");
   const { challenge } = (await post("/api/auth/add-options", await proof())).json;
   assert.equal((await post("/api/auth/add", second.create(challenge, s.origin))).status, 201);
-  assert.equal((await s.call("GET", "/api/auth/passkeys", undefined, { cookie })).json.length, 2);
-  const other = (await s.call("POST", "/api/auth/sign-in", await proof(second))).cookie;
+  assert.equal((await s.call("GET", "/api/auth/passkeys", undefined, as(token))).json.length, 2);
+  const other = (await s.call("POST", "/api/auth/sign-in", await proof(second))).token;
   assert.equal((await post("/api/auth/remove", { remove: second.id, ...await proof() })).status, 200);
-  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie: other })).status, 401);
+  assert.equal((await s.call("GET", "/api/documents", undefined, as(other))).status, 401);
   assert.equal((await post("/api/auth/remove", { remove: first.id, ...await proof() })).status, 403);
-  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie })).status, 200);
+  assert.equal((await s.call("GET", "/api/documents", undefined, as(token))).status, 200);
 });
 
 test("signing out ends the session, and so does a reset", async (t) => {
   const s = await start(t);
-  const { key, cookie } = await enrolled(s);
-  assert.equal((await s.call("POST", "/api/auth/sign-out", {}, { cookie })).status, 200);
-  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie })).status, 401);
-  const again = (await s.call("POST", "/api/auth/sign-in", key.get(await signInChallenge(s), s.origin))).cookie;
+  const { key, token } = await enrolled(s);
+  assert.equal((await s.call("POST", "/api/auth/sign-out", {}, as(token))).status, 200);
+  assert.equal((await s.call("GET", "/api/documents", undefined, as(token))).status, 401);
+  const again = (await s.call("POST", "/api/auth/sign-in", key.get(await signInChallenge(s), s.origin))).token;
   rmSync(join(s.dir, "passkeys.json"));
-  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie: again })).status, 401);
+  assert.equal((await s.call("GET", "/api/documents", undefined, as(again))).status, 401);
+});
+
+test("an original or a download opens with a key for that one path, and only while its session lasts", async (t) => {
+  const s = await start(t);
+  const { id } = s.books.addDocument(Buffer.from("%PDF-1.4\nx")), second = s.books.addDocument(Buffer.from("%PDF-1.4\ny")).id;
+  const { token } = await enrolled(s);
+  const view = (await s.call("GET", "/api/documents", undefined, as(token))).json.find((d: any) => d.id === id).view;
+  const open = (path: string, key: string) => s.call("GET", `${path}?view=${key}`, undefined, {}, s.previewPort);
+  assert.equal((await open(`/documents/${id}`, view)).status, 200);
+  assert.equal((await open(`/documents/${second}`, view)).status, 401);
+  assert.equal((await s.call("GET", `/documents/${id}`, undefined, as(token), s.previewPort)).status, 401);
+  const { views } = (await s.call("GET", "/api/config", undefined, as(token))).json;
+  const range = "from=2026-01-01&to=2026-12-31";
+  for (const file of ["ledger.csv", "pack.zip"]) assert.equal((await s.call("GET", `/api/reports/${file}?${range}&view=${views[file]}`)).status, 200, file);
+  // A key is not a session, and a download's key opens nothing else.
+  assert.equal((await s.call("GET", `/api/documents?view=${view}`)).status, 401);
+  assert.equal((await s.call("GET", `/api/reports/expenses?${range}&view=${views["pack.zip"]}`)).status, 401);
+  assert.equal((await s.call("GET", `/api/reports/pack.zip?${range}&view=${views["ledger.csv"]}`)).status, 401);
+  await s.call("POST", "/api/auth/sign-out", {}, as(token));
+  assert.equal((await open(`/documents/${id}`, view)).status, 401);
 });

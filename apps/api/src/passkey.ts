@@ -3,7 +3,7 @@
  * The browser hands over the public key already encoded, so no attestation is parsed: what authorises an
  * enrollment is the one-time code printed in the owner's terminal.
  */
-import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify, type KeyObject } from "node:crypto";
+import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify, type KeyObject } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
@@ -43,7 +43,8 @@ export class Passkeys {
   private wrongCodes = 0;
   private readonly file: string;
   private readonly challenges = new Map<string, { purpose: Purpose; until: number }>();
-  private readonly sessions = new Map<string, { credential: string; until: number }>();
+  private readonly sessions = new Map<string, { credential: string; until: number; ref: string }>();
+  private readonly viewSecret = randomBytes(32);
   private readonly now: () => number;
 
   constructor(dataDir: string, now: () => number = Date.now) {
@@ -178,32 +179,51 @@ export class Passkeys {
     this.write({ userId: store.userId, credentials: left });
   }
 
+  /**
+   * The session is a token the page keeps in its origin's storage and sends as a header. Not a cookie: a
+   * browser sends those to every program listening on localhost, whatever its port.
+   */
   private session(credential: string): string {
-    const id = random();
-    this.sessions.set(id, { credential, until: this.now() + SESSION_MS });
-    return id;
+    for (const [token, s] of this.sessions) if (s.until <= this.now()) this.sessions.delete(token);
+    const token = random();
+    this.sessions.set(token, { credential, until: this.now() + SESSION_MS, ref: random(9) });
+    return token;
   }
 
-  private sessionIds(req: IncomingMessage, appPort: number): string[] {
-    const name = `od_session_${appPort}=`;
-    return (req.headers.cookie ?? "").split("; ").filter((c) => c.startsWith(name)).map((c) => c.slice(name.length));
+  // A session ends with the passkey that opened it: removing it, or a reset, signs it out.
+  private live(token: string) {
+    const s = this.sessions.get(token);
+    return s && s.until > this.now() && this.read().credentials.some((c) => c.id === s.credential) ? s : undefined;
   }
 
-  signOut(req: IncomingMessage, appPort: number): string {
-    for (const id of this.sessionIds(req, appPort)) this.sessions.delete(id);
-    return `od_session_${appPort}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
+  private token(req: IncomingMessage): string {
+    return /^Bearer ([A-Za-z0-9_-]+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
   }
 
-  /** Cookies ignore ports, so the name carries the app's: two sets of books do not sign each other out. */
-  cookie(appPort: number, session: string): string {
-    return `od_session_${appPort}=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}`;
+  signedIn(req: IncomingMessage): boolean {
+    return this.live(this.token(req)) !== undefined;
   }
 
-  signedIn(req: IncomingMessage, appPort: number): boolean {
-    // A session ends with the passkey that opened it: removing it, or a reset, signs it out.
-    return this.sessionIds(req, appPort).some((id) => {
-      const s = this.sessions.get(id);
-      return s !== undefined && s.until > this.now() && this.read().credentials.some((c) => c.id === s.credential);
-    });
+  signOut(req: IncomingMessage): void {
+    this.sessions.delete(this.token(req));
+  }
+
+  private viewMac(ref: string, path: string): string {
+    return createHmac("sha256", this.viewSecret).update(`${ref} ${path}`).digest("base64url");
+  }
+
+  /**
+   * An original or a download is opened by address, which carries no header. This key, for the address,
+   * reads that one path for as long as the session asking for it lasts, and does nothing else.
+   */
+  viewKey(req: IncomingMessage, path: string): string {
+    const s = this.live(this.token(req));
+    return s ? `${s.ref}.${this.viewMac(s.ref, path)}` : "";
+  }
+
+  mayView(key: string, path: string): boolean {
+    const [ref = "", mac = ""] = key.split(".");
+    const token = [...this.sessions].find(([, s]) => s.ref === ref)?.[0];
+    return token !== undefined && this.live(token) !== undefined && timingSafeEqual(sha256(mac), sha256(this.viewMac(ref, path)));
   }
 }

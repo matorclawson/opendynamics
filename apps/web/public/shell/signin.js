@@ -1,5 +1,5 @@
 // The sign-in card. Nothing of the books is asked for until the server says this browser is signed in.
-import { $, api, postJson, say } from "./dom.js";
+import { $, api, keepSession, postJson, say } from "./dom.js";
 
 const encode = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 export const decode = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -31,8 +31,8 @@ export async function prove() {
   return { ...answer(got), authenticatorData: encode(got.response.authenticatorData), signature: encode(got.response.signature) };
 }
 
-const enroll = async (code) => postJson("/api/auth/enroll", { ...await create(await postJson("/api/auth/enroll-options", { code })), code });
-const use = async () => postJson("/api/auth/sign-in", await prove());
+const enroll = async (code) => keepSession((await postJson("/api/auth/enroll", { ...await create(await postJson("/api/auth/enroll-options", { code })), code })).token);
+const use = async () => keepSession((await postJson("/api/auth/sign-in", await prove())).token);
 export const addPasskey = async () => postJson("/api/auth/add", await create(await postJson("/api/auth/add-options", await prove())));
 
 // The browser's own words for a cancelled or timed-out prompt are a paragraph of specification.

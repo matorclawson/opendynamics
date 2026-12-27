@@ -1,11 +1,20 @@
 // All server and document text is rendered with textContent only.
 export const $ = (id) => document.getElementById(id);
 
+// The session token lives in this origin's storage, port included; without storage it lasts as long as the page.
+let held = "";
+const stored = () => { try { return localStorage.getItem("od-session") ?? held; } catch { return held; } };
+export function keepSession(token) {
+  held = token;
+  try { if (token) localStorage.setItem("od-session", token); else localStorage.removeItem("od-session"); } catch { /* kept in the page */ }
+}
+
 export async function api(path, options = {}) {
-  const res = await fetch(path, { ...options, headers: { "x-opendynamics": "1", ...options.headers } });
+  const token = stored();
+  const res = await fetch(path, { ...options, headers: { "x-opendynamics": "1", ...(token && { authorization: `Bearer ${token}` }), ...options.headers } });
   const data = await res.json();
   // The session ended (the server restarted, or it ran out): start again at the sign-in card.
-  if (res.status === 401) location.reload();
+  if (res.status === 401) { keepSession(""); location.reload(); }
   if (!res.ok) throw new Error(data.error);
   return data;
 }

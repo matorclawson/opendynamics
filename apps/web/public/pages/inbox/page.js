@@ -235,7 +235,7 @@ export function createInbox({ state, guard, refresh }) {
     $("pick").hidden = Boolean(selected);
     if (!d) return;
     // Originals come from a separate origin so their content cannot reach the API.
-    const src = `${location.protocol}//${location.hostname}:${state.previewPort}/documents/${d.id}`;
+    const src = `${location.protocol}//${location.hostname}:${state.previewPort}/documents/${d.id}${d.view ? `?view=${d.view}` : ""}`;
     if (shownOriginal !== d.id) {
       const view = document.createElement(d.mediaType === "application/pdf" ? "iframe" : "img");
       // Fit the page to the frame and keep the thumbnail rail shut, so the invoice is what fills the view.

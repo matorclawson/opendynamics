@@ -1,5 +1,5 @@
 // The passkey card under Settings. The server without sign-in has no list, and then there is no card.
-import { $, api, el, postJson, say } from "../../shell/dom.js";
+import { $, api, el, keepSession, postJson, say } from "../../shell/dom.js";
 import { addPasskey, plain, prove } from "../../shell/signin.js";
 
 export function createSettings({ guard }) {
@@ -31,6 +31,7 @@ export function createSettings({ guard }) {
   });
   $("sign-out").onclick = guard(async () => {
     await postJson("/api/auth/sign-out", {});
+    keepSession("");
     location.reload();
   });
   return { open };

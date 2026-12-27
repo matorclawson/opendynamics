@@ -1,7 +1,7 @@
 // Trial balance and the expense report with its downloads.
 import { $, api, el, grouped, row, say } from "../../shell/dom.js";
 
-export function createReports({ guard, setQuery }) {
+export function createReports({ state, guard, setQuery }) {
   // Totals and download links belong to one period; nothing stays on screen once that may have changed.
   let shownRange = null, request = 0; // a response is shown only if nothing has changed since it was asked for
   function clear() {
@@ -21,8 +21,9 @@ export function createReports({ guard, setQuery }) {
     $("report").replaceChildren(...rows.map(([source, x]) =>
       row(el("td", source), el("td", x.currency, "mono"), el("td", x.account), el("td", grouped(x.total), "num"))));
     $("report-empty").hidden = rows.length > 0;
-    $("export").href = `/api/reports/ledger.csv?${q}`;
-    $("pack").href = `/api/reports/pack.zip?${q}`;
+    const view = (file) => (state.views ? `&view=${state.views[file]}` : "");
+    $("export").href = `/api/reports/ledger.csv?${q}${view("ledger.csv")}`;
+    $("pack").href = `/api/reports/pack.zip?${q}${view("pack.zip")}`;
     $("export").hidden = $("pack").hidden = false;
     shownRange = q;
   }

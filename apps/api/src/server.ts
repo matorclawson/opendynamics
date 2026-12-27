@@ -92,11 +92,11 @@ export function createPreview(books: Books, appPort: () => number, passkeys?: Pa
     const fail = (status: number, error: string) => send(res, status, "application/json", JSON.stringify({ error }), csp);
     try {
       if (!hostAllowed(req)) return fail(403, "unexpected host");
-      const path = new URL(req.url ?? "/", "http://localhost").pathname;
+      const url = new URL(req.url ?? "/", "http://localhost"), path = url.pathname;
       if (req.method === "GET" && path === "/health") return send(res, 200, "application/json", JSON.stringify(health()), csp);
       const m = /^\/documents\/([0-9a-f-]{36})$/.exec(path);
       if (req.method !== "GET" || !m) return fail(404, "not found");
-      if (passkeys && !passkeys.signedIn(req, appPort())) return fail(401, "sign in first");
+      if (passkeys && !passkeys.mayView(url.searchParams.get("view") ?? "", path)) return fail(401, "sign in first");
       const c = books.content(m[1]!);
       return send(res, 200, c.mediaType, c.bytes, csp);
     } catch (e) {
@@ -120,7 +120,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
       const url = new URL(req.url ?? "/", "http://localhost");
       const path = url.pathname;
       const appPort = req.socket.localPort!;
-      const signedIn = !passkeys || passkeys.signedIn(req, appPort);
+      const signedIn = !passkeys || passkeys.signedIn(req);
       const range = () => [url.searchParams.get("from") ?? "", url.searchParams.get("to") ?? ""] as const;
       if (req.method === "GET") {
         const file = STATIC.get(path);
@@ -140,13 +140,18 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         }
         if (path === "/health") return reply(200, health());
         if (path === "/api/auth") return reply(200, { enrolled: !passkeys || passkeys.enrolled, signedIn });
-        if (!signedIn) throw new UserError("sign in first", 401);
+        const download = path === "/api/reports/pack.zip" || path === "/api/reports/ledger.csv";
+        if (!signedIn && !(download && passkeys!.mayView(url.searchParams.get("view") ?? "", path))) throw new UserError("sign in first", 401);
         if (passkeys && path === "/api/auth/passkeys") return reply(200, passkeys.list());
-        if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, user: userName() });
+        if (path === "/api/config") {
+          const views = passkeys && Object.fromEntries(["ledger.csv", "pack.zip"].map((f) => [f, passkeys.viewKey(req, `/api/reports/${f}`)]));
+          return reply(200, { previewPort: previewPort(), version, build, user: userName(), ...(views && { views }) });
+        }
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
         if (path === "/api/accounts") return reply(200, books.accounts());
-        if (path === "/api/documents") return reply(200, books.documents());
+        if (path === "/api/documents")
+          return reply(200, passkeys ? books.documents().map((d) => ({ ...d, view: passkeys.viewKey(req, `/documents/${d.id}`) })) : books.documents());
         if (path === "/api/trial-balance") return reply(200, books.trialBalance());
         if (path === "/api/bank/payable") return reply(200, books.payable());
         if (path === "/api/bank") return reply(200, books.bankTransactions());
@@ -176,7 +181,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
             if (!keys.every((k) => typeof o[k] === "string")) throw new UserError(`${keys.join(", ")} must be strings`);
             return o as Record<string, string>;
           };
-          const signIn = (session: string) => { res.setHeader("set-cookie", passkeys.cookie(appPort, session)); return reply(200, {}); };
+          const signIn = (token: string) => reply(200, { token });
           const response = ["id", "clientDataJSON", "authenticatorData"] as const;
           if (path === "/api/auth/enroll-options") return reply(200, passkeys.enrollOptions((await strings(["code"]))["code"]!));
           if (path === "/api/auth/enroll") {
@@ -199,7 +204,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           };
           const proof = ["id", "clientDataJSON", "authenticatorData", "signature"] as const;
           type Proof = { id: string; clientDataJSON: string; authenticatorData: string; signature: string };
-          if (path === "/api/auth/sign-out") { await strings([]); res.setHeader("set-cookie", passkeys.signOut(req, appPort)); return reply(200, {}); }
+          if (path === "/api/auth/sign-out") { await strings([]); passkeys.signOut(req); return reply(200, {}); }
           if (path === "/api/auth/add-options") return reply(200, passkeys.addOptions(at, await strings(proof) as Proof));
           if (path === "/api/auth/add") {
             const o = await strings(["id", "clientDataJSON", "authenticatorData", "publicKey"]);
