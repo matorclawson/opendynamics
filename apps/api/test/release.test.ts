@@ -26,6 +26,8 @@ test("a manifest is exactly version 1 of this product", () => {
     ["another file name", (m) => (m.artifacts.source.file = "../x.tar.gz")],
     ["a second artifact", (m) => (m.artifacts.extra = m.artifacts.source)],
     ["a bad digest", (m) => (m.artifacts.source.sha256 = "f".repeat(63))],
+    ["a day that does not exist", (m) => (m.released_at = "2026-02-30T00:00:00Z")],
+    ["a month that does not exist", (m) => (m.released_at = "2026-13-01T00:00:00Z")],
   ];
   for (const [name, bend] of bad) {
     const m = structuredClone(good);
@@ -33,6 +35,7 @@ test("a manifest is exactly version 1 of this product", () => {
     assert.throws(() => parseManifest(JSON.stringify(m)), Error, name);
   }
   assert.throws(() => parseManifest("# Release notes"), /not JSON/);
+  assert.throws(() => parseManifest(JSON.stringify(good).replace("{", `{"product":"other",`)), /not JSON/, "a member named twice");
 });
 
 test("a built release verifies, and the installed archive says what it is without git", async (t) => {

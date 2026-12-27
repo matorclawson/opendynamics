@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-alpha.2
+
+- ZEO v1.2 interface: shared shell, rail and switches; Inbox opens on what is left to do.
+- Posting saves what is on screen, then confirms and posts.
+- A known supplier brings currency and category; bank wording brings its category, with one confirmation for all suggestions.
+- A bank row offers the invoice it pays; "Paid in advance" is an action on the row; an advance is applied with one button.
+- A credit note's invoice is found by typing.
+- The original can be zoomed in place.
+- Long lists draw a page at a time.
+- `npm run demo` starts on 1,000 synthetic invoices.
+
 ## 0.1.0-alpha.1
 
 First versioned pre-release. A local, single-owner app.

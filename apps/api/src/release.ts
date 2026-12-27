@@ -4,6 +4,7 @@
  * bytes, in base64.
  */
 import { verify, type KeyObject } from "node:crypto";
+import { parseStrictJson } from "../../../packages/ledger/src/strict-json.ts";
 
 export const manifestSchema = "zeo.release-manifest/v1";
 export const product = "opendynamics";
@@ -38,11 +39,16 @@ function matching(value: unknown, pattern: RegExp, what: string): string {
   if (typeof value !== "string" || !pattern.test(value)) throw new Error(`${what} is not valid`);
   return value;
 }
+// A member named twice is refused: readers disagree on which one counts.
 const json = (text: string, what: string): unknown => {
-  try { return JSON.parse(text); } catch { throw new Error(`${what} is not JSON`); }
+  try { return parseStrictJson(text, { maxBytes: 65_536, maxDepth: 8 }); } catch { throw new Error(`${what} is not JSON`); }
 };
 function release(o: Record<string, unknown>): Release {
-  return { version: matching(o["version"], VERSION, "version"), commit: matching(o["commit"], COMMIT, "commit"), released_at: matching(o["released_at"], TIME, "released_at") };
+  const released_at = matching(o["released_at"], TIME, "released_at");
+  // The pattern alone takes 30 February, which Date would read as 2 March.
+  const at = new Date(released_at);
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 19) !== released_at.slice(0, 19)) throw new Error("released_at is not valid");
+  return { version: matching(o["version"], VERSION, "version"), commit: matching(o["commit"], COMMIT, "commit"), released_at };
 }
 
 export const parseRelease = (text: string): Release => release(members(json(text, releaseFile), ["version", "commit", "released_at"], releaseFile));
