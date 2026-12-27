@@ -7,6 +7,7 @@ import { parseStrictJson } from "../../../packages/ledger/src/strict-json.ts";
 import { Books, UserError, type ReviewInput } from "./books.ts";
 import { localConfirm, type ApprovalGate } from "./approval.ts";
 import { propose } from "./proposal.ts";
+import type { Passkeys } from "./passkey.ts";
 import type { ExtractionRunner } from "../../../packages/extractor/src/index.ts";
 import { matchRoute } from "../../web/public/shell/routes.js";
 
@@ -15,7 +16,7 @@ const WEB = fileURLToPath(new URL("../../web/public/", import.meta.url));
 const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", woff2: "font/woff2" };
 const STATIC = new Map([
   "app.js", "app.css", "zeo-tokens.css", "zeo-components.css", "fonts.css",
-  "shell/dom.js", "shell/router.js", "shell/routes.js", "shell/search.js", "shell/shell.js",
+  "shell/dom.js", "shell/router.js", "shell/routes.js", "shell/search.js", "shell/shell.js", "shell/signin.js",
   "pages/inbox/page.js", "pages/bank/page.js", "pages/reports/page.js",
   ...["instrumentsans", "spacegrotesk", "splinesansmono"].flatMap((f) => [`fonts/${f}-latin.woff2`, `fonts/${f}-latin-ext.woff2`]),
 ].map((f) => [`/${f}`, f]));
@@ -85,7 +86,7 @@ function send(res: ServerResponse, status: number, type: string, data: string | 
 // Both listeners answer it, with the same words.
 const health = () => ({ status: "ok", version: `v${version}`, commit: build, released_at: releasedAt });
 
-export function createPreview(books: Books, appPort: () => number): Server {
+export function createPreview(books: Books, appPort: () => number, passkeys?: Passkeys): Server {
   return createServer((req, res) => {
     const csp = `default-src 'self'; frame-ancestors ${loopback(appPort())}; base-uri 'none'; form-action 'none'`;
     const fail = (status: number, error: string) => send(res, status, "application/json", JSON.stringify({ error }), csp);
@@ -95,6 +96,7 @@ export function createPreview(books: Books, appPort: () => number): Server {
       if (req.method === "GET" && path === "/health") return send(res, 200, "application/json", JSON.stringify(health()), csp);
       const m = /^\/documents\/([0-9a-f-]{36})$/.exec(path);
       if (req.method !== "GET" || !m) return fail(404, "not found");
+      if (passkeys && !passkeys.signedIn(req, appPort())) return fail(401, "sign in first");
       const c = books.content(m[1]!);
       return send(res, 200, c.mediaType, c.bytes, csp);
     } catch (e) {
@@ -105,8 +107,11 @@ export function createPreview(books: Books, appPort: () => number): Server {
   });
 }
 
-/** Local single-user server. No authentication: bind to loopback only. */
-export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm, runner?: ExtractionRunner): Server {
+/**
+ * Local single-user server: bind to loopback only. With `passkeys` (as `main.ts` always starts it) everything
+ * that reads or changes the books needs a signed-in session.
+ */
+export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm, runner?: ExtractionRunner, passkeys?: Passkeys): Server {
   return createServer(async (req, res) => {
     const reply = (status: number, v: unknown) => send(res, status, "application/json", JSON.stringify(v));
     try {
@@ -114,12 +119,19 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
       if (!hostAllowed(req)) throw new UserError("unexpected host", 403);
       const url = new URL(req.url ?? "/", "http://localhost");
       const path = url.pathname;
+      const appPort = req.socket.localPort!;
+      const signedIn = !passkeys || passkeys.signedIn(req, appPort);
       const range = () => [url.searchParams.get("from") ?? "", url.searchParams.get("to") ?? ""] as const;
       if (req.method === "GET") {
         const file = STATIC.get(path);
         // Page addresses get the app; an unknown page gets it too, as a styled 404. Assets and the API never do.
         const known = matchRoute(path) !== null;
         const page = !file && (known || (!path.startsWith("/api/") && !/\.[^/]*$/.test(path) && (req.headers.accept ?? "").includes("text/html")));
+        // A passkey belongs to a name, not an address: the pages are only ever used at localhost.
+        if (page && passkeys && req.headers.host === `127.0.0.1:${appPort}`) {
+          res.writeHead(302, { location: `http://localhost:${appPort}${url.pathname}${url.search}` });
+          return void res.end();
+        }
         if (file || page) {
           const name = file ?? "index.html";
           const from = loopback(previewPort());
@@ -127,6 +139,8 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
             `default-src 'self'; img-src 'self' ${from}; frame-src ${from}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
         }
         if (path === "/health") return reply(200, health());
+        if (path === "/api/auth") return reply(200, { enrolled: !passkeys || passkeys.enrolled, signedIn });
+        if (!signedIn) throw new UserError("sign in first", 401);
         if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, user: userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
@@ -154,6 +168,27 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         const origin = req.headers.origin;
         if (req.headers["x-opendynamics"] !== "1" || (origin !== undefined && origin !== `http://${req.headers.host}`))
           throw new UserError("cross-site request refused", 403);
+        if (passkeys && path.startsWith("/api/auth/")) {
+          const at = `http://localhost:${appPort}`;
+          const strings = async (keys: readonly string[]) => {
+            const o = await json(req, keys);
+            if (!keys.every((k) => typeof o[k] === "string")) throw new UserError(`${keys.join(", ")} must be strings`);
+            return o as Record<string, string>;
+          };
+          const signIn = (session: string) => { res.setHeader("set-cookie", passkeys.cookie(appPort, session)); return reply(200, {}); };
+          const response = ["id", "clientDataJSON", "authenticatorData"] as const;
+          if (path === "/api/auth/enroll-options") return reply(200, passkeys.enrollOptions((await strings(["code"]))["code"]!));
+          if (path === "/api/auth/enroll") {
+            const o = await strings(["code", "publicKey", ...response]);
+            return signIn(passkeys.enroll(o["code"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }));
+          }
+          if (path === "/api/auth/sign-in-options") { await strings([]); return reply(200, passkeys.signInOptions()); }
+          if (path === "/api/auth/sign-in") {
+            const o = await strings(["signature", ...response]);
+            return signIn(passkeys.signIn(at, o as { id: string; clientDataJSON: string; authenticatorData: string; signature: string }));
+          }
+        }
+        if (!signedIn) throw new UserError("sign in first", 401);
         if (path === "/api/documents") return reply(201, books.addDocument(await body(req, 8 * 1024 * 1024)));
         if (path === "/api/bank/import") return reply(201, books.importRevolut(await body(req, 5 * 1024 * 1024)));
         if (path === "/api/opening-balances") {

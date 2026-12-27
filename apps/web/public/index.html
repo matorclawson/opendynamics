@@ -36,6 +36,11 @@
 <main>
 <p id="msg" role="status"></p>
 <div id="load-error" class="card zeo-card alert" role="alert" hidden><p>Your books could not be loaded, so nothing is shown. This does not mean they are empty.</p><button type="button" id="retry" class="zeo-btn">Try again</button></div>
+<div id="signin" class="card zeo-card" hidden><h1 id="signin-title">Sign in</h1>
+  <p id="signin-hint" class="hint"></p>
+  <form id="signin-form"><label id="signin-code">Setup code<input name="code" autocomplete="off" spellcheck="false"></label>
+  <div class="actions"><button id="signin-go" class="zeo-btn primary">Use passkey</button></div></form>
+</div>
 <div id="books" hidden>
   <section id="page-inbox" class="page" hidden>
     <nav class="card zeo-card" aria-label="Inbox"><div class="card-head"><h2>Inbox</h2><div class="seg"><button type="button" id="show-todo" aria-pressed="true" class="zeo-btn">To do</button><button type="button" id="show-all" aria-pressed="false" class="zeo-btn">All</button></div></div><ul id="inbox"></ul><button type="button" id="inbox-more" class="wide" hidden>Show more</button><p id="inbox-empty" class="hint">No documents yet. Add a PDF or an image of an invoice to start.</p></nav>

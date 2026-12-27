@@ -154,3 +154,6 @@ dialog::backdrop { background: var(--zeo-scrim); }
   #page-expenses th, #page-expenses td, #page-tb th, #page-tb td { padding: .35rem .25rem; }
   #legs-box th, #legs-box td { padding: .3rem .25rem; font-size: .75rem; }
 }
+
+/* The sign-in card stands alone in the page. */
+#signin { max-width: 28rem; margin: 10vh auto 0; }

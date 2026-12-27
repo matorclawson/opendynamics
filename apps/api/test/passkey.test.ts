@@ -1,0 +1,167 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { Books } from "../src/books.ts";
+import { Passkeys } from "../src/passkey.ts";
+import { createApp, createPreview } from "../src/server.ts";
+
+const sha256 = (v: string | Buffer) => createHash("sha256").update(v).digest();
+const b64 = (v: string | Buffer) => Buffer.from(v).toString("base64url");
+
+/** A software authenticator: the bytes a browser would hand over. `over` bends one of them. */
+function authenticator(type: "ec" | "rsa" = "ec") {
+  const keys = type === "ec" ? generateKeyPairSync("ec", { namedCurve: "prime256v1" }) : generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const id = randomBytes(16);
+  type Over = { origin?: string; type?: string; rp?: string; flags?: number; counter?: number; challenge?: string };
+  const client = (kind: string, challenge: string, origin: string, o: Over) =>
+    Buffer.from(JSON.stringify({ type: o.type ?? kind, challenge: o.challenge ?? challenge, origin: o.origin ?? origin }));
+  const data = (flags: number, o: Over, tail = Buffer.alloc(0)) => {
+    const head = Buffer.alloc(5);
+    head[0] = o.flags ?? flags;
+    head.writeUInt32BE(o.counter ?? 0, 1);
+    return Buffer.concat([sha256(o.rp ?? "localhost"), head, tail]);
+  };
+  return {
+    id: b64(id),
+    create(challenge: string, origin: string, o: Over = {}) {
+      const length = Buffer.alloc(2);
+      length.writeUInt16BE(id.length);
+      return { id: b64(id), publicKey: b64(keys.publicKey.export({ type: "spki", format: "der" })),
+        clientDataJSON: b64(client("webauthn.create", challenge, origin, o)),
+        authenticatorData: b64(data(0x45, o, Buffer.concat([Buffer.alloc(16), length, id]))) };
+    },
+    get(challenge: string, origin: string, o: Over = {}) {
+      const clientData = client("webauthn.get", challenge, origin, o), authData = data(0x05, o);
+      return { id: b64(id), clientDataJSON: b64(clientData), authenticatorData: b64(authData),
+        signature: b64(sign("sha256", Buffer.concat([authData, sha256(clientData)]), keys.privateKey)) };
+    },
+  };
+}
+
+async function start(t: { after(fn: () => void): void }, now?: () => number) {
+  const dir = mkdtempSync(join(tmpdir(), "od-passkey-"));
+  const books = new Books(dir), passkeys = new Passkeys(dir, now);
+  let port = 0;
+  const preview = createPreview(books, () => port, passkeys);
+  await new Promise<void>((ok) => preview.listen(0, "127.0.0.1", ok));
+  const previewPort = (preview.address() as AddressInfo).port;
+  const app = createApp(books, () => previewPort, undefined, undefined, passkeys);
+  await new Promise<void>((ok) => app.listen(0, "127.0.0.1", ok));
+  port = (app.address() as AddressInfo).port;
+  t.after(() => { app.close(); preview.close(); books.close(); rmSync(dir, { recursive: true, force: true }); });
+  type Result = { status: number; json: any; headers: Record<string, any>; cookie: string };
+  const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}, to = port) =>
+    new Promise<Result>((ok, fail) => {
+      const req = request({ host: "127.0.0.1", port: to, method, path, headers: { host: `localhost:${to}`, "x-opendynamics": "1", ...(body === undefined || Buffer.isBuffer(body) ? {} : { "content-type": "application/json" }), ...headers } }, (res) => {
+        let text = "";
+        res.on("data", (c) => (text += c));
+        res.on("end", () => ok({ status: res.statusCode!, headers: res.headers, cookie: String(res.headers["set-cookie"]?.[0] ?? "").split(";")[0]!,
+          json: String(res.headers["content-type"]).startsWith("application/json") ? JSON.parse(text) : text }));
+      }).on("error", fail);
+      req.end(body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body));
+    });
+  return { dir, books, passkeys, call, port, previewPort, origin: `http://localhost:${port}` };
+}
+
+async function enrolled(s: Awaited<ReturnType<typeof start>>, key = authenticator()) {
+  const code = s.passkeys.setupCode;
+  const { challenge } = (await s.call("POST", "/api/auth/enroll-options", { code })).json;
+  const res = await s.call("POST", "/api/auth/enroll", { code, ...key.create(challenge, s.origin) });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  return { key, cookie: res.cookie, header: String(res.headers["set-cookie"]) };
+}
+const signInChallenge = async (s: Awaited<ReturnType<typeof start>>) => (await s.call("POST", "/api/auth/sign-in-options", {})).json.challenge as string;
+
+test("without a session the books are closed: every read, every write and the originals", async (t) => {
+  const s = await start(t);
+  const { id } = s.books.addDocument(Buffer.from("%PDF-1.4\nx"));
+  for (const path of ["/api/config", "/api/accounts", "/api/documents", "/api/bank", "/api/trial-balance", "/api/reports/pack.zip?from=2026-01-01&to=2026-12-31"])
+    assert.equal((await s.call("GET", path)).status, 401, path);
+  assert.equal((await s.call("POST", "/api/documents", Buffer.from("%PDF-1.4\ny"))).status, 401);
+  assert.equal((await s.call("GET", `/documents/${id}`, undefined, {}, s.previewPort)).status, 401);
+  assert.equal(s.books.documents().length, 1);
+  assert.deepEqual((await s.call("GET", "/api/auth")).json, { enrolled: false, signedIn: false });
+  assert.equal((await s.call("GET", "/health")).status, 200);
+  assert.equal((await s.call("GET", "/shell/signin.js")).status, 200);
+});
+
+test("a page asked for by address is sent to localhost, where the passkey lives", async (t) => {
+  const s = await start(t);
+  const res = await s.call("GET", "/bank?row=x", undefined, { host: `127.0.0.1:${s.port}`, accept: "text/html" });
+  assert.equal(res.status, 302);
+  assert.equal(res.headers["location"], `http://localhost:${s.port}/bank?row=x`);
+});
+
+test("enrolling needs the terminal's code, once, and signs the owner in", async (t) => {
+  const s = await start(t);
+  assert.equal((await s.call("POST", "/api/auth/enroll-options", { code: "guess" })).status, 403);
+  assert.equal(s.passkeys.enrolled, false);
+  const { cookie, header } = await enrolled(s);
+  assert.match(header, /HttpOnly; SameSite=Strict/);
+  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie })).status, 200);
+  const { id } = s.books.addDocument(Buffer.from("%PDF-1.4\nx"));
+  assert.equal((await s.call("GET", `/documents/${id}`, undefined, { cookie }, s.previewPort)).status, 200);
+  assert.equal(statSync(join(s.dir, "passkeys.json")).mode & 0o777, 0o600);
+  // The code is spent: nobody can add a second passkey with it.
+  assert.equal((await s.call("POST", "/api/auth/enroll-options", { code: s.passkeys.setupCode })).status, 403);
+});
+
+test("ten wrong codes stop enrollment until a restart", async (t) => {
+  const s = await start(t);
+  for (let i = 0; i < 10; i++) await s.call("POST", "/api/auth/enroll-options", { code: "guess" });
+  assert.equal((await s.call("POST", "/api/auth/enroll-options", { code: s.passkeys.setupCode })).status, 403);
+});
+
+test("signing in takes the enrolled key, on this site, with the user verified", async (t) => {
+  for (const type of ["ec", "rsa"] as const) {
+    const s = await start(t);
+    const { key } = await enrolled(s, authenticator(type));
+    const good = await s.call("POST", "/api/auth/sign-in", key.get(await signInChallenge(s), s.origin));
+    assert.equal(good.status, 200, type);
+    assert.equal((await s.call("GET", "/api/documents", undefined, { cookie: good.cookie })).status, 200);
+    const bad = {
+      "another site": { origin: `http://localhost:${s.previewPort}` },
+      "another relying party": { rp: "example.com" },
+      "no user verification": { flags: 0x01 },
+      "an enrollment response": { type: "webauthn.create" },
+      "a challenge never issued": { challenge: "made-up" },
+    };
+    for (const [name, over] of Object.entries(bad))
+      assert.equal((await s.call("POST", "/api/auth/sign-in", key.get(await signInChallenge(s), s.origin, over))).status, 403, name);
+    const stranger = authenticator(type).get(await signInChallenge(s), s.origin);
+    assert.equal((await s.call("POST", "/api/auth/sign-in", { ...stranger, id: key.id })).status, 403, "another key");
+  }
+});
+
+test("a response cannot be replayed, and a used counter must move forward", async (t) => {
+  const s = await start(t);
+  const { key } = await enrolled(s);
+  const once = key.get(await signInChallenge(s), s.origin, { counter: 5 });
+  assert.equal((await s.call("POST", "/api/auth/sign-in", once)).status, 200);
+  assert.equal((await s.call("POST", "/api/auth/sign-in", once)).status, 403);
+  assert.equal((await s.call("POST", "/api/auth/sign-in", key.get(await signInChallenge(s), s.origin, { counter: 5 }))).status, 403);
+  assert.equal((await s.call("POST", "/api/auth/sign-in", key.get(await signInChallenge(s), s.origin, { counter: 6 }))).status, 200);
+});
+
+test("sessions and challenges run out", async (t) => {
+  let clock = 0;
+  const s = await start(t, () => clock);
+  const { key, cookie } = await enrolled(s);
+  clock = 13 * 60 * 60_000;
+  assert.equal((await s.call("GET", "/api/documents", undefined, { cookie })).status, 401);
+  const late = await signInChallenge(s);
+  clock += 6 * 60_000;
+  assert.equal((await s.call("POST", "/api/auth/sign-in", key.get(late, s.origin))).status, 403);
+});
+
+test("a damaged passkey file stops the start; it never reads as nobody enrolled", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "od-passkey-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "passkeys.json"), "{}");
+  assert.throws(() => new Passkeys(dir), /not a passkey file/);
+});

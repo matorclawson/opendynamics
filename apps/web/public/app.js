@@ -3,6 +3,7 @@ import { $, api, say } from "./shell/dom.js";
 import { matchRoute, REDIRECTS } from "./shell/routes.js";
 import { createRouter } from "./shell/router.js";
 import { createShell } from "./shell/shell.js";
+import { signIn } from "./shell/signin.js";
 import { createInbox, label } from "./pages/inbox/page.js";
 import { createBank } from "./pages/bank/page.js";
 import { createReports } from "./pages/reports/page.js";
@@ -110,4 +111,5 @@ async function load() {
 }
 $("retry").onclick = guard(load);
 router.start();
+await signIn(guard);
 await load();

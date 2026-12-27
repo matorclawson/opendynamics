@@ -4,6 +4,8 @@ export const $ = (id) => document.getElementById(id);
 export async function api(path, options = {}) {
   const res = await fetch(path, { ...options, headers: { "x-opendynamics": "1", ...options.headers } });
   const data = await res.json();
+  // The session ended (the server restarted, or it ran out): start again at the sign-in card.
+  if (res.status === 401) location.reload();
   if (!res.ok) throw new Error(data.error);
   return data;
 }
