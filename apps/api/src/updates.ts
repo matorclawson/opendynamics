@@ -8,6 +8,8 @@ import { manifestName, parseManifest, signedBy, type Release } from "./release.t
 
 const repository = "rodriveracom/opendynamics";
 const LIMIT = 1_000_000;
+// GitHub lists releases by when they were made, not by version, so every page is read.
+const PER_PAGE = 30, PAGES = 20;
 const DOWNLOADS = `https://github.com/${repository}/releases/download/`;
 
 export type Check =
@@ -68,7 +70,14 @@ export async function checkForUpdate(key: KeyObject | null, running: string, get
     }
     return Buffer.concat(chunks);
   };
-  const listed = JSON.parse((await read(`https://api.github.com/repos/${repository}/releases?per_page=30`)).toString("utf8")) as Listed[];
+  const listed: Listed[] = [];
+  for (let page = 1; ; page++) {
+    // Better no answer than "up to date" from part of the list.
+    if (page > PAGES) throw new Error("there are too many releases to read them all");
+    const some = JSON.parse((await read(`https://api.github.com/repos/${repository}/releases?per_page=${PER_PAGE}&page=${page}`)).toString("utf8")) as Listed[];
+    listed.push(...some);
+    if (some.length < PER_PAGE) break;
+  }
   const [newest] = listed
     .filter((r) => !r.draft && r.tag_name.startsWith("v") && parse(r.tag_name.slice(1)))
     .sort((a, b) => compare(b.tag_name.slice(1), a.tag_name.slice(1)));

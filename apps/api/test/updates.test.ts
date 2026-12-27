@@ -23,7 +23,9 @@ function github(releases: { tag: string; version?: string; key?: typeof privateK
   const asked: string[] = [];
   const get = (async (u: string) => {
     asked.push(u);
-    const body = u.startsWith("https://api.github.com/") ? JSON.stringify(list) : files.get(u);
+    const api = u.startsWith("https://api.github.com/") ? new URL(u).searchParams : null;
+    const size = Number(api?.get("per_page")), from = (Number(api?.get("page")) - 1) * size;
+    const body = api ? JSON.stringify(list.slice(from, from + size)) : files.get(u);
     return new Response(body ?? "", { status: body === undefined ? 404 : 200 });
   }) as unknown as typeof fetch;
   return { get, asked };
@@ -75,4 +77,12 @@ test("an answer past the limit is cancelled while it arrives", async () => {
   await assert.rejects(checkForUpdate(publicKey, "0.1.0", (async () => new Response(endless)) as unknown as typeof fetch), /too large/);
   assert.equal(cancelled, true);
   assert.ok(pulled < 20, `${pulled} chunks were read`);
+});
+
+test("a higher version behind many later releases is still found", async () => {
+  const later = Array.from({ length: 65 }, (_, i) => ({ tag: `v0.1.${i}`, bare: true }));
+  const result = await checkForUpdate(publicKey, "0.1.64", github([...later, { tag: "v0.2.0" }]).get);
+  assert.equal(result.state === "newer" && result.latest.version, "0.2.0");
+  const endless = Array.from({ length: 600 }, (_, i) => ({ tag: `v0.1.${i}`, bare: true }));
+  await assert.rejects(checkForUpdate(publicKey, "0.1.0", github(endless).get), /too many releases/);
 });
