@@ -112,7 +112,10 @@
     <div id="security" class="card zeo-card" hidden><div class="card-head"><h2>Passkeys</h2><button type="button" id="sign-out" class="zeo-btn">Sign out</button></div>
       <p class="hint">Any of these signs you in. Adding or removing one asks for a passkey again.</p>
       <ul id="passkeys"></ul>
-      <button type="button" id="passkey-add" class="zeo-btn">Add a passkey</button></div>
+      <p id="passkey-note" class="hint"></p>
+      <button type="button" id="passkey-retry" class="zeo-btn" hidden>Try again</button>
+      <form id="passkey-new"><label>Name for a new passkey<input name="name" required maxlength="40" placeholder="Phone, security key…" autocomplete="off"></label>
+      <div class="actions"><button class="zeo-btn">Add a passkey</button></div></form></div>
   </section>
 </div>
 <section id="page-notfound" class="page" hidden><div class="card zeo-card"><h1>Page not found</h1><p>There is nothing at this address.</p><a class="zeo-btn" href="/inbox" data-link>Go to Inbox</a></div></section>

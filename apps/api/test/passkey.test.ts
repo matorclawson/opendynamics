@@ -174,10 +174,12 @@ test("another passkey takes a fresh signature; removing one ends its sessions; t
   const second = authenticator();
   assert.equal((await post("/api/auth/add-options", {})).status, 400, "a session alone");
   assert.equal((await post("/api/auth/add-options", await proof(second))).status, 403, "a stranger's signature");
-  assert.equal((await post("/api/auth/add", second.create(await signInChallenge(s), s.origin))).status, 403, "a sign-in challenge");
+  assert.equal((await post("/api/auth/add", { ...second.create(await signInChallenge(s), s.origin), name: "x" })).status, 403, "a sign-in challenge");
   const { challenge } = (await post("/api/auth/add-options", await proof())).json;
-  assert.equal((await post("/api/auth/add", second.create(challenge, s.origin))).status, 201);
-  assert.equal((await s.call("GET", "/api/auth/passkeys", undefined, as(token))).json.length, 2);
+  assert.equal((await post("/api/auth/add", { ...second.create(challenge, s.origin), name: " Phone " })).status, 201);
+  assert.deepEqual((await s.call("GET", "/api/auth/passkeys", undefined, as(token))).json.map((p: any) => [p.name, p.current]), [["First passkey", true], ["Phone", false]]);
+  const blank = (await post("/api/auth/add-options", await proof())).json.challenge;
+  assert.equal((await post("/api/auth/add", { ...authenticator().create(blank, s.origin), name: "  " })).status, 400, "no name");
   const other = (await s.call("POST", "/api/auth/sign-in", await proof(second))).token;
   assert.equal((await post("/api/auth/remove", { remove: second.id, ...await proof() })).status, 200);
   assert.equal((await s.call("GET", "/api/documents", undefined, as(other))).status, 401);

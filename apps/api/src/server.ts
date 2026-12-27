@@ -141,7 +141,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/health") return reply(200, health());
         if (path === "/api/auth") return reply(200, { enrolled: !passkeys || passkeys.enrolled, signedIn });
         if (!signedIn) throw new UserError("sign in first", 401);
-        if (passkeys && path === "/api/auth/passkeys") return reply(200, passkeys.list());
+        if (passkeys && path === "/api/auth/passkeys") return reply(200, passkeys.list(req));
         if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, user: userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
@@ -203,8 +203,9 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           if (path === "/api/auth/sign-out") { await strings([]); passkeys.signOut(req); return reply(200, {}); }
           if (path === "/api/auth/add-options") return reply(200, passkeys.addOptions(at, await strings(proof) as Proof));
           if (path === "/api/auth/add") {
-            const o = await strings(["id", "clientDataJSON", "authenticatorData", "publicKey"]);
-            passkeys.add(at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string });
+            const o = await strings(["id", "clientDataJSON", "authenticatorData", "publicKey", "name"]);
+            const { name, ...made } = o;
+            passkeys.add(at, made as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }, name!);
             return reply(201, {});
           }
           if (path === "/api/auth/remove") {

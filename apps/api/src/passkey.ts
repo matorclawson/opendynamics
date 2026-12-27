@@ -16,7 +16,7 @@ const CODE_TRIES = 10;
 // Authenticator data flags.
 const PRESENT = 0x01, VERIFIED = 0x04, ATTESTED = 0x40;
 
-type Credential = { id: string; publicKey: string; counter: number; added: string };
+type Credential = { id: string; publicKey: string; counter: number; added: string; name: string };
 type Store = { userId: string; credentials: Credential[] };
 type Ceremony = "webauthn.create" | "webauthn.get";
 // A challenge to create is issued either against the setup code or against a signature just made.
@@ -118,18 +118,18 @@ export class Passkeys {
     return { clientData, data, flags, counter: data.readUInt32BE(33) };
   }
 
-  private created(purpose: "first" | "another", origin: string, response: Response & { publicKey: string }): Credential {
+  private created(purpose: "first" | "another", origin: string, response: Response & { publicKey: string }, name: string): Credential {
     const { data, flags, counter } = this.ceremony(purpose, origin, response);
     // Attested data: 16 bytes of authenticator model, then the credential id with its length.
     const id = flags & ATTESTED && data.length >= 55 ? data.subarray(55, 55 + data.readUInt16BE(53)) : Buffer.alloc(0);
     if (!id.length || id.toString("base64url") !== response.id) refuse("the passkey response names another passkey");
     publicKey(response.publicKey);
-    return { id: response.id, publicKey: response.publicKey, counter, added: new Date(this.now()).toISOString() };
+    return { id: response.id, publicKey: response.publicKey, counter, added: new Date(this.now()).toISOString(), name };
   }
 
   enroll(code: string, origin: string, response: Response & { publicKey: string }): string {
     this.checkCode(code);
-    const credential = this.created("first", origin, response);
+    const credential = this.created("first", origin, response, "First passkey");
     this.write({ userId: this.read().userId, credentials: [credential] });
     return this.session(credential.id);
   }
@@ -152,8 +152,10 @@ export class Passkeys {
     return this.session(this.assert(origin, response));
   }
 
-  list(): { id: string; added: string }[] {
-    return this.read().credentials.map(({ id, added }) => ({ id, added }));
+  /** `current` marks the passkey the asking session was opened with. */
+  list(req: IncomingMessage): { id: string; name: string; added: string; current: boolean }[] {
+    const own = this.live(this.token(req))?.credential;
+    return this.read().credentials.map(({ id, name, added }) => ({ id, name, added, current: id === own }));
   }
 
   // Changing who can sign in takes a fresh signature: a session alone is not enough to leave a key behind.
@@ -163,8 +165,10 @@ export class Passkeys {
     return { challenge: this.challenge("another"), rpId: RP_ID, userId: store.userId, credentials: store.credentials.map((c) => c.id) };
   }
 
-  add(origin: string, response: Response & { publicKey: string }): void {
-    const credential = this.created("another", origin, response);
+  add(origin: string, response: Response & { publicKey: string }, name: string): void {
+    const called = name.trim();
+    if (!called || called.length > 40) throw new UserError("name the passkey in 1 to 40 characters");
+    const credential = this.created("another", origin, response, called);
     const store = this.read();
     if (store.credentials.some((c) => c.id === credential.id)) refuse("that passkey is already enrolled");
     this.write({ userId: store.userId, credentials: [...store.credentials, credential] });

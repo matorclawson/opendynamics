@@ -26,7 +26,7 @@ export async function download(path, name) {
 export async function api(path, options = {}) {
   const res = await send(path, options);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error);
+  if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status });
   return data;
 }
 export const postJson = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

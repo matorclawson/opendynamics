@@ -33,7 +33,7 @@ export async function prove() {
 
 const enroll = async (code) => keepSession((await postJson("/api/auth/enroll", { ...await create(await postJson("/api/auth/enroll-options", { code })), code })).token);
 const use = async () => keepSession((await postJson("/api/auth/sign-in", await prove())).token);
-export const addPasskey = async () => postJson("/api/auth/add", await create(await postJson("/api/auth/add-options", await prove())));
+export const addPasskey = async (name) => postJson("/api/auth/add", { ...await create(await postJson("/api/auth/add-options", await prove())), name });
 
 // The browser's own words for a cancelled or timed-out prompt are a paragraph of specification.
 export const plain = (e) => (e.name === "NotAllowedError" ? new Error("The passkey prompt was closed. Try again.") : e);
