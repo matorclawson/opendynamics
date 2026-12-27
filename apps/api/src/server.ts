@@ -181,8 +181,8 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           const response = ["id", "clientDataJSON", "authenticatorData"] as const;
           if (path === "/api/auth/enroll-options") return reply(200, passkeys.enrollOptions((await strings(["code"]))["code"]!));
           if (path === "/api/auth/enroll") {
-            const o = await strings(["code", "publicKey", ...response]);
-            return signIn(passkeys.enroll(o["code"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }));
+            const o = await strings(["code", "publicKey", "name", ...response]);
+            return signIn(passkeys.enroll(o["code"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }, o["name"]!));
           }
           if (path === "/api/auth/sign-in-options") { await strings([]); return reply(200, passkeys.signInOptions()); }
           if (path === "/api/auth/sign-in") {

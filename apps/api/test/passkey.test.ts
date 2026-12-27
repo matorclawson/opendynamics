@@ -69,10 +69,10 @@ async function start(t: { after(fn: () => void): void }, now?: () => number) {
   return { dir, books, passkeys, call, port, previewPort, origin: `http://localhost:${port}` };
 }
 
-async function enrolled(s: Awaited<ReturnType<typeof start>>, key = authenticator()) {
+async function enrolled(s: Awaited<ReturnType<typeof start>>, key = authenticator(), name = "") {
   const code = s.passkeys.setupCode;
   const { challenge } = (await s.call("POST", "/api/auth/enroll-options", { code })).json;
-  const res = await s.call("POST", "/api/auth/enroll", { code, ...key.create(challenge, s.origin) });
+  const res = await s.call("POST", "/api/auth/enroll", { code, name, ...key.create(challenge, s.origin) });
   assert.equal(res.status, 200, JSON.stringify(res.json));
   assert.equal(res.headers["set-cookie"], undefined);
   return { key, token: res.token };
@@ -215,4 +215,10 @@ test("an original opens with a key for that one document, and only while its ses
   assert.equal((await s.call("GET", `/api/documents?view=${view}`)).status, 401);
   await s.call("POST", "/api/auth/sign-out", {}, as(token));
   assert.equal((await open(`/documents/${id}`, view)).status, 401);
+});
+
+test("the first passkey takes the name given at setup", async (t) => {
+  const s = await start(t);
+  const { token } = await enrolled(s, authenticator(), " This Mac ");
+  assert.equal((await s.call("GET", "/api/auth/passkeys", undefined, as(token))).json[0].name, "This Mac");
 });

@@ -31,7 +31,7 @@ export async function prove() {
   return { ...answer(got), authenticatorData: encode(got.response.authenticatorData), signature: encode(got.response.signature) };
 }
 
-const enroll = async (code) => keepSession((await postJson("/api/auth/enroll", { ...await create(await postJson("/api/auth/enroll-options", { code })), code })).token);
+const enroll = async (code, name) => keepSession((await postJson("/api/auth/enroll", { ...await create(await postJson("/api/auth/enroll-options", { code })), code, name })).token);
 const use = async () => keepSession((await postJson("/api/auth/sign-in", await prove())).token);
 export const addPasskey = async (name) => postJson("/api/auth/add", { ...await create(await postJson("/api/auth/add-options", await prove())), name });
 
@@ -48,14 +48,14 @@ export async function signIn(guard) {
   $("signin-hint").textContent = first
     ? "Enter the setup code shown in the terminal that started OpenDynamics, then create a passkey."
     : "Your books are protected by a passkey.";
-  $("signin-code").hidden = !first;
+  $("signin-code").hidden = $("signin-name").hidden = !first;
   $("signin-go").textContent = first ? "Create passkey" : "Use passkey";
   $("file").disabled = true;
   $("search").disabled = true;
   $("signin").hidden = false;
   await new Promise((done) => {
     $("signin-form").onsubmit = guard(async () => {
-      try { await (first ? enroll($("signin-form").elements.code.value.trim()) : use()); } catch (e) { throw plain(e); }
+      try { await (first ? enroll($("signin-form").elements.code.value.trim(), $("signin-form").elements.name.value) : use()); } catch (e) { throw plain(e); }
       say("");
       $("signin").hidden = true;
       $("search").disabled = false;

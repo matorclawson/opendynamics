@@ -37,6 +37,11 @@ function publicKey(spki: string): KeyObject {
   return key;
 }
 
+const named = (name: string): string => {
+  if (!name || name.length > 40) throw new UserError("name the passkey in 1 to 40 characters");
+  return name;
+};
+
 export class Passkeys {
   /** Printed by the server while no passkey is enrolled. */
   readonly setupCode = random(9);
@@ -127,9 +132,9 @@ export class Passkeys {
     return { id: response.id, publicKey: response.publicKey, counter, added: new Date(this.now()).toISOString(), name };
   }
 
-  enroll(code: string, origin: string, response: Response & { publicKey: string }): string {
+  enroll(code: string, origin: string, response: Response & { publicKey: string }, name: string): string {
     this.checkCode(code);
-    const credential = this.created("first", origin, response, "First passkey");
+    const credential = this.created("first", origin, response, named(name.trim() || "First passkey"));
     this.write({ userId: this.read().userId, credentials: [credential] });
     return this.session(credential.id);
   }
@@ -166,9 +171,7 @@ export class Passkeys {
   }
 
   add(origin: string, response: Response & { publicKey: string }, name: string): void {
-    const called = name.trim();
-    if (!called || called.length > 40) throw new UserError("name the passkey in 1 to 40 characters");
-    const credential = this.created("another", origin, response, called);
+    const credential = this.created("another", origin, response, named(name.trim()));
     const store = this.read();
     if (store.credentials.some((c) => c.id === credential.id)) refuse("that passkey is already enrolled");
     this.write({ userId: store.userId, credentials: [...store.credentials, credential] });
