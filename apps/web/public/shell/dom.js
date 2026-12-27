@@ -16,16 +16,18 @@ async function send(path, options = {}) {
   if (res.status === 401) { keepSession(""); location.reload(); }
   return res;
 }
+// What stands between the page and the server may answer in its own words; a parser's complaint about them says nothing.
+const read = (res) => res.json().catch(() => { throw Object.assign(new Error(`The server could not be understood (status ${res.status}).`), { status: res.status }); });
 export async function download(path, name) {
   const res = await send(path);
-  if (!res.ok) throw new Error((await res.json()).error);
+  if (!res.ok) throw new Error((await read(res)).error);
   const href = URL.createObjectURL(await res.blob());
   Object.assign(document.createElement("a"), { href, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }
 export async function api(path, options = {}) {
   const res = await send(path, options);
-  const data = await res.json();
+  const data = await read(res);
   if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status });
   return data;
 }

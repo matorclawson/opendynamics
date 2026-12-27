@@ -846,6 +846,16 @@ test("a slow update check holds its own button and nothing else", () => withUi(a
   globalThis.fetch = real;
 }));
 
+test("an answer that is not the server's JSON is reported by its status, not by the parser", () => withUi(async ({ $, click }) => {
+  const real = globalThis.fetch;
+  globalThis.fetch = ((path: string, options?: RequestInit) => path === "/activity" ? Promise.resolve(new Response("<h1>Bad Gateway</h1>", { status: 502 })) : real(path, options)) as typeof fetch;
+  click("/bank");
+  click("/activity");
+  for (let i = 0; i < 50; i++) await new Promise((ok) => setTimeout(ok, 5));
+  assert.equal($("activity-error").textContent, "What is waiting could not be loaded: The server could not be understood (status 502).");
+  globalThis.fetch = real;
+}));
+
 test("a link to one item is followed even when the list does not carry it", () => withUi(async ({ $, books, nav, upload, type, click }) => {
   await upload("a");
   type(invoice);

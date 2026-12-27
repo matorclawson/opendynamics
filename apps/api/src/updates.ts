@@ -72,9 +72,9 @@ export async function checkForUpdate(key: KeyObject | null, running: string, get
   };
   const listed: Listed[] = [];
   for (let page = 1; ; page++) {
-    // Better no answer than "up to date" from part of the list.
-    if (page > PAGES) throw new Error("there are too many releases to read them all");
     const some = JSON.parse((await read(`https://api.github.com/repos/${repository}/releases?per_page=${PER_PAGE}&page=${page}`)).toString("utf8")) as Listed[];
+    // Better no answer than "up to date" from part of the list. The page past the limit shows whether it was all of it.
+    if (page > PAGES && some.length) throw new Error("there are too many releases to read them all");
     listed.push(...some);
     if (some.length < PER_PAGE) break;
   }
