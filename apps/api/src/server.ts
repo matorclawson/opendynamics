@@ -133,6 +133,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/accounts") return reply(200, books.accounts());
         if (path === "/api/documents") return reply(200, books.documents());
         if (path === "/api/trial-balance") return reply(200, books.trialBalance());
+        if (path === "/api/bank/payable") return reply(200, books.payable());
         if (path === "/api/bank") return reply(200, books.bankTransactions());
         if (path === "/api/opening-balances") return reply(200, books.openingBalances());
         if (path === "/api/advances") return reply(200, books.advances());
@@ -167,6 +168,14 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           const { entryId } = await json(req, ["entryId"]);
           if (typeof entryId !== "string") throw new UserError("entryId must be a string");
           return reply(201, books.reverseOpeningBalances(entryId));
+        }
+        if (path === "/api/bank/categories") {
+          const { rows } = await json(req, ["rows"]);
+          type Row = { id: string; currency: string; revision: bigint; account: string };
+          const ok = (r: any): r is Row => typeof r?.id === "string" && typeof r.currency === "string" && typeof r.account === "string" && typeof r.revision === "bigint";
+          if (!Array.isArray(rows) || !rows.every(ok)) throw new UserError("rows must each name id, currency, revision and account");
+          books.categorizeAll(rows);
+          return reply(201, {});
         }
         if (path === "/api/bank/category") {
           const o = await json(req, ["id", "currency", "revision", "account"]);

@@ -8,7 +8,10 @@ export async function api(path, options = {}) {
   return data;
 }
 export const postJson = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-export const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: cls ?? "" });
+// Every button is a ZEO switch.
+export const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: tag === "button" ? `zeo-btn ${cls ?? ""}`.trim() : cls ?? "" });
+// Thousands separators for reading; amounts sent to the server stay plain.
+export const grouped = (amount) => amount.replace(/\d+(?=\.\d\d$)/, (n) => n.replace(/\B(?=(\d{3})+$)/g, ","));
 export const say = (text) => { $("msg").textContent = text; };
 export const row = (...cells) => { const tr = document.createElement("tr"); tr.append(...cells); return tr; };
 // Choices that would read the same get the bank row id, so each can be told apart.
@@ -16,3 +19,12 @@ export const distinct = (items, text, id) => {
   const all = items.map(text);
   return items.map((x, i) => (all.indexOf(all[i]) === all.lastIndexOf(all[i]) ? all[i] : `${all[i]} · row ${id(x)}`));
 };
+// A long list is drawn a page at a time; the button at its end draws the next one as it comes into view.
+export function paged(button, draw, size = 100) {
+  let shown = size, total = 0;
+  const paint = () => { draw(Math.min(shown, total)); button.hidden = shown >= total; };
+  button.onclick = () => { shown += size; paint(); };
+  if (typeof IntersectionObserver === "function")
+    new IntersectionObserver(([e]) => { if (e.isIntersecting && !button.hidden) button.onclick(); }, { rootMargin: "200px" }).observe(button);
+  return { render(count, atLeast = 0) { total = count; while (shown < atLeast) shown += size; paint(); } };
+}

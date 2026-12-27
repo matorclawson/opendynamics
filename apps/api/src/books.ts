@@ -528,7 +528,7 @@ export class Books {
    * Bank rows that could have paid this invoice: same currency, exact amount, no fee, booked from the
    * invoice date to 60 days after it (advance payments are not supported). Suggestions only; the owner confirms one.
    */
-  paymentCandidates(documentId: string) {
+  paymentCandidates(documentId: string, bank?: ReturnType<Books["latestBank"]>) {
     this.document(documentId);
     const k = this.link(documentId);
     if (!k || k.reversal || this.payment(documentId)) return [];
@@ -541,12 +541,19 @@ export class Books {
     const invoiceUndone = this.lastUndo("m.document_id = ?", documentId);
     const due = v.amount - this.credited(documentId, "payables") - this.applied(documentId);
     const floor = this.paymentFloor(documentId);
-    return this.latestBank()
+    return (bank ?? this.latestBank())
       .filter((t) => t.state === "COMPLETED" && t.fee === 0n && due > 0n && t.amount === -due && t.booked_date! >= floor && t.currency === v.currency &&
         t.booked_date! >= from && t.booked_date! <= to && !this.activeMatchOfRow(t.upstream_id, t.currency) && !this.advanceOfRow(t.upstream_id, t.currency) && t.booked_date! >= this.lastAdvanceUndo(t.upstream_id, t.currency) &&
         t.booked_date! >= invoiceUndone && t.booked_date! >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency))
       .map((t) => ({ id: t.upstream_id, currency: t.currency, revision: Number(t.revision), date: t.booked_date!,
         amount: formatAmount(t.amount), description: t.description, namesVendor: businessKey(t.description).includes(v.vendor_key) }));
+  }
+
+  /** Every bank row that could pay an invoice right now, by the same rules that guard the match itself. */
+  payable(): { bankId: string; currency: string; documentId: string }[] {
+    const bank = this.latestBank();
+    return this.all<{ document_id: string }>("SELECT document_id FROM expense_link WHERE company_id = ?", this.company)
+      .flatMap(({ document_id }) => this.paymentCandidates(document_id, bank).map((c) => ({ bankId: c.id, currency: c.currency, documentId: document_id })));
   }
 
   /** The caller names the bank row revision it saw. */
@@ -656,7 +663,10 @@ export class Books {
   }
 
   bankTransactions() {
-    return this.latestBank().map((t) => {
+    const rows = this.latestBank(), byText = new Map<string, string>();
+    // The category last confirmed for the same bank wording is the suggestion for the next one.
+    for (const t of rows) if (t.category && !byText.has(businessKey(t.description))) byText.set(businessKey(t.description), t.category);
+    return rows.map((t) => {
       const usedAs = this.advanceOfRow(t.upstream_id, t.currency) ? "advance" : this.activeMatchOfRow(t.upstream_id, t.currency) ? "payment" : null;
       const canRecordAdvance = usedAs === null && t.state === "COMPLETED" && t.amount < 0n && t.fee === 0n
         && t.booked_date !== null
@@ -665,19 +675,26 @@ export class Books {
       return {
         usedAs, canRecordAdvance,
         id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
-        fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? suggestCategory(t.description),
+        fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? byText.get(businessKey(t.description)) ?? suggestCategory(t.description),
         revision: Number(t.revision), changed: !t.category && t.previous !== null,
       };
     });
   }
 
   categorize(upstreamId: string, currency: string, revision: bigint, account: string): void {
+    this.categorizeAll([{ id: upstreamId, currency, revision, account }]);
+  }
+
+  /** All or nothing: one refused row leaves every row as it was. */
+  categorizeAll(rows: { id: string; currency: string; revision: bigint; account: string }[]): void {
     this.tx(() => {
+      for (const { id: upstreamId, currency, revision, account } of rows) {
       const v = this.one<{ v: bigint }>(
         "SELECT COALESCE(max(version), 0) + 1 AS v FROM bank_category WHERE company_id = ? AND provider = 'revolut-csv' AND upstream_id = ? AND currency = ?",
         this.company, upstreamId, currency)!.v;
       this.run("INSERT INTO bank_category VALUES (?,'revolut-csv',?,?,?,?,?,?,?)",
         this.company, upstreamId, currency, v, revision, account, this.reviewer, new Date().toISOString());
+      }
     });
   }
 
@@ -692,9 +709,10 @@ export class Books {
        FROM journal_entry e
        JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id
        JOIN account a ON a.company_id = l.company_id AND a.id = l.account_id
-       LEFT JOIN expense_link k ON k.company_id = e.company_id AND (k.entry_id = COALESCE(e.reverses_id, e.id) OR k.document_id =
-         (SELECT m.document_id FROM bank_match m WHERE m.company_id = e.company_id AND m.entry_id = COALESCE(e.reverses_id, e.id))
-         OR k.document_id = (SELECT p.invoice_document_id FROM advance_application p WHERE p.company_id = e.company_id AND p.entry_id = COALESCE(e.reverses_id, e.id)))
+       LEFT JOIN expense_link k ON k.company_id = e.company_id AND k.document_id = COALESCE(
+         (SELECT x.document_id FROM expense_link x WHERE x.company_id = e.company_id AND x.entry_id = COALESCE(e.reverses_id, e.id)),
+         (SELECT m.document_id FROM bank_match m WHERE m.company_id = e.company_id AND m.entry_id = COALESCE(e.reverses_id, e.id)),
+         (SELECT p.invoice_document_id FROM advance_application p WHERE p.company_id = e.company_id AND p.entry_id = COALESCE(e.reverses_id, e.id)))
        LEFT JOIN advance v ON v.company_id = e.company_id AND v.entry_id = COALESCE(e.reverses_id, e.id)
        LEFT JOIN credit_note n ON n.company_id = e.company_id AND n.entry_id = COALESCE(e.reverses_id, e.id)
        LEFT JOIN document d ON d.company_id = e.company_id AND d.id = COALESCE(k.document_id, n.document_id)

@@ -12,7 +12,7 @@ function link(text, href, cls) {
   return a;
 }
 
-export function createShell({ records, navigate, isBusy, onDocument }) {
+export function createShell({ records, navigate, isBusy, onDocument, step }) {
   const root = document.documentElement;
   const stored = () => { try { return localStorage.getItem("od-theme"); } catch { return null; } };
   let theme = THEMES.includes(stored()) ? stored() : "light";
@@ -63,7 +63,7 @@ export function createShell({ records, navigate, isBusy, onDocument }) {
   };
   const find = () => {
     const commands = [
-      { text: "Go to Inbox", href: "/inbox" }, { text: "Go to Bank", href: "/bank" }, { text: "Import a bank CSV", href: "/bank/import" },
+      { text: "Go to Inbox", href: "/inbox" }, { text: "Go to Bank", href: "/bank" }, { text: "Import a bank CSV", run: () => { navigate("/bank/import"); $("csv").click(); } },
       { text: "Go to Reports", href: "/reports" }, { text: "Expense report", href: "/reports/expenses" }, { text: "Trial balance", href: "/reports/trial-balance" },
       { text: "Settings: About", href: "/settings/about" }, { text: "Add a PDF or image", run: () => $("file").click() }, { text: "Change theme", run: nextTheme },
     ];
@@ -81,7 +81,9 @@ export function createShell({ records, navigate, isBusy, onDocument }) {
   $("search").onclick = openPalette;
   $("palette-q").oninput = find;
   $("palette-q").onkeydown = (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    // A search field would spend the first Esc on clearing itself.
+    if (e.key === "Escape") { e.preventDefault(); $("palette").close(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       active = (active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % (hits.length || 1);
       paintHits();
@@ -93,7 +95,7 @@ export function createShell({ records, navigate, isBusy, onDocument }) {
   $("shortcuts").onclick = () => $("help").showModal();
 
   addEventListener("keydown", (e) => {
-    if (e.defaultPrevented || $("palette").open || $("help").open) return; // a dialog closes itself on Esc
+    if (e.defaultPrevented || $("palette").open || $("help").open || $("category-picker").open) return; // a dialog closes itself on Esc
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(e.target?.tagName);
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
     else if (e.key === "Escape") {
@@ -102,6 +104,7 @@ export function createShell({ records, navigate, isBusy, onDocument }) {
     } else if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
     else if (e.key === "/") { e.preventDefault(); openPalette(); }
     else if (e.key === "?" && !isBusy()) $("help").showModal();
+    else if (e.key === "j" || e.key === "k") step(e.key === "j" ? 1 : -1);
   });
 
   return {
@@ -113,7 +116,7 @@ export function createShell({ records, navigate, isBusy, onDocument }) {
     },
     route(match, current) {
       rail(false);
-      for (const id of ["page-inbox", "page-bank", "page-reports", "page-expenses", "page-tb", "page-settings", "page-notfound"])
+      for (const id of ["page-inbox", "page-bank", "page-expenses", "page-tb", "page-settings", "page-notfound"])
         $(id).hidden = id !== (match?.page ?? "page-notfound");
       for (const n of NAV) $(`nav-${n}`).setAttribute("aria-current", match?.nav === n ? "page" : "false");
       const crumbs = match?.crumbs ?? [["Not found"]];
