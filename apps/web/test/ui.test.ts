@@ -845,3 +845,33 @@ test("a slow update check holds its own button and nothing else", () => withUi(a
   assert.equal($("update-result").textContent, "Failed to fetch");
   globalThis.fetch = real;
 }));
+
+test("a link to one item is followed even when the list does not carry it", () => withUi(async ({ $, books, nav, upload, type, click }) => {
+  await upload("a");
+  type(invoice);
+  await $("post").onclick(); // posted: no longer in the list, as an item past the cap is not
+  const { id } = books.documents()[0]!;
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((ok) => setTimeout(ok, 5)); };
+  click(`/activity?ref=${id}`);
+  await settle();
+  assert.equal(nav.url(), `/inbox/${id}`);
+  click("/activity?ref=bank");
+  await settle();
+  assert.equal(nav.url(), "/bank");
+  click("/activity?ref=../api/documents");
+  await settle();
+  assert.equal(nav.url(), "/activity?ref=../api/documents"); // not an item: nothing is followed
+}));
+
+test("invoices waiting to be reviewed are told apart by name, not only to the eye", () => withUi(async ({ $, upload, click }) => {
+  await upload("a");
+  await upload("b");
+  click("/activity");
+  for (let i = 0; i < 50; i++) await new Promise((ok) => setTimeout(ok, 5));
+  const links: El[] = [];
+  const walk = (e: El) => { if (e.tagName === "A") links.push(e); for (const c of e.children) walk(c as El); };
+  walk($("activity"));
+  assert.equal(links.length, 2);
+  assert.notEqual(links[0]!.textContent, links[1]!.textContent);
+  for (const a of links) assert.equal(a.attributes["aria-label"], undefined); // the name is what is shown
+}));

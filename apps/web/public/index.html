@@ -11,9 +11,10 @@
 </head>
 <body class="zeo-shell">
 <aside id="rail" class="zeo-rail">
-  <a class="zeo-brand" href="/inbox" data-link><span class="zeo-brand-mark"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 3h12M8 3v11M4.5 7h1.5M10 7h1.5M4.5 10h1.5"/></svg></span>OpenDynamics</a>
+  <a class="zeo-brand" href="/activity" data-link><span class="zeo-brand-mark"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 3h12M8 3v11M4.5 7h1.5M10 7h1.5M4.5 10h1.5"/></svg></span>OpenDynamics</a>
   <div><p class="zeo-rail-section">Ledger</p>
   <nav class="zeo-nav" aria-label="Modules">
+      <a id="nav-activity" href="/activity" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 8h3l2-5 3 10 2-5h2"/></svg>Activity</a>
       <a id="nav-inbox" href="/inbox" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 9h3.5l1 2h3l1-2H14M2 9l2-6h8l2 6v4H2z"/></svg>Inbox</a>
       <a id="nav-bank" href="/bank" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 6l6-3.5L14 6M3.5 7v5M8 7v5M12.5 7v5M2 13.5h12"/></svg>Bank</a>
       <a id="nav-reports" href="/reports/expenses" data-link><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M3 2h10v12H3zM6 11V8M8 11V5M10 11V9"/></svg>Reports</a>
@@ -43,6 +44,11 @@
   <div class="actions"><button id="signin-go" class="zeo-btn primary">Use passkey</button></div></form>
 </div>
 <div id="books" hidden>
+  <section id="page-activity" class="page" hidden>
+    <div class="card zeo-card"><h1>Waiting for you</h1><div id="activity"></div>
+      <p id="activity-empty" class="hint" hidden>Nothing is waiting for you.</p>
+      <p id="activity-more" class="hint" hidden>Not every invoice fits here. The Inbox lists them all.</p></div>
+  </section>
   <section id="page-inbox" class="page" hidden>
     <nav class="card zeo-card" aria-label="Inbox"><div class="card-head"><h2>Inbox</h2><div class="seg"><button type="button" id="show-todo" aria-pressed="true" class="zeo-btn">To do</button><button type="button" id="show-all" aria-pressed="false" class="zeo-btn">All</button></div></div><ul id="inbox"></ul><button type="button" id="inbox-more" class="wide" hidden>Show more</button><p id="inbox-empty" class="hint">No documents yet. Add a PDF or an image of an invoice to start.</p></nav>
     <p id="pick" class="card zeo-card hint">Choose a document from the inbox to review it against its original.</p>
