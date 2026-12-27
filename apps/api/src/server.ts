@@ -7,6 +7,7 @@ import { parseStrictJson } from "../../../packages/ledger/src/strict-json.ts";
 import { Books, UserError, type ReviewInput } from "./books.ts";
 import { localConfirm, type ApprovalGate } from "./approval.ts";
 import { propose } from "./proposal.ts";
+import { parseRelease, releaseFile } from "./release.ts";
 import type { ExtractionRunner } from "../../../packages/extractor/src/index.ts";
 import { matchRoute } from "../../web/public/shell/routes.js";
 
@@ -43,15 +44,18 @@ async function json(req: IncomingMessage, keys: readonly string[]): Promise<Reco
   return o;
 }
 
-// The commit of this source checkout; empty when the code was not run from one.
+// A released archive says what it is in RELEASE.json; a source checkout is asked through git.
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const installed = existsSync(root + releaseFile) ? parseRelease(readFileSync(root + releaseFile, "utf8")) : null;
+// The commit of this code; empty when it is neither.
 const build = (() => {
-  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  if (installed) return installed.commit.slice(0, 12);
   if (!existsSync(root + ".git")) return "";
   try { return execFileSync("git", ["-C", root, "rev-parse", "--short=12", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
 })();
-// The release tag's own time when this checkout is that release; null for anything not released.
+// The release's own time, or the release tag's when a checkout is that release; null for anything not released.
 const releasedAt = (() => {
-  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  if (installed) return installed.released_at;
   if (!existsSync(root + ".git")) return null;
   try {
     const at = execFileSync("git", ["-C", root, "tag", "--points-at", "HEAD", "--list", `v${version}`, "--format=%(creatordate:iso-strict)"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();

@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { archiveName, buildManifest, parseManifest, signedBy } from "../src/release.ts";
+import { buildRelease } from "../../../scripts/build-release.ts";
+
+const free = () => new Promise<number>((ok) => {
+  const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => ok(port)); });
+});
+const release = { version: "1.2.3-alpha.4", commit: "a".repeat(40), released_at: "2026-12-27T00:00:00.000Z" };
+
+test("a manifest is exactly version 1 of this product", () => {
+  const good = JSON.parse(buildManifest(release, "0".repeat(64)));
+  assert.equal(parseManifest(JSON.stringify(good)).artifacts.source.file, "opendynamics-1.2.3-alpha.4.tar.gz");
+  const bad: [string, (m: any) => void][] = [
+    ["another product", (m) => (m.product = "openpassword")],
+    ["another schema", (m) => (m.schema = "zeo.release-manifest/v2")],
+    ["an extra member", (m) => (m.url = "https://example.com")],
+    ["a path as version", (m) => (m.version = "../1.2.3")],
+    ["a short commit", (m) => (m.commit = "abc")],
+    ["another file name", (m) => (m.artifacts.source.file = "../x.tar.gz")],
+    ["a second artifact", (m) => (m.artifacts.extra = m.artifacts.source)],
+    ["a bad digest", (m) => (m.artifacts.source.sha256 = "f".repeat(63))],
+  ];
+  for (const [name, bend] of bad) {
+    const m = structuredClone(good);
+    bend(m);
+    assert.throws(() => parseManifest(JSON.stringify(m)), Error, name);
+  }
+  assert.throws(() => parseManifest("# Release notes"), /not JSON/);
+});
+
+test("a built release verifies, and the installed archive says what it is without git", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "od-release-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const built = buildRelease(dir, privateKey);
+  const read = (file: string) => readFileSync(join(dir, file));
+  const name = archiveName(built.version), manifest = parseManifest(read("MANIFEST.json").toString());
+  for (const file of ["MANIFEST.json", name]) assert.ok(signedBy(publicKey, read(file), read(`${file}.sig`).toString()), file);
+  assert.equal(signedBy(generateKeyPairSync("ed25519").publicKey, read(name), read(`${name}.sig`).toString()), false);
+  assert.equal(manifest.artifacts.source.sha256, createHash("sha256").update(read(name)).digest("hex"));
+  assert.equal(manifest.commit, built.commit);
+
+  execFileSync("tar", ["-xzf", join(dir, name), "-C", dir]);
+  const port = await free(), preview = await free();
+  const child = spawn(process.execPath, [join(dir, `opendynamics-${built.version}`, "apps/api/src/main.ts")],
+    { env: { ...process.env, OPENDYNAMICS_DATA: join(dir, "data"), OPENDYNAMICS_PORT: String(port), OPENDYNAMICS_PREVIEW_PORT: String(preview) } });
+  t.after(() => void child.kill());
+  await new Promise<void>((ok, fail) => {
+    child.stdout.on("data", (c) => { if (String(c).includes("OpenDynamics on")) ok(); });
+    child.on("exit", (code) => fail(new Error(`the installed app exited ${code}`)));
+  });
+  const health = (await (await fetch(`http://127.0.0.1:${port}/health`)).json()) as Record<string, string>;
+  assert.deepEqual(health, { status: "ok", version: `v${built.version}`, commit: built.commit.slice(0, 12), released_at: built.released_at });
+});
