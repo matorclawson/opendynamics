@@ -3,6 +3,7 @@ const DOC = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const route = (path, page, nav, crumbs) => ({ path, page, nav, crumbs, pattern: new RegExp(`^${path.replace(":documentId", `(${DOC})`)}$`) });
 
 export const ROUTES = [
+  route("/activity", "page-activity", "activity", [["Activity", "/activity"]]),
   route("/inbox", "page-inbox", "inbox", [["Inbox", "/inbox"]]),
   route("/inbox/:documentId", "page-inbox", "inbox", [["Inbox", "/inbox"], [null]]),
   route("/bank", "page-bank", "bank", [["Bank", "/bank"]]),
@@ -11,7 +12,7 @@ export const ROUTES = [
   route("/reports/trial-balance", "page-tb", "reports", [["Reports", "/reports"], ["Trial balance", "/reports/trial-balance"]]),
   route("/settings/about", "page-settings", "settings", [["Settings", "/settings/about"], ["About", "/settings/about"]]),
 ];
-export const REDIRECTS = { "/": "/inbox", "/settings": "/settings/about", "/reports": "/reports/expenses" };
+export const REDIRECTS = { "/": "/activity", "/settings": "/settings/about", "/reports": "/reports/expenses" };
 
 export function matchRoute(pathname) {
   const path = REDIRECTS[pathname] ?? pathname;
