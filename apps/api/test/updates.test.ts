@@ -65,3 +65,14 @@ test("with no pinned key nothing is asked of anyone", async (t) => {
   writeFileSync(join(dir, "k.pem"), publicKey.export({ type: "spki", format: "pem" }));
   assert.equal(releaseKey(join(dir, "k.pem"))!.asymmetricKeyType, "ed25519");
 });
+
+test("an answer past the limit is cancelled while it arrives", async () => {
+  let pulled = 0, cancelled = false;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(c) { pulled++; c.enqueue(new Uint8Array(100_000)); },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(checkForUpdate(publicKey, "0.1.0", (async () => new Response(endless)) as unknown as typeof fetch), /too large/);
+  assert.equal(cancelled, true);
+  assert.ok(pulled < 20, `${pulled} chunks were read`);
+});

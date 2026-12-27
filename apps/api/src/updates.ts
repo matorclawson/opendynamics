@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { manifestName, parseManifest, signedBy, type Release } from "./release.ts";
 
 const repository = "rodriveracom/opendynamics";
+const LIMIT = 1_000_000;
 const DOWNLOADS = `https://github.com/${repository}/releases/download/`;
 
 export type Check =
@@ -58,9 +59,14 @@ export async function checkForUpdate(key: KeyObject | null, running: string, get
   const read = async (url: string) => {
     const res = await get(url, { headers: { accept: "application/vnd.github+json", "user-agent": "opendynamics" }, signal: AbortSignal.timeout(10_000) });
     if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.length > 1_000_000) throw new Error("GitHub's answer is too large");
-    return bytes;
+    // Counted as it arrives: an oversized answer is dropped, not first held in memory.
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of res.body ?? []) {
+      if ((size += chunk.length) > LIMIT) throw new Error("GitHub's answer is too large"); // leaving the loop cancels the body
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
   };
   const listed = JSON.parse((await read(`https://api.github.com/repos/${repository}/releases?per_page=30`)).toString("utf8")) as Listed[];
   const [newest] = listed

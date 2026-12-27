@@ -12,11 +12,20 @@ const told = {
 };
 
 export function createSettings({ guard }) {
-  $("update-check").onclick = guard(async () => {
-    $("update-result").textContent = "";
-    const result = await postJson("/api/updates/check", {});
-    $("update-result").textContent = told[result.state](result);
-  });
+  // Not guarded: the check changes nothing and may wait on a slow network, so only its own button waits.
+  $("update-check").onclick = async () => {
+    if ($("update-check").disabled) return;
+    $("update-check").disabled = true;
+    $("update-result").textContent = "Checking…";
+    try {
+      const result = await postJson("/api/updates/check", {});
+      $("update-result").textContent = told[result.state](result);
+    } catch (e) {
+      $("update-result").textContent = e.message;
+    } finally {
+      $("update-check").disabled = false;
+    }
+  };
   const passkey = async (work) => { try { await work(); } catch (e) { throw plain(e); } };
   async function open() {
     let list;
