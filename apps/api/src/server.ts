@@ -7,6 +7,7 @@ import { parseStrictJson } from "../../../packages/ledger/src/strict-json.ts";
 import { Books, UserError, type ReviewInput } from "./books.ts";
 import { localConfirm, type ApprovalGate } from "./approval.ts";
 import { propose } from "./proposal.ts";
+import { activity } from "./activity.ts";
 import type { Passkeys } from "./passkey.ts";
 import type { ExtractionRunner } from "../../../packages/extractor/src/index.ts";
 import { matchRoute } from "../../web/public/shell/routes.js";
@@ -17,7 +18,7 @@ const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "t
 const STATIC = new Map([
   "app.js", "app.css", "zeo-tokens.css", "zeo-components.css", "fonts.css",
   "shell/dom.js", "shell/router.js", "shell/routes.js", "shell/search.js", "shell/shell.js", "shell/signin.js",
-  "pages/inbox/page.js", "pages/settings/page.js", "pages/bank/page.js", "pages/reports/page.js",
+  "pages/inbox/page.js", "pages/settings/page.js", "pages/activity/page.js", "pages/bank/page.js", "pages/reports/page.js",
   ...["instrumentsans", "spacegrotesk", "splinesansmono"].flatMap((f) => [`fonts/${f}-latin.woff2`, `fonts/${f}-latin-ext.woff2`]),
 ].map((f) => [`/${f}`, f]));
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
@@ -123,6 +124,11 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
       const signedIn = !passkeys || passkeys.signedIn(req);
       const range = () => [url.searchParams.get("from") ?? "", url.searchParams.get("to") ?? ""] as const;
       if (req.method === "GET") {
+        // One address: a browser asking for a page falls through to it; anything else gets the snapshot.
+        if (path === "/activity" && !(req.headers.accept ?? "").includes("text/html")) {
+          if (!signedIn) throw new UserError("sign in first", 401);
+          return reply(200, activity(books));
+        }
         const file = STATIC.get(path);
         // Page addresses get the app; an unknown page gets it too, as a styled 404. Assets and the API never do.
         const known = matchRoute(path) !== null;

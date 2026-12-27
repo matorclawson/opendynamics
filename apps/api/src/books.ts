@@ -1,7 +1,7 @@
 // Application service over the store. All invariants that matter are enforced by the database;
 // this layer validates input, keeps originals, and orders the writes.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { openDatabase, migrate } from "../../../packages/store/src/index.ts";
@@ -42,12 +42,14 @@ const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAl
 export class Books {
   private readonly db: DatabaseSync;
   private readonly objects: string;
+  private readonly dataDir: string;
   readonly company: string;
   private readonly reviewer: string;
 
   constructor(dataDir: string, opts: { company?: string; reviewer?: string } = {}) {
     this.company = opts.company ?? "dreamhuggers";
     this.reviewer = opts.reviewer ?? "local-owner";
+    this.dataDir = dataDir;
     this.objects = join(dataDir, "objects");
     mkdirSync(this.objects, { recursive: true, mode: 0o700 });
     this.db = openDatabase(join(dataDir, "books.sqlite"));
@@ -584,6 +586,18 @@ export class Books {
       if (date < creditReversed) throw new UserError(`the payment cannot be undone before its credit note was reversed (${creditReversed})`);
       return { entryId: this.mirror(p.entry_id, p.currency, date, "payment reversal") };
     });
+  }
+
+  /**
+   * Where the books stand, for a feed that must tell newer from older. Every table only ever grows, so the
+   * row count is a sequence; the epoch is made once per data directory.
+   */
+  position(): { epoch: string; watermark: number } {
+    const tables = this.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'");
+    const watermark = tables.reduce((sum, t) => sum + Number(this.one<{ n: bigint }>(`SELECT count(*) AS n FROM "${t.name}"`)!.n), 0);
+    const file = join(this.dataDir, "activity-epoch");
+    try { writeFileSync(file, randomUUID(), { flag: "wx", mode: 0o600 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+    return { epoch: readFileSync(file, "utf8"), watermark };
   }
 
   documents() {

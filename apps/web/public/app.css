@@ -160,3 +160,6 @@ dialog::backdrop { background: var(--zeo-scrim); }
 #passkeys { list-style: none; margin: 0 0 .75rem; padding: 0; }
 #passkeys li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .35rem 0; }
 #security { margin-top: 1rem; }
+#activity { list-style: none; margin: 0; padding: 0; }
+#activity li { display: flex; align-items: baseline; gap: .75rem; padding: .35rem 0; }
+#activity a { overflow-wrap: anywhere; min-width: 0; color: inherit; }
