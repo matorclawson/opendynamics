@@ -3,10 +3,11 @@ import { $, api, el } from "../../shell/dom.js";
 
 const REF = /^(bank|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const where = (ref) => (ref === "bank" ? "/bank" : `/inbox/${ref}`);
-// The heading says what a group needs, so a line only has to say which one. Its full title stays its name.
+// The heading says what a group needs, so a line only has to say which one. What is shown is also the link's
+// name, so two lines never sound alike: invoices not yet read are told apart by time and the end of their id.
 const GROUPS = [
   ["Waiting to be posted", (i) => i.kind === "approval", (i) => i.title.slice(i.title.indexOf(": ") + 2)],
-  ["To review", (i) => i.kind === "draft" && i.item_ref !== "bank", (i) => `${i.title}, received ${i.occurred_at.slice(0, 10)}`],
+  ["To review", (i) => i.kind === "draft" && i.item_ref !== "bank", (i) => `${i.title}, received ${i.occurred_at.slice(0, 16).replace("T", " ")} UTC · ${i.item_ref.slice(-6)}`],
   ["Bank", (i) => i.item_ref === "bank", (i) => i.title],
   ["Other", (i) => i.kind !== "approval" && i.kind !== "draft", (i) => i.title],
 ];
@@ -28,7 +29,6 @@ export function createActivity({ navigate }) {
         const a = el("a", text(i));
         a.href = where(i.item_ref);
         a.setAttribute("data-link", "");
-        a.setAttribute("aria-label", i.title);
         const li = document.createElement("li");
         li.append(a);
         return li;
