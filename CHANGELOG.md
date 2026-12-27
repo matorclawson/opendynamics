@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.3
+
+- **Sign-in is now required.** The first start prints a setup code in the terminal to create a passkey; open `http://localhost:4173`. This applies to `npm run demo` too. `npm start -- reset-passkeys` if the passkey is lost.
+- Settings lists, adds and removes passkeys, and signs out.
+- `/activity` is the start page: what waits for you, also readable as `zeo.activity/v1`.
+- Settings → Updates checks the latest release's signed manifest and installs nothing. No release key is pinned yet, so it reports that and asks nothing.
+- `scripts/build-release.ts` builds a signed source archive and `MANIFEST.json` for whoever holds the release key.
+
 ## 0.1.0-alpha.2
 
 - ZEO v1.2 interface: shared shell, rail and switches; Inbox opens on what is left to do.
