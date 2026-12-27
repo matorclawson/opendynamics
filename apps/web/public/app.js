@@ -3,9 +3,11 @@ import { $, api, say } from "./shell/dom.js";
 import { matchRoute, REDIRECTS } from "./shell/routes.js";
 import { createRouter } from "./shell/router.js";
 import { createShell } from "./shell/shell.js";
+import { signIn } from "./shell/signin.js";
 import { createInbox, label } from "./pages/inbox/page.js";
 import { createBank } from "./pages/bank/page.js";
 import { createReports } from "./pages/reports/page.js";
+import { createSettings } from "./pages/settings/page.js";
 
 const state = { docs: [], accounts: [], bank: [], advances: [], previewPort: 0 };
 let router, loaded = false;
@@ -23,6 +25,7 @@ const ctx = { state, guard, refresh, setQuery: (q) => router.setQuery(q) };
 const inbox = createInbox(ctx);
 const bank = createBank(ctx);
 const reports = createReports(ctx);
+const settings = createSettings(ctx);
 const shell = createShell({
   records: () => [
     ...state.docs.map((d) => ({ text: `${label(d)} · ${d.status}`, href: `/inbox/${d.id}` })),
@@ -45,6 +48,7 @@ function render() {
   shell.route(match, inbox.title());
   if (loaded && match?.documentId) inbox.reveal(location.search);
   if (loaded && match?.page === "page-bank") bank.open(location.search);
+  if (loaded && match?.page === "page-settings") settings.open().catch((e) => say(e.message));
   if (loaded && match?.page === "page-expenses") reports.open(location.search).catch((e) => say(e.message));
 }
 
@@ -110,4 +114,5 @@ async function load() {
 }
 $("retry").onclick = guard(load);
 router.start();
+await signIn(guard);
 await load();
