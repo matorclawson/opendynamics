@@ -113,6 +113,7 @@ export function createShell({ records, navigate, isBusy, onDocument, step }) {
       $("who-mark").textContent = config.user.slice(0, 2).toUpperCase();
       $("version").textContent = config.version;
       $("build").textContent = config.build || "unknown (not a source checkout)";
+      $("installed").textContent = `Installed: ${config.version}, ${config.releasedAt ? `released ${config.releasedAt.slice(0, 10)}` : "not a released build"}.`;
     },
     route(match, current) {
       rail(false);

@@ -2,7 +2,21 @@
 import { $, api, el, keepSession, postJson, say } from "../../shell/dom.js";
 import { addPasskey, plain, prove } from "../../shell/signin.js";
 
+// What each answer of the check means, in words.
+const told = {
+  "no-key": () => "No release key is pinned here, so no release can be verified and none was asked for.",
+  none: () => "There is no release yet.",
+  unverified: (r) => `The latest release, ${r.tag}, cannot be trusted: ${r.reason}.`,
+  current: (r) => `Up to date. The latest verified release is ${r.latest.version}, released ${r.latest.released_at.slice(0, 10)}.`,
+  newer: (r) => `${r.latest.version} is available, released ${r.latest.released_at.slice(0, 10)}.`,
+};
+
 export function createSettings({ guard }) {
+  $("update-check").onclick = guard(async () => {
+    $("update-result").textContent = "";
+    const result = await postJson("/api/updates/check", {});
+    $("update-result").textContent = told[result.state](result);
+  });
   const passkey = async (work) => { try { await work(); } catch (e) { throw plain(e); } };
   async function open() {
     let list;
