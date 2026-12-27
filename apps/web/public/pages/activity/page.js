@@ -19,7 +19,17 @@ export function createActivity({ navigate }) {
     // A link from ZEO Hub names one item. It is followed whether or not the capped list below would show it.
     const ref = new URLSearchParams(search).get("ref");
     if (ref && REF.test(ref)) return void navigate(where(ref));
-    const snapshot = await api("/activity");
+    $("activity-failed").hidden = true;
+    let snapshot;
+    try { snapshot = await api("/activity"); } catch (e) {
+      if (request !== asked) return;
+      // An old list would pass for what is waiting now, so none is shown.
+      $("activity").replaceChildren();
+      $("activity-empty").hidden = $("activity-more").hidden = true;
+      $("activity-error").textContent = `What is waiting could not be loaded: ${e.message}`;
+      $("activity-failed").hidden = false;
+      return;
+    }
     if (request !== asked) return;
     $("activity").replaceChildren(...GROUPS.flatMap(([heading, belongs, text]) => {
       const items = snapshot.open.filter(belongs);
@@ -40,5 +50,6 @@ export function createActivity({ navigate }) {
     $("activity-empty").hidden = snapshot.open.length > 0;
     $("activity-more").hidden = !snapshot.truncated;
   }
+  $("activity-retry").onclick = () => open("");
   return { open };
 }

@@ -875,3 +875,24 @@ test("invoices waiting to be reviewed are told apart by name, not only to the ey
   assert.notEqual(links[0]!.textContent, links[1]!.textContent);
   for (const a of links) assert.equal(a.attributes["aria-label"], undefined); // the name is what is shown
 }));
+
+test("a failed refresh leaves no old list on the start page, and can be tried again", () => withUi(async ({ $, upload, click }) => {
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((ok) => setTimeout(ok, 5)); };
+  await upload("a");
+  click("/activity");
+  await settle();
+  assert.equal($("activity").children.length, 1);
+  const real = globalThis.fetch;
+  globalThis.fetch = ((path: string, options?: RequestInit) => path === "/activity" ? Promise.resolve(new Response('{"error":"internal error"}', { status: 500 })) : real(path, options)) as typeof fetch;
+  click("/bank");
+  click("/activity");
+  await settle();
+  assert.equal($("activity").children.length, 0);
+  assert.equal($("activity-empty").hidden, true); // unknown is not "nothing is waiting"
+  assert.equal($("activity-failed").hidden, false);
+  assert.match($("activity-error").textContent, /internal error/);
+  globalThis.fetch = real;
+  await $("activity-retry").onclick();
+  assert.equal($("activity").children.length, 1);
+  assert.equal($("activity-failed").hidden, true);
+}));
