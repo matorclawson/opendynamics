@@ -10,6 +10,7 @@ import { propose } from "./proposal.ts";
 import { activity } from "./activity.ts";
 import type { Passkeys } from "./passkey.ts";
 import { parseRelease, releaseFile } from "./release.ts";
+import { checkForUpdate, releaseKey } from "./updates.ts";
 import type { ExtractionRunner } from "../../../packages/extractor/src/index.ts";
 import { matchRoute } from "../../web/public/shell/routes.js";
 
@@ -116,7 +117,8 @@ export function createPreview(books: Books, appPort: () => number, passkeys?: Pa
  * Local single-user server: bind to loopback only. With `passkeys` (as `main.ts` always starts it) everything
  * that reads or changes the books needs a signed-in session.
  */
-export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm, runner?: ExtractionRunner, passkeys?: Passkeys): Server {
+export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm, runner?: ExtractionRunner, passkeys?: Passkeys,
+  updates = () => checkForUpdate(releaseKey(process.env["OPENDYNAMICS_RELEASE_KEY"] ?? root + "release-public.pem"), version)): Server {
   return createServer(async (req, res) => {
     const reply = (status: number, v: unknown) => send(res, status, "application/json", JSON.stringify(v));
     try {
@@ -152,7 +154,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/auth") return reply(200, { enrolled: !passkeys || passkeys.enrolled, signedIn });
         if (!signedIn) throw new UserError("sign in first", 401);
         if (passkeys && path === "/api/auth/passkeys") return reply(200, passkeys.list(req));
-        if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, user: userName() });
+        if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, releasedAt, user: userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
         if (path === "/api/accounts") return reply(200, books.accounts());
@@ -223,6 +225,12 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
             passkeys.remove(at, remove!, p as Proof);
             return reply(200, {});
           }
+        }
+        // Only when the owner asks: the books make no call of their own.
+        if (path === "/api/updates/check") {
+          await json(req, []);
+          try { return reply(200, await updates()); }
+          catch (e) { throw new UserError(`could not check for updates: ${(e as Error).message}`, 502); }
         }
         if (path === "/api/documents") return reply(201, books.addDocument(await body(req, 8 * 1024 * 1024)));
         if (path === "/api/bank/import") return reply(201, books.importRevolut(await body(req, 5 * 1024 * 1024)));

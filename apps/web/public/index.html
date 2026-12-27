@@ -115,7 +115,10 @@
       <p id="tb-empty" class="hint">Nothing has been posted yet.</p></div>
   </section>
   <section id="page-settings" class="page" hidden>
-    <div class="card zeo-card"><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Updates</dt><dd>Update the source checkout and restart. There is no in-app updater.</dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
+    <div class="card zeo-card"><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
+    <div class="card zeo-card" id="updates"><div class="card-head"><h2>Updates</h2><button type="button" id="update-check" class="zeo-btn">Check for updates</button></div>
+      <p id="installed"></p><p id="update-result" role="status"></p>
+      <p class="hint">Checking asks GitHub for the latest release. Nothing is installed: update the source checkout and restart.</p></div>
     <div id="security" class="card zeo-card" hidden><div class="card-head"><h2>Passkeys</h2><button type="button" id="sign-out" class="zeo-btn">Sign out</button></div>
       <p class="hint">Any of these signs you in. Adding or removing one asks for a passkey again.</p>
       <ul id="passkeys"></ul>

@@ -828,6 +828,24 @@ test("the bulk button counts exactly what it confirms, past the batch limit", ()
   assert.equal(books.bankTransactions().filter((t) => t.category === "office").length, 301);
 }));
 
+test("a slow update check holds its own button and nothing else", () => withUi(async ({ $ }) => {
+  const real = globalThis.fetch;
+  let answer!: (r: Response) => void;
+  globalThis.fetch = ((path: string, options?: RequestInit) => path === "/api/updates/check" ? new Promise<Response>((ok) => (answer = ok)) : real(path, options)) as typeof fetch;
+  const checking = $("update-check").onclick();
+  assert.equal($("update-check").disabled, true);
+  assert.equal($("update-result").textContent, "Checking…");
+  assert.ok(!(globalThis as any).document.body.inert);
+  answer(new Response(JSON.stringify({ state: "no-key" })));
+  await checking;
+  assert.equal($("update-check").disabled, false);
+  assert.match($("update-result").textContent, /No release key/);
+  globalThis.fetch = (async () => { throw new Error("Failed to fetch"); }) as typeof fetch;
+  await $("update-check").onclick();
+  assert.equal($("update-result").textContent, "Failed to fetch");
+  globalThis.fetch = real;
+}));
+
 test("a link to one item is followed even when the list does not carry it", () => withUi(async ({ $, books, nav, upload, type, click }) => {
   await upload("a");
   type(invoice);
