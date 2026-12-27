@@ -1,6 +1,7 @@
 // The start page: what waits for the owner, each line leading to where it is dealt with.
 import { $, api, el } from "../../shell/dom.js";
 
+const REF = /^(bank|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const where = (ref) => (ref === "bank" ? "/bank" : `/inbox/${ref}`);
 // The heading says what a group needs, so a line only has to say which one. Its full title stays its name.
 const GROUPS = [
@@ -14,11 +15,11 @@ export function createActivity({ navigate }) {
   let asked = 0;
   async function open(search) {
     const request = ++asked;
+    // A link from ZEO Hub names one item. It is followed whether or not the capped list below would show it.
+    const ref = new URLSearchParams(search).get("ref");
+    if (ref && REF.test(ref)) return void navigate(where(ref));
     const snapshot = await api("/activity");
     if (request !== asked) return;
-    // A link from ZEO Hub names one item; if it is still open, go straight to it.
-    const ref = new URLSearchParams(search).get("ref");
-    if (ref && snapshot.open.some((i) => i.item_ref === ref)) return void navigate(where(ref));
     $("activity").replaceChildren(...GROUPS.flatMap(([heading, belongs, text]) => {
       const items = snapshot.open.filter(belongs);
       if (!items.length) return [];

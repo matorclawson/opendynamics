@@ -37,6 +37,16 @@ test("what waits is listed with what needs a yes first, without amounts, and the
   assert.equal(after.open.some((i) => i.item_ref === b), false);
 });
 
+test("a list too long to send drops the oldest invoices, never the bank line", () => {
+  const docs = Array.from({ length: 1000 }, (_, i) => ({ id: `00000000-0000-0000-0000-${String(i).padStart(12, "0")}`, status: "reviewed", receivedAt: "2026-01-01T00:00:00.000Z", review: { vendor: "Acme Cloud", number: `INV-${i}` } }));
+  const books = { documents: () => docs, bankTransactions: () => [{ category: null, usedAs: null, state: "COMPLETED" }], position: () => ({ epoch: "e", watermark: 1 }) } as unknown as Books;
+  const snapshot = activity(books);
+  assert.equal(snapshot.truncated, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(snapshot)) <= 64 * 1024);
+  assert.equal(snapshot.open.at(-1)!.item_ref, "bank");
+  assert.equal(snapshot.open[0]!.item_ref, docs[0]!.id);
+});
+
 test("a long supplier name is cut by bytes, not through a character", (t) => {
   const { books } = open(t);
   const id = books.addDocument(Buffer.from("%PDF-1.4\na")).id;

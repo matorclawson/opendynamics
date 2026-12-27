@@ -27,12 +27,14 @@ export function activity(books: Books, now = new Date()) {
     ...docs.filter((d) => d.status === "received").map((d) => item(d.id, "draft", "info", d.receivedAt, "Invoice to review")),
   ];
   const uncategorised = books.bankTransactions().filter((t) => !t.category && t.usedAs === null && t.state === "COMPLETED").length;
-  if (uncategorised) open.push(item("bank", "draft", "info", now.toISOString(), `${uncategorised} bank ${uncategorised === 1 ? "row needs" : "rows need"} a category`));
+  // One line for the whole bank, however many rows: it is kept when the list has to be cut.
+  const bank = uncategorised ? [item("bank", "draft", "info", now.toISOString(), `${uncategorised} bank ${uncategorised === 1 ? "row needs" : "rows need"} a category`)] : [];
   const { epoch, watermark } = books.position();
-  const snapshot = { schema: "zeo.activity/v1", source: "opendynamics", account: "owner", epoch, watermark, truncated: false, open };
+  const snapshot = { schema: "zeo.activity/v1", source: "opendynamics", account: "owner", epoch, watermark, truncated: false, open: [...open, ...bank] };
   while (Buffer.byteLength(JSON.stringify(snapshot)) > LIMIT) {
     snapshot.truncated = true;
-    snapshot.open = snapshot.open.slice(0, Math.floor(snapshot.open.length * 0.9));
+    open.length = Math.floor(open.length * 0.9);
+    snapshot.open = [...open, ...bank];
   }
   return snapshot;
 }

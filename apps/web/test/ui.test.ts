@@ -827,3 +827,20 @@ test("the bulk button counts exactly what it confirms, past the batch limit", ()
   await $("confirm-all").onclick();
   assert.equal(books.bankTransactions().filter((t) => t.category === "office").length, 301);
 }));
+
+test("a link to one item is followed even when the list does not carry it", () => withUi(async ({ $, books, nav, upload, type, click }) => {
+  await upload("a");
+  type(invoice);
+  await $("post").onclick(); // posted: no longer in the list, as an item past the cap is not
+  const { id } = books.documents()[0]!;
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((ok) => setTimeout(ok, 5)); };
+  click(`/activity?ref=${id}`);
+  await settle();
+  assert.equal(nav.url(), `/inbox/${id}`);
+  click("/activity?ref=bank");
+  await settle();
+  assert.equal(nav.url(), "/bank");
+  click("/activity?ref=../api/documents");
+  await settle();
+  assert.equal(nav.url(), "/activity?ref=../api/documents"); // not an item: nothing is followed
+}));
