@@ -9,12 +9,23 @@ export function keepSession(token) {
   try { if (token) localStorage.setItem("od-session", token); else localStorage.removeItem("od-session"); } catch { /* kept in the page */ }
 }
 
-export async function api(path, options = {}) {
+async function send(path, options = {}) {
   const token = stored();
   const res = await fetch(path, { ...options, headers: { "x-opendynamics": "1", ...(token && { authorization: `Bearer ${token}` }), ...options.headers } });
-  const data = await res.json();
   // The session ended (the server restarted, or it ran out): start again at the sign-in card.
   if (res.status === 401) { keepSession(""); location.reload(); }
+  return res;
+}
+export async function download(path, name) {
+  const res = await send(path);
+  if (!res.ok) throw new Error((await res.json()).error);
+  const href = URL.createObjectURL(await res.blob());
+  Object.assign(document.createElement("a"), { href, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+export async function api(path, options = {}) {
+  const res = await send(path, options);
+  const data = await res.json();
   if (!res.ok) throw new Error(data.error);
   return data;
 }

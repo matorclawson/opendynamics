@@ -195,7 +195,7 @@ test("signing out ends the session, and so does a reset", async (t) => {
   assert.equal((await s.call("GET", "/api/documents", undefined, as(again))).status, 401);
 });
 
-test("an original or a download opens with a key for that one path, and only while its session lasts", async (t) => {
+test("an original opens with a key for that one document, and only while its session lasts", async (t) => {
   const s = await start(t);
   const { id } = s.books.addDocument(Buffer.from("%PDF-1.4\nx")), second = s.books.addDocument(Buffer.from("%PDF-1.4\ny")).id;
   const { token } = await enrolled(s);
@@ -204,13 +204,13 @@ test("an original or a download opens with a key for that one path, and only whi
   assert.equal((await open(`/documents/${id}`, view)).status, 200);
   assert.equal((await open(`/documents/${second}`, view)).status, 401);
   assert.equal((await s.call("GET", `/documents/${id}`, undefined, as(token), s.previewPort)).status, 401);
-  const { views } = (await s.call("GET", "/api/config", undefined, as(token))).json;
+  // A key is not a session: it opens neither the books nor a download of them.
   const range = "from=2026-01-01&to=2026-12-31";
-  for (const file of ["ledger.csv", "pack.zip"]) assert.equal((await s.call("GET", `/api/reports/${file}?${range}&view=${views[file]}`)).status, 200, file);
-  // A key is not a session, and a download's key opens nothing else.
+  for (const file of ["ledger.csv", "pack.zip"]) {
+    assert.equal((await s.call("GET", `/api/reports/${file}?${range}&view=${view}`)).status, 401, file);
+    assert.equal((await s.call("GET", `/api/reports/${file}?${range}`, undefined, as(token))).status, 200, file);
+  }
   assert.equal((await s.call("GET", `/api/documents?view=${view}`)).status, 401);
-  assert.equal((await s.call("GET", `/api/reports/expenses?${range}&view=${views["pack.zip"]}`)).status, 401);
-  assert.equal((await s.call("GET", `/api/reports/pack.zip?${range}&view=${views["ledger.csv"]}`)).status, 401);
   await s.call("POST", "/api/auth/sign-out", {}, as(token));
   assert.equal((await open(`/documents/${id}`, view)).status, 401);
 });

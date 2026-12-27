@@ -1,7 +1,9 @@
 // Trial balance and the expense report with its downloads.
-import { $, api, el, grouped, row, say } from "../../shell/dom.js";
+import { $, api, el, grouped, row, say, download } from "../../shell/dom.js";
 
-export function createReports({ state, guard, setQuery }) {
+export function createReports({ guard, setQuery }) {
+  // A plain link could not carry the session, so the file is fetched and then saved.
+  for (const [id, name] of [["export", "ledger.csv"], ["pack", "accountant-pack.zip"]]) $(id).onclick = guard(() => download($(id).href, name));
   // Totals and download links belong to one period; nothing stays on screen once that may have changed.
   let shownRange = null, request = 0; // a response is shown only if nothing has changed since it was asked for
   function clear() {
@@ -21,9 +23,8 @@ export function createReports({ state, guard, setQuery }) {
     $("report").replaceChildren(...rows.map(([source, x]) =>
       row(el("td", source), el("td", x.currency, "mono"), el("td", x.account), el("td", grouped(x.total), "num"))));
     $("report-empty").hidden = rows.length > 0;
-    const view = (file) => (state.views ? `&view=${state.views[file]}` : "");
-    $("export").href = `/api/reports/ledger.csv?${q}${view("ledger.csv")}`;
-    $("pack").href = `/api/reports/pack.zip?${q}${view("pack.zip")}`;
+    $("export").href = `/api/reports/ledger.csv?${q}`;
+    $("pack").href = `/api/reports/pack.zip?${q}`;
     $("export").hidden = $("pack").hidden = false;
     shownRange = q;
   }

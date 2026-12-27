@@ -213,8 +213,8 @@ export class Passkeys {
   }
 
   /**
-   * An original or a download is opened by address, which carries no header. This key, for the address,
-   * reads that one path for as long as the session asking for it lasts, and does nothing else.
+   * An original is framed and opened by address, which carries no header. This key, in the address, reads that
+   * one document for as long as the session asking for it lasts, and does nothing else.
    */
   viewKey(req: IncomingMessage, path: string): string {
     const s = this.live(this.token(req));

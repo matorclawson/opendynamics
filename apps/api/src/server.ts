@@ -140,13 +140,9 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         }
         if (path === "/health") return reply(200, health());
         if (path === "/api/auth") return reply(200, { enrolled: !passkeys || passkeys.enrolled, signedIn });
-        const download = path === "/api/reports/pack.zip" || path === "/api/reports/ledger.csv";
-        if (!signedIn && !(download && passkeys!.mayView(url.searchParams.get("view") ?? "", path))) throw new UserError("sign in first", 401);
+        if (!signedIn) throw new UserError("sign in first", 401);
         if (passkeys && path === "/api/auth/passkeys") return reply(200, passkeys.list());
-        if (path === "/api/config") {
-          const views = passkeys && Object.fromEntries(["ledger.csv", "pack.zip"].map((f) => [f, passkeys.viewKey(req, `/api/reports/${f}`)]));
-          return reply(200, { previewPort: previewPort(), version, build, user: userName(), ...(views && { views }) });
-        }
+        if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, user: userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
         if (path === "/api/accounts") return reply(200, books.accounts());

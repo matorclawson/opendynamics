@@ -99,7 +99,6 @@ async function load() {
   try {
     const config = await api("/api/config");
     state.previewPort = config.previewPort;
-    state.views = config.views;
     shell.who(config);
     state.accounts = (await api("/api/accounts")).filter((a) => a.type === "expense");
     $("form").elements.expenseAccount.replaceChildren(...state.accounts.map((a) => new Option(a.name, a.id)));
