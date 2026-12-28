@@ -929,3 +929,13 @@ test("while the start page is being fetched, no old list is shown as current", (
   assert.equal($("activity-loading").hidden, true);
   globalThis.fetch = real;
 }));
+
+test("updates have their own address, and an old tab bookmark arrives there", () => withUi(async ({ $, nav, click }) => {
+  click("/settings?tab=updates");
+  assert.equal(nav.url(), "/settings/updates");
+  assert.equal($("page-updates").hidden, false);
+  assert.equal($("page-settings").hidden, true);
+  click("/settings/about");
+  assert.equal($("page-updates").hidden, true);
+  assert.equal($("page-settings").hidden, false);
+}));
