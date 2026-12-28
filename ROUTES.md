@@ -17,7 +17,8 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 | `/bank/import` |  | `apps/web/public/pages/bank/page.js` | `apps/api/src/books.ts` |
 | `/reports/expenses` | `/reports` | `apps/web/public/pages/reports/page.js` | `apps/api/src/books.ts` |
 | `/reports/trial-balance` |  | `apps/web/public/pages/reports/page.js` | `apps/api/src/books.ts` |
-| `/settings/about` | `/settings`, `/settings?tab=about` | `apps/web/public/pages/settings/page.js` | `apps/api/src/server.ts`, `apps/api/src/passkey.ts` |
+| `/settings/about` | `/settings`, `/settings?tab=about` | `apps/web/public/pages/settings/page.js` | `apps/api/src/server.ts` |
+| `/settings/security` | `/settings?tab=security` | `apps/web/public/pages/settings/page.js` | `apps/api/src/passkey.ts` |
 | `/settings/updates` | `/settings?tab=updates` | `apps/web/public/pages/settings/page.js` | `apps/api/src/updates.ts` |
 
 ## API
@@ -35,6 +36,8 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 | GET | `/api/auth/passkeys` | `apps/api/src/passkey.ts` | `apps/web/public/pages/settings/page.js` |
 | POST | `/api/auth/add-options` | `apps/api/src/passkey.ts` | `apps/web/public/shell/signin.js` |
 | POST | `/api/auth/add` | `apps/api/src/passkey.ts` | `apps/web/public/shell/signin.js` |
+| POST | `/api/auth/rename` | `apps/api/src/passkey.ts` | `apps/web/public/pages/settings/page.js` |
+| POST | `/api/auth/username` | `apps/api/src/passkey.ts` | `apps/web/public/pages/settings/page.js` |
 | POST | `/api/auth/remove` | `apps/api/src/passkey.ts` | `apps/web/public/pages/settings/page.js` |
 | POST | `/api/updates/check` | `apps/api/src/updates.ts` | `apps/web/public/pages/settings/page.js` |
 | GET | `/api/config` | `apps/api/src/server.ts` | `apps/web/public/app.js` |

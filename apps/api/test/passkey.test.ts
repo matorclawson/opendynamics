@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -221,4 +221,28 @@ test("the first passkey takes the name given at setup", async (t) => {
   const s = await start(t);
   const { token } = await enrolled(s, authenticator(), " This Mac ");
   assert.equal((await s.call("GET", "/api/auth/passkeys", undefined, as(token))).json[0].name, "This Mac");
+});
+
+test("renaming a passkey or the owner takes a fresh signature, survives other changes and is recorded", async (t) => {
+  const { dir, passkeys, call, origin } = await start(t);
+  const key = authenticator();
+  const made = key.create((await call("POST", "/api/auth/enroll-options", { code: passkeys.setupCode })).json.challenge, origin);
+  const { token } = await call("POST", "/api/auth/enroll", { ...made, code: passkeys.setupCode, name: "Laptop" });
+  const as = { authorization: `Bearer ${token}` };
+  const proof = async () => key.get((await call("POST", "/api/auth/sign-in-options", {})).json.challenge, origin);
+
+  assert.equal((await call("POST", "/api/auth/username", { username: "Ada" }, as)).status, 400, "a session alone changes nothing");
+  assert.equal((await call("POST", "/api/auth/username", { username: "Ada", ...await proof() })).status, 401, "nor a signature without a session");
+  for (const bad of ["  ", "a".repeat(41), "A\u202eda", "A\nda"])
+    assert.equal((await call("POST", "/api/auth/username", { username: bad, ...await proof() }, as)).status, 400, JSON.stringify(bad));
+  assert.equal((await call("POST", "/api/auth/username", { username: " Ada ", ...await proof() }, as)).status, 200);
+  assert.equal((await call("GET", "/api/config", undefined, as)).json.user, "Ada");
+  assert.equal((await call("POST", "/api/auth/rename", { passkey: key.id, name: "Desk", ...await proof() }, as)).status, 200);
+  assert.equal((await call("POST", "/api/auth/rename", { passkey: "nobody", name: "Desk", ...await proof() }, as)).status, 403);
+  assert.deepEqual((await call("GET", "/api/auth/passkeys", undefined, as)).json.map((c: { name: string }) => c.name), ["Desk"]);
+  assert.equal(passkeys.username, "Ada");
+
+  const log = readFileSync(join(dir, "security.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(log.map((e) => [e.event, e.by]), [["passkey added", key.id], ["name changed", key.id], ["passkey renamed", key.id]]);
+  assert.equal(statSync(join(dir, "security.log")).mode & 0o777, 0o600);
 });
