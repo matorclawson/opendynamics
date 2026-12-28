@@ -906,3 +906,26 @@ test("a failed refresh leaves no old list on the start page, and can be tried ag
   assert.equal($("activity").children.length, 1);
   assert.equal($("activity-failed").hidden, true);
 }));
+
+test("while the start page is being fetched, no old list is shown as current", () => withUi(async ({ $, upload, click }) => {
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((ok) => setTimeout(ok, 5)); };
+  await upload("a");
+  click("/activity");
+  await settle();
+  assert.equal($("activity").children.length, 1);
+  const real = globalThis.fetch;
+  let release = () => {};
+  const held = new Promise<void>((ok) => { release = ok; });
+  globalThis.fetch = (async (path: string, options?: RequestInit) => { if (path === "/activity") await held; return real(path, options); }) as typeof fetch;
+  click("/bank");
+  click("/activity");
+  await settle();
+  assert.equal($("activity").children.length, 0);
+  assert.equal($("activity-empty").hidden, true);
+  assert.equal($("activity-loading").hidden, false);
+  release();
+  await settle();
+  assert.equal($("activity").children.length, 1);
+  assert.equal($("activity-loading").hidden, true);
+  globalThis.fetch = real;
+}));
