@@ -20,17 +20,24 @@ const health = () => new Promise<{ version?: string; commit?: string }>((ok) => 
   }).on("timeout", function (this: { destroy(): void }) { this.destroy(); }).on("error", () => ok({}));
 });
 
-try {
-  // Taken away first, so one request is one run. As the books' owner: it is the app's file.
-  // Only a file or a link goes: a folder by that name is nothing the app's request makes, and is left with what it holds.
+// The request stays until the lock is held, or until why there will be no run is in the history: the app sees one or
+// the other at every moment. It goes once, so one asked for after this run is not taken with it. As the books' owner: it
+// is the app's file. Only a file or a link goes: a folder by that name is left with what it holds.
+let taken = false;
+const take = () => {
+  if (taken) return;
   asOwner(dataDir, () => rmSync(join(dataDir, requestFile), { force: true }));
+  taken = true;
+};
+
+async function run(): Promise<void> {
   const key = releaseKey(join(root, "release-public.pem"));
   if (!key) {
     const why = `no release key at ${join(root, "release-public.pem")}: nothing can be verified`;
     note(root, { at: new Date().toISOString(), event: "not installed", why });
     throw new Error(why);
   }
-  const installed = await upgrade({ root, dataDir, key, service: {
+  const installed = await upgrade({ root, dataDir, key, locked: take, service: {
     stop: () => systemctl("stop"),
     start: () => systemctl("start"),
     async answers(release) {
@@ -43,6 +50,10 @@ try {
     },
   } });
   console.log(`Upgraded to ${installed.version}.`);
+}
+
+try {
+  try { await run(); } finally { take(); }
 } catch (e) {
   console.error((e as Error).message);
   process.exitCode = 1;

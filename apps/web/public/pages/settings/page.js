@@ -43,6 +43,7 @@ export function createSettings({ state, guard, renamed }) {
     const line = ({ at, event, from, to, why }) => el("li", `${at.slice(0, 16).replace("T", " ")} UTC · ${[from, to].filter(Boolean).join(" → ")} · ${event}${why ? `: ${why}` : ""}`);
     $("update-history").replaceChildren(...(history.runs.length ? history.runs.map(line) : [el("li", "No upgrade has run yet.")]));
   }
+  $("update-refresh").onclick = guard(upgrades);
   $("update-install").onclick = guard(async () => {
     if (!confirm("Install the newest verified release? OpenDynamics stops while it upgrades, and you sign in again.")) return;
     await passkey(async () => postJson("/api/updates/install", await prove()));

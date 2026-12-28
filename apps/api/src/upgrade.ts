@@ -108,8 +108,8 @@ function putBack(dataDir: string, saved: Buffer, stamp: string, publish: typeof 
   }
 }
 
-export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync }:
-  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync }): Promise<Release> {
+export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync, locked }:
+  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync; locked?: () => void }): Promise<Release> {
   const current = join(root, "current"), lock = join(root, lockFile);
   try { writeFileSync(lock, `${process.pid}\n`, { flag: "wx" }); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
@@ -119,6 +119,8 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
     throw new Error(why);
   }
   try {
+    // From here the lock says a run is under way, so whatever asked for it can be put away.
+    locked?.();
     const before = readlinkSync(current), from = releaseAt(current);
     // Downloaded and verified while the old version still serves.
     const to = await stageUpdate(key, from.version, join(root, "releases"), get).catch((e: Error) => {

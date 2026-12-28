@@ -107,7 +107,11 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
 
   // While a release is still on its way down, the app can say one is running.
   const seen: boolean[] = [];
-  const installed = await upgrade({ root, dataDir, key: publicKey, service: service(() => true, () => add("written by the new release")),
+  const app = installedAt(root, dataDir);
+  asOwner(dataDir, () => app.ask());
+  const installed = await upgrade({
+    // The request is still there when the lock appears, so there is no moment with neither.
+    locked: () => { assert.deepEqual(app.busy(), { waiting: true, running: true }); asOwner(dataDir, () => rmSync(join(dataDir, "upgrade.request"))); }, root, dataDir, key: publicKey, service: service(() => true, () => add("written by the new release")),
     get: (async (u: string) => { seen.push(installedAt(root, dataDir).busy().running); return get(u); }) as unknown as typeof fetch });
   assert.ok(seen.length > 0 && seen.every(Boolean));
   assert.equal(installed.version, built.version);
@@ -217,6 +221,15 @@ test("the updater takes the request away before anything else, without following
   assert.throws(() => lstatSync(request), /ENOENT/);
   assert.equal(readFileSync(victim, "utf8"), "untouched");
   assert.match(readFileSync(join(root, "history.jsonl"), "utf8"), /not installed.*no release key/);
+
+  // A run refused for a lock still takes its request away, or it would be started again and again.
+  writeFileSync(join(root, "release-public.pem"), publicKey.export({ type: "spki", format: "pem" }));
+  writeFileSync(join(root, "upgrade.lock"), "1\n");
+  asOwner(dataDir, () => writeFileSync(request, ""));
+  assert.equal(spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir }, timeout: 20_000 }).status, 1);
+  assert.equal(existsSync(request), false);
+  assert.match(readFileSync(join(root, "history.jsonl"), "utf8"), /already running/);
+  rmSync(join(root, "upgrade.lock"));
 
   asOwner(dataDir, () => { mkdirSync(request); writeFileSync(join(request, "theirs"), "kept"); });
   const again = spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir }, timeout: 20_000 });
