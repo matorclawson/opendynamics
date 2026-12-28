@@ -120,7 +120,7 @@ export function createShell({ records, navigate, isBusy, onDocument, step }) {
     },
     route(match, current) {
       rail(false);
-      for (const id of ["page-activity", "page-inbox", "page-bank", "page-expenses", "page-tb", "page-settings", "page-security", "page-updates", "page-notfound"])
+      for (const id of ["page-login", "page-activity", "page-inbox", "page-bank", "page-expenses", "page-tb", "page-settings", "page-security", "page-updates", "page-notfound"])
         $(id).hidden = id !== (match?.page ?? "page-notfound");
       for (const n of NAV) $(`nav-${n}`).setAttribute("aria-current", match?.nav === n ? "page" : "false");
       const crumbs = match?.crumbs ?? [["Not found"]];

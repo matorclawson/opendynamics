@@ -10,7 +10,8 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 
 | Canonical Path | Redirects From | Frontend View File | Backend Handler / API File |
 | --- | --- | --- | --- |
-| `/activity` | `/` | `apps/web/public/pages/activity/page.js` | `apps/api/src/activity.ts` |
+| `/login/reset` |  | `apps/web/public/shell/signin.js` | `apps/api/src/recovery.ts` |
+| `/activity` | `/`, `/login` | `apps/web/public/pages/activity/page.js` | `apps/api/src/activity.ts` |
 | `/inbox` |  | `apps/web/public/pages/inbox/page.js` | `apps/api/src/books.ts` |
 | `/inbox/:documentId` |  | `apps/web/public/pages/inbox/page.js` | `apps/api/src/books.ts` |
 | `/bank` |  | `apps/web/public/pages/bank/page.js` | `apps/api/src/books.ts` |
@@ -32,6 +33,9 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 | POST | `/api/auth/enroll` | `apps/api/src/passkey.ts` | `apps/web/public/shell/signin.js` |
 | POST | `/api/auth/sign-in-options` | `apps/api/src/passkey.ts` | `apps/web/public/shell/signin.js` |
 | POST | `/api/auth/sign-in` | `apps/api/src/passkey.ts` | `apps/web/public/shell/signin.js` |
+| POST | `/api/auth/recover-start` | `apps/api/src/recovery.ts` | `apps/web/public/shell/signin.js` |
+| POST | `/api/auth/recover-options` | `apps/api/src/passkey.ts` | `apps/web/public/shell/signin.js` |
+| POST | `/api/auth/recover` | `apps/api/src/passkey.ts` | `apps/web/public/shell/signin.js` |
 | POST | `/api/auth/sign-out` | `apps/api/src/passkey.ts` | `apps/web/public/pages/settings/page.js` |
 | GET | `/api/auth/passkeys` | `apps/api/src/passkey.ts` | `apps/web/public/pages/settings/page.js` |
 | POST | `/api/auth/add-options` | `apps/api/src/passkey.ts` | `apps/web/public/shell/signin.js` |

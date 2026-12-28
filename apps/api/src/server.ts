@@ -26,6 +26,9 @@ const STATIC = new Map([
 ].map((f) => [`/${f}`, f]));
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 
+// A session can end while a request is still arriving. What must hold once it has is kept here.
+const stillAllowed = new WeakMap<IncomingMessage, () => void>();
+
 async function body(req: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let n = 0;
@@ -34,6 +37,7 @@ async function body(req: IncomingMessage, limit: number): Promise<Buffer> {
     if (n > limit) throw new UserError("request body too large", 413);
     chunks.push(c as Buffer);
   }
+  stillAllowed.get(req)?.();
   return Buffer.concat(chunks);
 }
 
@@ -132,7 +136,8 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
   updates = () => checkForUpdate(releaseKey(process.env["OPENDYNAMICS_RELEASE_KEY"] ?? root + "release-public.pem"), version),
   site?: Site): Server {
   // What a stranger can ask: limited by caller when served to the internet.
-  const open = ["/api/auth/enroll-options", "/api/auth/enroll", "/api/auth/sign-in-options", "/api/auth/sign-in"];
+  const open = ["/api/auth/enroll-options", "/api/auth/enroll", "/api/auth/sign-in-options", "/api/auth/sign-in",
+    "/api/auth/recover-start", "/api/auth/recover-options", "/api/auth/recover"];
   return createServer(async (req, res) => {
     const reply = (status: number, v: unknown) => send(res, status, "application/json", JSON.stringify(v));
     try {
@@ -212,6 +217,15 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
             const o = await strings(["code", "publicKey", "name", ...response]);
             return signIn(passkeys.enroll(o["code"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }, o["name"]!, who));
           }
+          if (path === "/api/auth/recover-start") { await strings([]); return reply(200, passkeys.recoveryStart(who)); }
+          if (path === "/api/auth/recover-options") {
+            const o = await strings(["secret", "token"]);
+            return reply(200, passkeys.recoveryOptions(o["secret"]!, o["token"]!, who));
+          }
+          if (path === "/api/auth/recover") {
+            const o = await strings(["secret", "token", "publicKey", "name", ...response]);
+            return signIn(passkeys.recover(o["secret"]!, o["token"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }, o["name"]!));
+          }
           if (path === "/api/auth/sign-in-options") { await strings([]); return reply(200, passkeys.signInOptions(who)); }
           if (path === "/api/auth/sign-in") {
             const o = await strings(["signature", ...response]);
@@ -219,6 +233,14 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           }
         }
         if (!signedIn) throw new UserError("sign in first", 401);
+        // Asked again after every wait that comes before a change.
+        const still = () => { if (passkeys && !passkeys.signedIn(req)) throw new UserError("sign in first", 401); };
+        stillAllowed.set(req, still);
+        const approve = async (what: Parameters<ApprovalGate["approve"]>[0]) => {
+          const { approved } = await gate.approve(what);
+          still();
+          return approved;
+        };
         if (passkeys && path.startsWith("/api/auth/")) {
           const at = site?.app ?? `http://localhost:${appPort}`;
           const strings = async (keys: readonly string[]) => {
@@ -292,13 +314,15 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (s) {
           if (!runner) throw new UserError("no extraction runner is configured", 501);
           const c = books.content(s[1]!);
-          return reply(200, { verified: false, proposal: await propose(runner, c.bytes, c.mediaType) });
+          const proposal = await propose(runner, c.bytes, c.mediaType);
+          still();
+          return reply(200, { verified: false, proposal });
         }
         if (path === "/api/advances") {
           const o = await json(req, ["bankId", "currency", "revision", "vendor"]);
           if (typeof o["bankId"] !== "string" || typeof o["currency"] !== "string" || typeof o["vendor"] !== "string" || typeof o["revision"] !== "bigint")
             throw new UserError("bankId, currency and vendor must be strings and revision an integer");
-          if (!(await gate.approve({ documentId: o["bankId"], reviewVersion: o["revision"] })).approved) throw new UserError("payment not approved", 403);
+          if (!await approve({ documentId: o["bankId"], reviewVersion: o["revision"] })) throw new UserError("payment not approved", 403);
           return reply(201, books.recordAdvance({ bankId: o["bankId"], currency: o["currency"], revision: o["revision"], vendor: o["vendor"] }));
         }
         const advance = /^\/api\/advances\/([0-9a-f-]{36})\/(apply|reverse)$/.exec(path);
@@ -342,13 +366,13 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           if (m[2] === "post") {
             const { reviewVersion } = await json(req, ["reviewVersion"]);
             if (typeof reviewVersion !== "bigint") throw new UserError("reviewVersion must be an integer");
-            if (!(await gate.approve({ documentId: id, reviewVersion })).approved) throw new UserError("posting not approved", 403);
+            if (!await approve({ documentId: id, reviewVersion })) throw new UserError("posting not approved", 403);
             return reply(201, books.post(id, reviewVersion));
           }
           if (m[2] === "match") {
             const o = await json(req, ["bankId", "revision"]);
             if (typeof o["bankId"] !== "string" || typeof o["revision"] !== "bigint") throw new UserError("bankId must be a string and revision an integer");
-            if (!(await gate.approve({ documentId: id, reviewVersion: o["revision"] })).approved) throw new UserError("payment not approved", 403);
+            if (!await approve({ documentId: id, reviewVersion: o["revision"] })) throw new UserError("payment not approved", 403);
             return reply(201, books.match(id, o["bankId"], o["revision"]));
           }
           const { date } = await json(req, ["date"]);

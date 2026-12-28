@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Books } from "./books.ts";
 import { createApp, createPreview, type Site } from "./server.ts";
 import { Passkeys } from "./passkey.ts";
+import { confirmRequest } from "./recovery.ts";
 
 const port = Number(process.env["OPENDYNAMICS_PORT"] ?? 4173);
 const previewPort = Number(process.env["OPENDYNAMICS_PREVIEW_PORT"] ?? port + 1);
@@ -26,6 +27,17 @@ const app = origin("OPENDYNAMICS_URL"), preview = origin("OPENDYNAMICS_PREVIEW_U
 if (!app !== !preview) throw new Error("set both OPENDYNAMICS_URL and OPENDYNAMICS_PREVIEW_URL, or neither");
 if (app && app === preview) throw new Error("originals need an address of their own: OPENDYNAMICS_PREVIEW_URL must differ from OPENDYNAMICS_URL");
 const site: Site | undefined = app ? { app, preview: preview! } : undefined;
+// `npm start -- auth reset <code>`: confirms a reset started in a browser, from the machine that holds the books.
+if (process.argv[2] === "auth" && process.argv[3] === "reset") {
+  try {
+    const { token, from, started } = confirmRequest(dataDir, process.argv[4] ?? "");
+    console.log(`A reset was started at ${started}${from ? ` from ${from}` : ""}. Go on only if that was you: whoever gets this token and started it takes over these books.\n\nConfirmation token: ${token}`);
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exit(1);
+  }
+  process.exit(0);
+}
 const books = new Books(dataDir);
 const passkeys = new Passkeys(dataDir, Date.now, site ? new URL(site.app).hostname : undefined);
 // "localhost" is both loopback addresses, and browsers usually try [::1] first. Both are held, so that no other
