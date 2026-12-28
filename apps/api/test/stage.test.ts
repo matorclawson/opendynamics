@@ -29,11 +29,17 @@ test("the newest release is unpacked beside the others only when every check pas
   assert.equal(existsSync(releases), false, "nothing is written before the bytes are checked");
 
   writeFileSync(join(out, name), archive);
-  const staged = await stageUpdate(publicKey, "0.0.1", releases, get);
+  const [staged, beside] = await Promise.all([stageUpdate(publicKey, "0.0.1", releases, get), stageUpdate(publicKey, "0.0.1", releases, get)]);
+  assert.deepEqual(beside, staged);
   assert.equal(staged.commit, built.commit);
   assert.ok(existsSync(join(staged.directory, "apps/api/src/main.ts")));
   assert.deepEqual(readdirSync(releases), [built.version]); // no work left behind
 
+  assert.deepEqual(await stageUpdate(publicKey, "0.0.1", releases, get), staged);
+  const module = join(staged.directory, "apps/api/src/server.ts"), intact = readFileSync(module);
+  rmSync(module);
+  await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "a file gone missing");
+  writeFileSync(module, intact);
   assert.deepEqual(await stageUpdate(publicKey, "0.0.1", releases, get), staged);
   writeFileSync(join(staged.directory, "RELEASE.json"), JSON.stringify({ version: built.version, commit: "b".repeat(40), released_at: built.released_at }));
   await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/);

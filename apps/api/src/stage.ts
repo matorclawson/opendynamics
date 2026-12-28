@@ -4,12 +4,22 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash, type KeyObject } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parseRelease, releaseFile, type Release } from "./release.ts";
 import { assetOf, compare, download, newestRelease } from "./updates.ts";
 
 const ARCHIVE_LIMIT = 50_000_000;
+
+/** Every file, link and folder under `root`, with what it holds. */
+function contents(root: string): string {
+  return (readdirSync(root, { recursive: true }) as string[]).sort().map((path) => {
+    const at = join(root, path), info = lstatSync(at);
+    const held = info.isSymbolicLink() ? readlinkSync(at) : info.isFile() ? createHash("sha256").update(readFileSync(at)).digest("hex") : "";
+    // The kind of entry, not its permissions: those follow whoever unpacked it.
+    return JSON.stringify([path, info.mode & 0o170000, held]);
+  }).join("\n");
+}
 
 /** `releases/<version>` holds a whole release or does not exist: it appears by one rename, after every check. */
 export async function stageUpdate(key: KeyObject, running: string, releases: string, get: typeof fetch = fetch): Promise<Release & { directory: string }> {
@@ -25,10 +35,6 @@ export async function stageUpdate(key: KeyObject, running: string, releases: str
     const r = parseRelease(readFileSync(join(at, releaseFile), "utf8"));
     return r.version === version && r.commit === commit && r.released_at === released_at && existsSync(join(at, "apps/api/src/main.ts"));
   };
-  if (existsSync(directory)) {
-    if (holds(directory)) return staged;
-    throw new Error(`${directory} holds something else`);
-  }
   const archive = assetOf(newest.assets, newest.tag, source.file);
   if (!archive) throw new Error(`${newest.tag} has no ${source.file}`);
   const bytes = await download(get, archive.browser_download_url, ARCHIVE_LIMIT, 120_000);
@@ -41,7 +47,13 @@ export async function stageUpdate(key: KeyObject, running: string, releases: str
     if (tar.status !== 0) throw new Error(`${source.file} could not be unpacked: ${tar.error?.message ?? tar.stderr.toString().trim()}`);
     const unpacked = join(work, `opendynamics-${version}`);
     if (!holds(unpacked)) throw new Error(`${source.file} does not hold the release the manifest describes`);
-    renameSync(unpacked, directory);
+    try {
+      renameSync(unpacked, directory);
+    } catch (e) {
+      // Already there, from an earlier run or one running beside this: it counts only if nothing differs.
+      if (!["ENOTEMPTY", "EEXIST", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      if (!lstatSync(directory).isDirectory() || contents(directory) !== contents(unpacked)) throw new Error(`${directory} holds something else`);
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
