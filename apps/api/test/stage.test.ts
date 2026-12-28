@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { archiveName } from "../src/release.ts";
@@ -52,6 +52,11 @@ test("the newest release is unpacked beside the others only when every check pas
   rmSync(module);
   await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "a file gone missing");
   writeFileSync(module, intact);
+  assert.deepEqual(await stageUpdate(publicKey, "0.0.1", releases, get), staged);
+  const script = join(staged.directory, "scripts/check-zeo-tokens.mjs");
+  chmodSync(script, 0o644);
+  await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "a script no longer runnable");
+  chmodSync(script, 0o700); // other permissions are the unpacker's own
   assert.deepEqual(await stageUpdate(publicKey, "0.0.1", releases, get), staged);
   writeFileSync(join(staged.directory, "RELEASE.json"), JSON.stringify({ version: built.version, commit: "b".repeat(40), released_at: built.released_at }));
   await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/);

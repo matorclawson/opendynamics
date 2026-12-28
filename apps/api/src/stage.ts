@@ -16,8 +16,8 @@ function contents(root: string): string {
   return (readdirSync(root, { recursive: true }) as string[]).sort().map((path) => {
     const at = join(root, path), info = lstatSync(at);
     const held = info.isSymbolicLink() ? readlinkSync(at) : info.isFile() ? createHash("sha256").update(readFileSync(at)).digest("hex") : "";
-    // The kind of entry, not its permissions: those follow whoever unpacked it.
-    return JSON.stringify([path, info.mode & 0o170000, held]);
+    // The kind of entry and whether it can be run. Other permissions follow whoever unpacked it.
+    return JSON.stringify([path, info.mode & 0o170100, held]);
   }).join("\n");
 }
 
