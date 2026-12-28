@@ -11,7 +11,7 @@ const DB = "books.sqlite", MANIFEST = "manifest.json";
 const hashFile = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex");
 const sync = (p: string) => { const fd = openSync(p, "r"); try { fsyncSync(fd); } finally { closeSync(fd); } };
 
-interface Manifest { database: string; originals: string[] }
+export interface Manifest { database: string; originals: string[] }
 
 function emptyDirectory(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
