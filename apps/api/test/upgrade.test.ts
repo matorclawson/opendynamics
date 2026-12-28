@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Books } from "../src/books.ts";
@@ -42,17 +42,37 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
   assert.equal(count(), 1, "the books are as they were");
   assert.ok(readdirSync(dataDir).some((f) => f.startsWith("books.sqlite.failed-")), "what it left is kept");
   assert.deepEqual(calls, ["stop", `start releases/${built.version}`, "stop", "start releases/old"]);
-  assert.deepEqual(history(), ["failed, rolled back"]);
+  assert.deepEqual(history(), ["started", "failed, rolled back"]);
+  assert.ok(!readdirSync(dataDir).some((f) => f.includes(".restoring-")));
   assert.equal(statSync(join(root, "releases")).mode & 0o777, 0o755);
   assert.equal(statSync(join(root, "releases", built.version)).mode & 0o777, 0o755);
 
   await assert.rejects(run(service(() => false)), /DOES NOT ANSWER/);
   assert.equal(history().at(-1), "failed, and the old version does not answer");
 
+  // A failure while the books are saved: nothing was switched, and the old version is started again.
+  renameSync(join(root, "backups"), join(root, "backups.old"));
+  writeFileSync(join(root, "backups"), "not a folder");
+  calls.length = 0;
+  await assert.rejects(run(service(() => true)), /0\.0\.1 is running again/);
+  assert.deepEqual(calls, ["stop", "start releases/old"]);
+  rmSync(join(root, "backups"));
+
+  // A service that will not stop is not restored under, and nothing is left unsaid.
+  let stops = 0;
+  await assert.rejects(run({ ...service(() => false), stop: () => { if (++stops > 1) throw new Error("stop refused"); } }), /NOT restored.*stop: stop refused/);
+  assert.equal(history().at(-1), "failed, books not restored, left stopped");
+  assert.equal(readlinkSync(join(root, "current")), "releases/old");
+
+  // So is a restore that fails: the database is left whole, not half written.
+  const before = count();
+  await assert.rejects(run(service(() => false, () => { for (const f of readdirSync(join(root, "backups"))) rmSync(join(root, "backups", f, "manifest.json"), { force: true }); })), /NOT restored.*restore the books/);
+  assert.equal(count(), before);
+
   const installed = await run(service(() => true, () => add("written by the new release")));
   assert.equal(installed.version, built.version);
   assert.equal(readlinkSync(join(root, "current")), `releases/${built.version}`);
-  assert.equal(count(), 2);
+  assert.equal(count(), before + 1);
   assert.equal(history().at(-1), "installed");
   assert.equal(existsSync(join(root, "upgrade.lock")), false);
 

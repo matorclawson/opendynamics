@@ -4,7 +4,7 @@
  *
  * `root` holds releases/, current (a link into it), backups/ and history.jsonl.
  */
-import { appendFileSync, chownSync, copyFileSync, existsSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, chownSync, closeSync, copyFileSync, existsSync, fsyncSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { KeyObject } from "node:crypto";
 import { backup, verify } from "./backup.ts";
@@ -28,21 +28,37 @@ function point(current: string, target: string): void {
   renameSync(next, current);
 }
 
+const DATABASE = ["books.sqlite", "books.sqlite-wal", "books.sqlite-shm", "books.sqlite-journal"];
+
 /** Run as root, a file written among the books would be one the service cannot open. */
-function hand(dataDir: string): void {
+function hand(dataDir: string, names = DATABASE): void {
   if (process.getuid?.() !== 0) return;
   const { uid, gid } = statSync(dataDir);
-  for (const name of ["books.sqlite", "books.sqlite-wal", "books.sqlite-shm"])
-    if (existsSync(join(dataDir, name))) chownSync(join(dataDir, name), uid, gid);
+  for (const name of names) if (existsSync(join(dataDir, name))) chownSync(join(dataDir, name), uid, gid);
 }
 
-/** Put the database back as it was; the one the failed release left is kept beside it. Originals are never removed. */
+/**
+ * Put the database back as it was. What the failed release left is first kept beside it, with its sidecars, under
+ * names SQLite reads together. The replacement is made and checked aside and takes the place by one rename, so the
+ * database is never half written. Originals are never removed.
+ */
 function putBack(dataDir: string, copy: string, stamp: string): void {
   verify(copy);
-  const books = join(dataDir, "books.sqlite");
-  copyFileSync(books, `${books}.failed-${stamp}`);
-  for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(books + suffix, { force: true });
-  copyFileSync(join(copy, "books.sqlite"), books); // over the file that is there, which keeps its owner
+  const books = join(dataDir, "books.sqlite"), failed = `${books}.failed-${stamp}`, next = `${books}.restoring-${stamp}`;
+  for (const suffix of ["", "-wal", "-journal"]) if (existsSync(books + suffix)) copyFileSync(books + suffix, failed + suffix);
+  try {
+    copyFileSync(join(copy, "books.sqlite"), next);
+    chmodSync(next, 0o600);
+    if (!readFileSync(next).equals(readFileSync(join(copy, "books.sqlite")))) throw new Error("the restored copy differs from the backup");
+    const fd = openSync(next, "r");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+    hand(dataDir, [`books.sqlite.restoring-${stamp}`]);
+    // Sidecars of the database being replaced must not be read into the restored one.
+    for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(books + suffix, { force: true });
+    renameSync(next, books);
+  } finally {
+    rmSync(next, { force: true });
+  }
 }
 
 export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now }:
@@ -61,8 +77,10 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
       appendFileSync(join(root, "history.jsonl"), `${JSON.stringify({ at: new Date(now()).toISOString(), event, from: from.version, to: to.version, ...detail })}\n`);
     const copy = join(root, "backups", stamp);
     let switched = false;
-    service.stop();
+    // Written before anything stops: a run that is cut off leaves this behind.
+    record("started", { backup: copy });
     try {
+      service.stop();
       backup(dataDir, copy);
       hand(dataDir);
       point(current, relative(root, to.directory));
@@ -71,17 +89,26 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
       if (!await service.answers(to)) throw new Error(`${to.version} did not answer`);
     } catch (e) {
       const why = (e as Error).message;
-      service.stop();
+      // Every step of the way back is tried, and what could not be done is said.
+      const trouble: string[] = [];
+      const attempt = (step: string, work: () => void) => {
+        try { work(); return true; } catch (failure) { trouble.push(`${step}: ${(failure as Error).message}`); return false; }
+      };
+      let usable = true;
       if (switched) {
-        point(current, before);
-        // It may have changed the database before failing, and the old version refuses what it does not know.
-        putBack(dataDir, copy, stamp);
-        hand(dataDir);
+        const stopped = attempt("stop", () => service.stop());
+        const pointed = attempt("point back", () => point(current, before));
+        // It may have changed the database before failing. Never under a running service.
+        usable = pointed && stopped && attempt("restore the books", () => putBack(dataDir, copy, stamp));
       }
-      service.start();
-      const back = await service.answers(from);
-      record(back ? "failed, rolled back" : "failed, and the old version does not answer", { why, backup: copy });
-      throw new Error(`the upgrade to ${to.version} failed (${why}); ${back ? `${from.version} is running again` : `${from.version} DOES NOT ANSWER: see ${copy}`}`);
+      attempt("hand the books back", () => hand(dataDir));
+      // Books that could not be put back are not served: the service stays stopped for the operator.
+      if (usable) attempt("start", () => service.start());
+      const back = usable && await service.answers(from).catch(() => false);
+      const event = back ? "failed, rolled back" : usable ? "failed, and the old version does not answer" : "failed, books not restored, left stopped";
+      attempt("record", () => record(event, { why, backup: copy, ...(trouble.length && { trouble: trouble.join("; ") }) }));
+      const state = back ? `${from.version} is running again` : usable ? `${from.version} DOES NOT ANSWER` : "the books were NOT restored and the service is left stopped";
+      throw new Error(`the upgrade to ${to.version} failed (${why}); ${state}. Backup: ${copy}${trouble.length ? `. Also: ${trouble.join("; ")}` : ""}`);
     }
     record("installed", { backup: copy });
     return to;
