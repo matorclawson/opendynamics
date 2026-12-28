@@ -47,13 +47,19 @@ export async function stageUpdate(key: KeyObject, running: string, releases: str
     if (tar.status !== 0) throw new Error(`${source.file} could not be unpacked: ${tar.error?.message ?? tar.stderr.toString().trim()}`);
     const unpacked = join(work, `opendynamics-${version}`);
     if (!holds(unpacked)) throw new Error(`${source.file} does not hold the release the manifest describes`);
-    try {
-      renameSync(unpacked, directory);
-    } catch (e) {
-      // Already there, from an earlier run or one running beside this: it counts only if nothing differs.
-      if (!["ENOTEMPTY", "EEXIST", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
-      if (!lstatSync(directory).isDirectory() || contents(directory) !== contents(unpacked)) throw new Error(`${directory} holds something else`);
+    // Rename alone would replace an empty directory, so whatever is already there is left and compared instead. Node
+    // has no no-replace rename: another staging run can only appear here whole, and makes the rename fail.
+    let installed = false;
+    if (!lstatSync(directory, { throwIfNoEntry: false })) {
+      try {
+        renameSync(unpacked, directory);
+        installed = true;
+      } catch (e) {
+        if (!["ENOTEMPTY", "EEXIST", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      }
     }
+    // Already there, from an earlier run or one running beside this: it counts only if nothing differs.
+    if (!installed && (!lstatSync(directory).isDirectory() || contents(directory) !== contents(unpacked))) throw new Error(`${directory} holds something else`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

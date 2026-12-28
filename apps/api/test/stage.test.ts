@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { archiveName } from "../src/release.ts";
@@ -29,6 +29,11 @@ test("the newest release is unpacked beside the others only when every check pas
   assert.equal(existsSync(releases), false, "nothing is written before the bytes are checked");
 
   writeFileSync(join(out, name), archive);
+  const empty = join(releases, built.version);
+  mkdirSync(empty, { recursive: true });
+  await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "an empty directory is not replaced");
+  assert.deepEqual(readdirSync(empty), []);
+  rmSync(empty, { recursive: true });
   const [staged, beside] = await Promise.all([stageUpdate(publicKey, "0.0.1", releases, get), stageUpdate(publicKey, "0.0.1", releases, get)]);
   assert.deepEqual(beside, staged);
   assert.equal(staged.commit, built.commit);
