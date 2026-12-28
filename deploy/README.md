@@ -64,6 +64,16 @@ sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/opendynamics /usr/bin/node \
 
 A backup on the same disk does not survive the disk: copy it elsewhere.
 
+**Lost passkeys**
+
+Open `https://books.example.com/login/reset`, press Start, and confirm the code it shows on the server, as the service's user:
+
+```sh
+sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/opendynamics /usr/bin/node /opt/opendynamics/current/apps/api/src/main.ts auth reset CODE
+```
+
+Paste the token it prints back into the page. Never do this for a code you did not start yourself.
+
 **Know before exposing it**
 
 - Originals and books are stored unencrypted in `/var/lib/opendynamics`.

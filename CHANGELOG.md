@@ -7,6 +7,7 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Lost passkeys can be recovered without email at `/login/reset`: confirm the code shown there with `npm start -- auth reset <code>` on the machine holding the books, then create a new passkey. It replaces the old ones.
 - Settings has a Security page, `/settings/security`: passkeys move there and can be renamed, and you can change the name shown for you. Each change asks for your passkey and is recorded with the passkeys, including which passkey allowed it.
 
 ### Changed
