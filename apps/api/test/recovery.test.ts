@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { checkRequest, confirmRequest, consumeRequest, forgetRequests, openRequest } from "../src/recovery.ts";
+import { Passkeys } from "../src/passkey.ts";
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const dir = (t: { after(fn: () => void): void }) => {
@@ -67,4 +68,13 @@ test("a confirmation that runs while a recovery spends the requests cannot bring
   assert.equal(await ended, 1, "and then finds nothing to confirm");
   assert.throws(() => checkRequest(data, secret, token), /does not match/);
   assert.throws(() => consumeRequest(data, secret, token), /does not match/);
+});
+
+test("a damaged request file is refused by a reset in the browser and cleared by reset-passkeys", (t) => {
+  const data = dir(t);
+  writeFileSync(join(data, "recovery.sqlite"), "not a database, not a database, not a database");
+  assert.throws(() => openRequest(data, ""), /not a database/);
+  Passkeys.reset(data);
+  assert.equal(existsSync(join(data, "recovery.sqlite")), false);
+  openRequest(data, "");
 });

@@ -4,7 +4,7 @@
  * passkey. Nothing is sent anywhere: custody of the data directory is the proof.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { closeSync, existsSync, openSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { UserError } from "./books.ts";
@@ -78,5 +78,11 @@ export const consumeRequest = (dataDir: string, secret: string, token: string, n
 
 /** Ends every waiting reset. */
 export function forgetRequests(dataDir: string): void {
-  if (existsSync(fileIn(dataDir))) locked(dataDir, Date.now(), (db) => db.exec("DELETE FROM request"));
+  if (!existsSync(fileIn(dataDir))) return;
+  try { locked(dataDir, Date.now(), (db) => db.exec("DELETE FROM request")); } catch (e) {
+    // A file that is no database holds nothing to keep, and must not stand in the way of `reset-passkeys`. A lock
+    // that is merely held is another matter.
+    if ((e as { errcode?: number }).errcode !== 26) throw e;
+    rmSync(fileIn(dataDir));
+  }
 }
