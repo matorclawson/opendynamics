@@ -2,9 +2,9 @@
  * Where the books are when nobody says. They were in `~/.opendynamics`; they belong under `ac.zeo` now. Both are read
  * until `opendynamics migrate-paths` has moved them.
  */
-import { closeSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { backup } from "./backup.ts";
 
@@ -25,11 +25,32 @@ export function places({ home = homedir(), platform = process.platform }: Where 
   };
 }
 
-/** Only "it is not there" is absence: books that cannot be looked at may well be there. */
+/** What is at this name, a link itself rather than what it leads to; nothing if nothing is. */
+function entry(path: string) {
+  try { return lstatSync(path); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
+}
+
+/**
+ * Only "it is not there" is absence. Books that cannot be looked at may well be there, and so may books behind a link
+ * that leads nowhere at the moment, such as to a disk that is not mounted.
+ */
 function there(path: string): boolean {
-  try { statSync(path); return true; } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw new Error(`cannot tell whether ${path} is there (${(e as Error).message}): make it readable to this user, or set OPENDYNAMICS_DATA`);
+  try {
+    try { statSync(path); return true; } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    // The nearest name on the way there that does exist: if it is a link, it leads nowhere.
+    let at = path, found = entry(at);
+    while (!found && dirname(at) !== at) found = entry((at = dirname(at)));
+    if (found?.isSymbolicLink()) {
+      try { statSync(at); } catch { throw new Error(`${at} is a link to something that is not there`); }
+    }
+    return false;
+  } catch (e) {
+    throw new Error(`cannot tell whether ${path} is there (${(e as Error).message}): make it reachable by this user, or set OPENDYNAMICS_DATA`);
   }
 }
 
@@ -117,14 +138,18 @@ function move(legacy: string, current: string, marker: string, now: number): str
   // Listed after the backup, which clears up what a crash left beside the database. The books go last: until they
   // move, the old folder is still where they are.
   const names = readdirSync(legacy).filter((n) => n !== "backups" && n !== inUse).sort((a, b) => Number(a === BOOKS) - Number(b === BOOKS));
-  const taken = names.filter((n) => there(join(current, n)));
+  const taken = names.filter((n) => entry(join(current, n)));
   if (taken.length) throw new Error(`${current} already has ${taken.join(", ")}: nothing was moved${saved && `. A backup is in ${saved}`}`);
+  const relative = names.filter((n) => entry(join(legacy, n))!.isSymbolicLink() && !isAbsolute(readlinkSync(join(legacy, n))));
+  if (relative.length) throw new Error(`${relative.join(", ")} in ${legacy} would lead elsewhere once moved: make each link absolute. Nothing was moved`);
   writeFileSync(marker, `${legacy}\n`, { mode: 0o600, flush: true });
   for (const name of names) renameSync(join(legacy, name), join(current, name));
   rmSync(marker);
   // What is left, such as an old backups folder, stays where its owner put it.
   if (readdirSync(legacy).every((n) => n === inUse)) {
     rmSync(join(legacy, inUse), { force: true });
+    // A link to the folder is the owner's own arrangement, and is left.
+    if (entry(legacy)!.isSymbolicLink()) return `Moved the books from ${legacy} to ${current}.${saved && ` A verified backup is in ${saved}.`}`;
     rmdirSync(legacy);
   }
   return `Moved the books from ${legacy} to ${current}.${saved && ` A verified backup is in ${saved}.`}`;

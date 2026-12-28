@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,6 +80,41 @@ test("books that cannot be looked at are not taken for none", { skip: process.ge
       assert.throws(() => migratePaths(h.where), /cannot tell|EACCES/);
     } finally { chmodSync(h[which], 0o700); }
   }
+});
+
+test("a link that leads nowhere is not taken for no books, nor written over", (t) => {
+  const away = home(t);
+  symlinkSync(join(away.dir, "unmounted"), away.legacy);
+  assert.throws(() => dataFolder(away.where), /cannot tell/);
+  assert.throws(() => migratePaths(away.where), /cannot tell/);
+
+  const file = home(t);
+  mkdirSync(file.legacy);
+  symlinkSync(join(file.dir, "unmounted", "books.sqlite"), join(file.legacy, "books.sqlite"));
+  assert.throws(() => dataFolder(file.where), /cannot tell/);
+
+  const h = home(t);
+  booksIn(h.legacy);
+  writeFileSync(join(h.legacy, "passkeys.json"), "ours");
+  mkdirSync(h.current, { recursive: true });
+  symlinkSync(join(h.dir, "unmounted"), join(h.current, "passkeys.json"));
+  assert.throws(() => migratePaths(h.where), /already has passkeys\.json/);
+  assert.equal(readlinkSync(join(h.current, "passkeys.json")), join(h.dir, "unmounted"));
+});
+
+test("a linked old folder is emptied and left, and a relative link inside it stops the move", (t) => {
+  const h = home(t);
+  const real = join(h.dir, "real");
+  booksIn(real);
+  symlinkSync(real, h.legacy);
+  symlinkSync("elsewhere", join(real, "note"));
+  assert.throws(() => migratePaths(h.where), /would lead elsewhere/);
+  assert.equal(dataFolder(h.where), h.legacy);
+  rmSync(join(real, "note"));
+  assert.match(migratePaths(h.where), /Moved/);
+  assert.equal(dataFolder(h.where), h.current);
+  assert.equal(readlinkSync(h.legacy), real);
+  assert.deepEqual(readdirSync(real).filter((n) => n !== "backups"), []);
 });
 
 test("books in use are not moved, and books on the move are not opened", (t) => {
