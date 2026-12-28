@@ -63,7 +63,8 @@ not answer `/health`, the old version and the books as they were are put back, a
 `books.sqlite.failed-*`. Each run that switches is a line in `/opt/opendynamics/history.jsonl`.
 
 The app can write anything in its data folder, so whatever the upgrade does there it does as the service's user, never as
-root. Each backup therefore belongs to that user; the releases and the history stay root's.
+root. The backups, the releases and the history are root's: the app cannot change what its books are restored from. To
+restore one by hand, copy it where the service's user can read it, then use `backup-cli.ts restore` as that user.
 
 **Back up** (as the service's user, naming the books it serves; each backup needs a new directory)
 

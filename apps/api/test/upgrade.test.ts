@@ -5,6 +5,7 @@ import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Books } from "../src/books.ts";
+import { verify } from "../src/backup.ts";
 import { asOwner, upgrade, type Service } from "../src/upgrade.ts";
 import { buildRelease } from "../../../scripts/build-release.ts";
 
@@ -55,7 +56,11 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
   assert.ok(readdirSync(dataDir).some((f) => f.startsWith("books.sqlite.failed-")), "what it left is kept");
   assert.deepEqual(calls, ["stop", `start releases/${built.version}`, "stop", "start releases/old"]);
   assert.deepEqual(history(), ["started", "failed, rolled back"]);
-  assert.ok(!readdirSync(dataDir).some((f) => f.includes(".restoring-")));
+  assert.ok(!readdirSync(dataDir).some((f) => f.includes(".restoring-") || f.startsWith(".upgrade-")));
+  const [saved] = readdirSync(join(root, "backups"));
+  const backupAt = join(root, "backups", saved!);
+  assert.equal(verify(backupAt).originals.length, 1, "what is kept is a whole backup");
+  assert.deepEqual([backupAt, join(backupAt, "books.sqlite")].map((p) => statSync(p).mode & 0o777), [0o700, 0o600]);
   assert.equal(statSync(join(root, "releases")).mode & 0o777, 0o755);
   assert.equal(statSync(join(root, "releases", built.version)).mode & 0o777, 0o755);
 
@@ -94,7 +99,7 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
 
   // So is a restore that fails: the database is left whole, not half written.
   const before = count();
-  await assert.rejects(run(service(() => false, () => { for (const f of readdirSync(join(root, "backups"))) rmSync(join(root, "backups", f, "manifest.json"), { force: true }); })), /NOT restored.*restore the books/);
+  await assert.rejects(run(service(() => false, () => { for (const f of readdirSync(join(root, "backups"))) writeFileSync(join(root, "backups", f, "books.sqlite"), "altered"); })), /NOT restored.*does not match what was saved/);
   assert.equal(count(), before);
 
   const installed = await run(service(() => true, () => add("written by the new release")));
@@ -141,4 +146,25 @@ test("a link planted among the books gets the app nothing of root's", { skip: pr
   assert.equal(readFileSync(victim, "utf8"), "only root's");
   assert.deepEqual([lstatSync(victim).uid, lstatSync(victim).mode & 0o777], [0, 0o600]);
   assert.equal(statSync(join(root, "history.jsonl")).mode & 0o777, 0o644);
+});
+
+test("the app cannot change the backup its books are restored from", { skip: process.getuid?.() !== 0 && "needs root" }, async (t) => {
+  const { root, dataDir, get, add, count } = installation(t);
+  const refused: string[] = [];
+  let first = true;
+  const service: Service = {
+    stop() {}, answers: async (r) => r.version === "0.0.1",
+    // The new release starts, writes, and goes after the backup as the service's user.
+    start() {
+      if (!first) return;
+      first = false;
+      add("written by the new release");
+      const [name] = readdirSync(join(root, "backups")), at = join(root, "backups", name!);
+      for (const change of [() => writeFileSync(join(at, "books.sqlite"), ""), () => rmSync(join(at, "books.sqlite")), () => readFileSync(join(at, "books.sqlite"))])
+        try { asOwner(dataDir, change); } catch (e) { refused.push((e as NodeJS.ErrnoException).code!); }
+    },
+  };
+  await assert.rejects(upgrade({ root, dataDir, key: publicKey, service, get }), /0\.0\.1 is running again/);
+  assert.deepEqual(refused, ["EACCES", "EACCES", "EACCES"]);
+  assert.equal(count(), 1);
 });

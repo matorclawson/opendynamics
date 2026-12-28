@@ -4,10 +4,10 @@
  *
  * `root` holds releases/, current (a link into it), backups/ and history.jsonl.
  */
-import { appendFileSync, chmodSync, chownSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import type { KeyObject } from "node:crypto";
-import { backup, verify } from "./backup.ts";
+import { createHash, type KeyObject } from "node:crypto";
+import { backup, type Manifest } from "./backup.ts";
 import { parseRelease, releaseFile, type Release } from "./release.ts";
 import { stageUpdate } from "./stage.ts";
 
@@ -52,17 +52,36 @@ export function asOwner<T>(folder: string, work: () => T, self: Ids = process): 
   }
 }
 
-/** An empty folder for this run's backup, which the data folder's owner can fill. Only root can add or rename one. */
-function room(backups: string, stamp: string, dataDir: string): string {
-  mkdirSync(backups, { recursive: true });
-  chmodSync(backups, 0o755); // the owner passes through, whatever root's umask
-  const copy = join(backups, stamp);
-  mkdirSync(copy, { mode: 0o700 });
-  if (process.getuid?.() === 0) {
-    const { uid, gid } = statSync(dataDir);
-    chownSync(copy, uid, gid);
-  }
-  return copy;
+const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+const flush = (path: string) => { const fd = openSync(path, "r"); try { fsyncSync(fd); } finally { closeSync(fd); } };
+
+/**
+ * A backup the app cannot change, then or later: only root can read or write it. A verified snapshot is made among the
+ * books and read back as their owner, and root writes what it read. What it must hold is remembered here, not asked of
+ * anything the app can write, and root never opens the app's database.
+ */
+function keep(dataDir: string, copy: string, stamp: string): Manifest {
+  const staging = join(dataDir, `.upgrade-${stamp}`);
+  try {
+    const manifest = asOwner(dataDir, () => backup(dataDir, staging));
+    mkdirSync(join(copy, ".."), { recursive: true, mode: 0o700 });
+    mkdirSync(copy, { mode: 0o700 });
+    mkdirSync(join(copy, "objects"), { mode: 0o700 });
+    const seal = (name: string, sha: string) => {
+      const bytes = asOwner(dataDir, () => readFileSync(join(staging, name)));
+      if (sha256(bytes) !== sha) throw new Error(`${name} changed after it was verified`);
+      writeFileSync(join(copy, name), bytes, { mode: 0o600, flag: "wx", flush: true });
+    };
+    for (const sha of manifest.originals) {
+      // The names come from the books, and root writes under them.
+      if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error("the books name an original that is not a hash");
+      seal(join("objects", sha), sha);
+    }
+    seal("books.sqlite", manifest.database);
+    writeFileSync(join(copy, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600, flush: true });
+    for (const folder of [join(copy, "objects"), copy, join(copy, "..")]) flush(folder);
+    return manifest;
+  } finally { asOwner(dataDir, () => rmSync(staging, { recursive: true, force: true })); }
 }
 
 /**
@@ -70,16 +89,13 @@ function room(backups: string, stamp: string, dataDir: string): string {
  * names SQLite reads together. The replacement is made and checked aside and takes the place by one rename, so the
  * database is never half written. Originals are never removed.
  */
-function putBack(dataDir: string, copy: string, stamp: string, publish: typeof renameSync): void {
-  verify(copy);
+function putBack(dataDir: string, saved: Buffer, stamp: string, publish: typeof renameSync): void {
   const books = join(dataDir, "books.sqlite"), failed = `${books}.failed-${stamp}`, next = `${books}.restoring-${stamp}`;
   for (const suffix of ["", "-wal", "-journal"]) if (existsSync(books + suffix)) copyFileSync(books + suffix, failed + suffix);
   try {
-    copyFileSync(join(copy, "books.sqlite"), next);
-    chmodSync(next, 0o600);
-    if (!readFileSync(next).equals(readFileSync(join(copy, "books.sqlite")))) throw new Error("the restored copy differs from the backup");
-    const fd = openSync(next, "r");
-    try { fsyncSync(fd); } finally { closeSync(fd); }
+    rmSync(next, { force: true });
+    writeFileSync(next, saved, { mode: 0o600, flag: "wx", flush: true });
+    if (!readFileSync(next).equals(saved)) throw new Error("the restored copy differs from the backup");
     // Sidecars of the database being replaced must not be read into the restored one.
     for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(books + suffix, { force: true });
     publish(next, books);
@@ -106,13 +122,12 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
       chmodSync(history, 0o644);
     };
     const copy = join(root, "backups", stamp);
-    let switched = false;
+    let switched = false, kept: Manifest | undefined;
     // Written before anything stops: a run that is cut off leaves this behind.
     record("started", { backup: copy });
     try {
       service.stop();
-      room(join(root, "backups"), stamp, dataDir);
-      asOwner(dataDir, () => backup(dataDir, copy));
+      kept = keep(dataDir, copy, stamp);
       point(current, relative(root, to.directory));
       switched = true;
       service.start();
@@ -130,7 +145,12 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
       if (switched && stopped) {
         usable = attempt("point back", () => point(current, before))
           // It may have changed the database before failing.
-          && attempt("restore the books", () => asOwner(dataDir, () => putBack(dataDir, copy, stamp, publish)));
+          && attempt("restore the books", () => {
+            // Read as root, from where only root writes.
+            const saved = readFileSync(join(copy, "books.sqlite"));
+            if (sha256(saved) !== kept!.database) throw new Error("the backup does not match what was saved");
+            asOwner(dataDir, () => putBack(dataDir, saved, stamp, publish));
+          });
       }
       // Books that could not be put back are not served: the service stays stopped for the operator.
       if (usable) attempt("start", () => service.start());
