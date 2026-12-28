@@ -5,9 +5,8 @@ One owner's books on one Linux server, behind Caddy. These are the operator's st
 **Before you start**
 
 - Node 24 or newer at `/usr/bin/node`. A release is source that Node runs, so one archive serves ARM64 and x86-64.
-- DNS for `dynamics.zeo.ac` and `originals.dynamics.zeo.ac` pointing straight at the server, not through a CDN or proxy
-  (in Cloudflare, "DNS only"). To use other names, change both
-  `deploy/opendynamics.service` and `deploy/site.caddy`.
+- A name for your books, and DNS for it and for `originals.` under it pointing straight at the server, not through a CDN
+  or proxy (in Cloudflare, "DNS only"). Below, `books.example.com` stands for your name.
 - Ports 4173 and 4174 free on loopback.
 - A signed release: `MANIFEST.json`, `MANIFEST.json.sig`, the archive and the release public key. No release key exists
   yet, so there is no signed release to install until one does.
@@ -32,6 +31,9 @@ sudo ln -sfn releases/opendynamics-VERSION /opt/opendynamics/current
 
 ```sh
 id opendynamics >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin opendynamics
+OD_HOST=books.example.com   # your name
+sudo install -d -m 755 /etc/opendynamics
+printf 'OPENDYNAMICS_URL=https://%s\nOPENDYNAMICS_PREVIEW_URL=https://originals.%s\n' "$OD_HOST" "$OD_HOST" | sudo tee /etc/opendynamics/env
 sudo install -m 644 /opt/opendynamics/current/deploy/opendynamics.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable opendynamics
@@ -43,12 +45,13 @@ sudo journalctl -u opendynamics | grep 'setup code'
 Only when `/health` answers, put the app behind Caddy:
 
 ```sh
-sudo install -D -m 644 /opt/opendynamics/current/deploy/site.caddy /etc/opendynamics/site.caddy
+sed "s/books\.example\.com/$OD_HOST/g" /opt/opendynamics/current/deploy/site.caddy | sudo tee /etc/opendynamics/site.caddy
+sudo chmod 644 /etc/opendynamics/site.caddy
 grep -qxF 'import /etc/opendynamics/site.caddy' /etc/caddy/Caddyfile || echo 'import /etc/opendynamics/site.caddy' | sudo tee -a /etc/caddy/Caddyfile
 sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
 ```
 
-Open `https://dynamics.zeo.ac` at once, enter the setup code and create the passkey. A passkey made here signs in at this
+Open your address (`https://books.example.com`) at once, enter the setup code and create the passkey. A passkey made here signs in at this
 name only.
 
 **Upgrade**
@@ -78,7 +81,7 @@ A backup on the same disk does not survive the disk: copy it elsewhere.
 
 **Lost passkeys**
 
-Open `https://dynamics.zeo.ac/login/reset`, press Start, and confirm the code it shows on the server, as the service's user:
+Open `https://books.example.com/login/reset`, press Start, and confirm the code it shows on the server, as the service's user:
 
 ```sh
 sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/opendynamics /usr/bin/node /opt/opendynamics/current/apps/api/src/main.ts auth reset CODE

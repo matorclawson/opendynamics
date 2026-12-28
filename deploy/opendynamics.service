@@ -13,8 +13,9 @@ Environment=OPENDYNAMICS_DATA=/var/lib/opendynamics
 Environment=OPENDYNAMICS_RELEASE_KEY=/opt/opendynamics/release-public.pem
 Environment=OPENDYNAMICS_PORT=4173
 Environment=OPENDYNAMICS_PREVIEW_PORT=4174
-Environment=OPENDYNAMICS_URL=https://dynamics.zeo.ac
-Environment=OPENDYNAMICS_PREVIEW_URL=https://originals.dynamics.zeo.ac
+# OPENDYNAMICS_URL and OPENDYNAMICS_PREVIEW_URL: this server's own addresses, written at install. Without the file
+# the service does not start.
+EnvironmentFile=/etc/opendynamics/env
 ExecStart=/usr/bin/node /opt/opendynamics/current/apps/api/src/main.ts
 Restart=on-failure
 UMask=0077
