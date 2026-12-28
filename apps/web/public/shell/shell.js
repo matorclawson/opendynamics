@@ -65,7 +65,7 @@ export function createShell({ records, navigate, isBusy, onDocument, step }) {
     const commands = [
       { text: "Go to Activity", href: "/activity" }, { text: "Go to Inbox", href: "/inbox" }, { text: "Go to Bank", href: "/bank" }, { text: "Import a bank CSV", run: () => { navigate("/bank/import"); $("csv").click(); } },
       { text: "Go to Reports", href: "/reports" }, { text: "Expense report", href: "/reports/expenses" }, { text: "Trial balance", href: "/reports/trial-balance" },
-      { text: "Settings: About", href: "/settings/about" }, { text: "Settings: Updates", href: "/settings/updates" }, { text: "Add a PDF or image", run: () => $("file").click() }, { text: "Change theme", run: nextTheme },
+      { text: "Settings: About", href: "/settings/about" }, { text: "Settings: Security", href: "/settings/security" }, { text: "Settings: Updates", href: "/settings/updates" }, { text: "Add a PDF or image", run: () => $("file").click() }, { text: "Change theme", run: nextTheme },
     ];
     hits = search($("palette-q").value, [...commands, ...records()]);
     active = 0;
@@ -108,16 +108,19 @@ export function createShell({ records, navigate, isBusy, onDocument, step }) {
   });
 
   return {
+    named(user) {
+      $("who-name").textContent = user;
+      $("who-mark").textContent = user.slice(0, 2).toUpperCase();
+    },
     who(config) {
-      $("who-name").textContent = config.user;
-      $("who-mark").textContent = config.user.slice(0, 2).toUpperCase();
+      this.named(config.user);
       $("version").textContent = config.version;
       $("build").textContent = config.build || "unknown (not a source checkout)";
       $("installed").textContent = `Installed: ${config.version}, ${config.releasedAt ? `released ${config.releasedAt.slice(0, 10)}` : "not a released build"}.`;
     },
     route(match, current) {
       rail(false);
-      for (const id of ["page-activity", "page-inbox", "page-bank", "page-expenses", "page-tb", "page-settings", "page-updates", "page-notfound"])
+      for (const id of ["page-activity", "page-inbox", "page-bank", "page-expenses", "page-tb", "page-settings", "page-security", "page-updates", "page-notfound"])
         $(id).hidden = id !== (match?.page ?? "page-notfound");
       for (const n of NAV) $(`nav-${n}`).setAttribute("aria-current", match?.nav === n ? "page" : "false");
       const crumbs = match?.crumbs ?? [["Not found"]];

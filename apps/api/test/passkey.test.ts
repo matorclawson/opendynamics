@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -221,4 +221,45 @@ test("the first passkey takes the name given at setup", async (t) => {
   const s = await start(t);
   const { token } = await enrolled(s, authenticator(), " This Mac ");
   assert.equal((await s.call("GET", "/api/auth/passkeys", undefined, as(token))).json[0].name, "This Mac");
+});
+
+test("renaming a passkey or the owner takes a fresh signature, survives other changes and is recorded", async (t) => {
+  const { dir, passkeys, call, origin } = await start(t);
+  const key = authenticator();
+  const made = key.create((await call("POST", "/api/auth/enroll-options", { code: passkeys.setupCode })).json.challenge, origin);
+  const { token } = await call("POST", "/api/auth/enroll", { ...made, code: passkeys.setupCode, name: "Laptop" });
+  const as = { authorization: `Bearer ${token}` };
+  const proof = async () => key.get((await call("POST", "/api/auth/sign-in-options", {})).json.challenge, origin);
+
+  assert.equal((await call("POST", "/api/auth/username", { username: "Ada" }, as)).status, 400, "a session alone changes nothing");
+  assert.equal((await call("POST", "/api/auth/username", { username: "Ada", ...await proof() })).status, 401, "nor a signature without a session");
+  for (const bad of ["  ", "a".repeat(41), "A\u202eda", "A\nda"])
+    assert.equal((await call("POST", "/api/auth/username", { username: bad, ...await proof() }, as)).status, 400, JSON.stringify(bad));
+  assert.equal((await call("POST", "/api/auth/username", { username: " Ada ", ...await proof() }, as)).status, 200);
+  assert.equal((await call("GET", "/api/config", undefined, as)).json.user, "Ada");
+  assert.equal((await call("POST", "/api/auth/rename", { passkey: key.id, name: "Desk", ...await proof() }, as)).status, 200);
+  assert.equal((await call("POST", "/api/auth/rename", { passkey: "nobody", name: "Desk", ...await proof() }, as)).status, 403);
+  assert.deepEqual((await call("GET", "/api/auth/passkeys", undefined, as)).json.map((c: { name: string }) => c.name), ["Desk"]);
+  assert.equal(passkeys.username, "Ada");
+
+  assert.deepEqual(passkeys.history.map((e) => [e.event, e.by]), [["passkey added", key.id], ["name changed", key.id], ["passkey renamed", key.id]]);
+
+  // A second passkey is recorded as allowed by the one that signed for it.
+  const second = authenticator();
+  const options = (await call("POST", "/api/auth/add-options", await proof(), as)).json;
+  assert.equal((await call("POST", "/api/auth/add", { ...second.create(options.challenge, origin), name: "Phone" }, as)).status, 201);
+  assert.deepEqual([passkeys.history.at(-1)!.by, passkeys.history.at(-1)!["passkey"]], [key.id, second.id]);
+
+  // When the record cannot be written, nothing changes.
+  mkdirSync(join(dir, "passkeys.json.new"));
+  const before = passkeys.history.length;
+  assert.equal((await call("POST", "/api/auth/username", { username: "Eve", ...await proof() }, as)).status, 500);
+  assert.deepEqual([passkeys.username, passkeys.history.length], ["Ada", before]);
+  rmdirSync(join(dir, "passkeys.json.new"));
+
+  Passkeys.reset(dir);
+  assert.equal(passkeys.enrolled, false);
+  assert.equal(passkeys.history.length, before + 1, "what happened is kept");
+  assert.equal(passkeys.history.at(-1)!.event, "passkeys removed from the machine");
+  assert.equal(statSync(join(dir, "passkeys.json")).mode & 0o777, 0o600);
 });
