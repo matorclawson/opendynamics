@@ -4,7 +4,7 @@
  *
  * `root` holds releases/, current (a link into it), backups/ and history.jsonl.
  */
-import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createHash, type KeyObject } from "node:crypto";
 import { backup, type Manifest } from "./backup.ts";
@@ -62,6 +62,8 @@ const flush = (path: string) => { const fd = openSync(path, "r"); try { fsyncSyn
  */
 function keep(dataDir: string, copy: string, stamp: string): Manifest {
   const staging = join(dataDir, `.upgrade-${stamp}`);
+  // Fails on anything already there, so what is removed afterwards is only ever what this run made.
+  asOwner(dataDir, () => mkdirSync(staging, { mode: 0o700 }));
   try {
     const manifest = asOwner(dataDir, () => backup(dataDir, staging));
     mkdirSync(join(copy, ".."), { recursive: true, mode: 0o700 });
@@ -91,10 +93,11 @@ function keep(dataDir: string, copy: string, stamp: string): Manifest {
  */
 function putBack(dataDir: string, saved: Buffer, stamp: string, publish: typeof renameSync): void {
   const books = join(dataDir, "books.sqlite"), failed = `${books}.failed-${stamp}`, next = `${books}.restoring-${stamp}`;
-  for (const suffix of ["", "-wal", "-journal"]) if (existsSync(books + suffix)) copyFileSync(books + suffix, failed + suffix);
+  for (const suffix of ["", "-wal", "-journal"]) if (existsSync(books + suffix)) copyFileSync(books + suffix, failed + suffix, constants.COPYFILE_EXCL);
+  // Opened before the `try`: a name already taken is someone else's file, and is left as it is.
+  const made = openSync(next, "wx", 0o600);
   try {
-    rmSync(next, { force: true });
-    writeFileSync(next, saved, { mode: 0o600, flag: "wx", flush: true });
+    try { writeFileSync(made, saved); fsyncSync(made); } finally { closeSync(made); }
     if (!readFileSync(next).equals(saved)) throw new Error("the restored copy differs from the backup");
     // Sidecars of the database being replaced must not be read into the restored one.
     for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(books + suffix, { force: true });

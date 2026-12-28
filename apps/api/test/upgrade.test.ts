@@ -45,7 +45,7 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
     start: () => { calls.push(`start ${readlinkSync(join(root, "current"))}`); onStart(); },
     answers: async (r) => healthy(r.version),
   });
-  const run = (s: Service, more: { publish?: typeof renameSync } = {}) => upgrade({ root, dataDir, key: publicKey, service: s, get, ...more });
+  const run = (s: Service, more: { publish?: typeof renameSync; now?: () => number } = {}) => upgrade({ root, dataDir, key: publicKey, service: s, get, ...more });
   const history = () => readFileSync(join(root, "history.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).event);
 
   // The new release writes to the books and then does not answer.
@@ -108,6 +108,28 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
   assert.equal(count(), before + 1);
   assert.equal(history().at(-1), "installed");
   assert.equal(existsSync(join(root, "upgrade.lock")), false);
+
+  // What is already at a name this run would use is neither overwritten nor removed.
+  rmSync(join(root, "current"));
+  symlinkSync("releases/old", join(root, "current"));
+  const at = Date.parse("2026-01-02T03:04:05.000Z"), stamp = "2026-01-02T03-04-05-000Z";
+  const theirs = (path: string) => asOwner(dataDir, () => writeFileSync(path, "not this run's"));
+  const staging = join(dataDir, `.upgrade-${stamp}`);
+  asOwner(dataDir, () => mkdirSync(staging));
+  theirs(join(staging, "file"));
+  await assert.rejects(run(service(() => true), { now: () => at }), /EEXIST.*0\.0\.1 is running again/);
+  assert.equal(readFileSync(join(staging, "file"), "utf8"), "not this run's");
+  rmSync(staging, { recursive: true });
+
+  for (const name of [`books.sqlite.restoring-${stamp}`, `books.sqlite.failed-${stamp}`]) {
+    theirs(join(dataDir, name));
+    await assert.rejects(run(service(() => false), { now: () => at }), /NOT restored.*EEXIST/);
+    assert.equal(readFileSync(join(dataDir, name), "utf8"), "not this run's", name);
+    rmSync(join(dataDir, name));
+    rmSync(join(root, "backups", stamp), { recursive: true });
+    rmSync(join(root, "current"));
+    symlinkSync("releases/old", join(root, "current"));
+  }
 
   writeFileSync(join(root, "upgrade.lock"), "1\n");
   await assert.rejects(run(service(() => true)), /already running/);
