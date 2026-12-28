@@ -9,10 +9,11 @@ import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { UserError } from "./books.ts";
 
-const RP_ID = "localhost";
 const CHALLENGE_MS = 5 * 60_000;
 const SESSION_MS = 12 * 60 * 60_000;
 const CODE_TRIES = 10;
+// Challenges waiting for an answer, in all and for one caller from outside.
+const OPEN = 1000, OPEN_EACH = 5;
 // Authenticator data flags.
 const PRESENT = 0x01, VERIFIED = 0x04, ATTESTED = 0x40;
 
@@ -45,14 +46,19 @@ const named = (name: string): string => {
 export class Passkeys {
   /** Printed by the server while no passkey is enrolled. */
   readonly setupCode = random(9);
-  private wrongCodes = 0;
+  // By caller, so that a stranger's wrong guesses do not lock the owner out. Local use is the one caller "".
+  private readonly wrongCodes = new Map<string, number>();
   private readonly file: string;
-  private readonly challenges = new Map<string, { purpose: Purpose; until: number }>();
+  private readonly challenges = new Map<string, { purpose: Purpose; until: number; who: string }>();
   private readonly sessions = new Map<string, { credential: string; until: number; ref: string }>();
   private readonly viewSecret = randomBytes(32);
   private readonly now: () => number;
 
-  constructor(dataDir: string, now: () => number = Date.now) {
+  private readonly rpId: string;
+
+  /** `rpId` is the name in the address these books are used at: a passkey made for one name signs in at no other. */
+  constructor(dataDir: string, now: () => number = Date.now, rpId = "localhost") {
+    this.rpId = rpId;
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     this.file = join(dataDir, "passkeys.json");
     this.now = now;
@@ -80,30 +86,34 @@ export class Passkeys {
     return this.read().credentials.length > 0;
   }
 
-  private challenge(purpose: Purpose): string {
+  private challenge(purpose: Purpose, who = ""): string {
     for (const [c, v] of this.challenges) if (v.until < this.now()) this.challenges.delete(c);
-    if (this.challenges.size >= 100) this.challenges.delete(this.challenges.keys().next().value!);
+    // A caller from outside only ever pushes out their own.
+    const own = who ? [...this.challenges].filter(([, v]) => v.who === who) : [];
+    if (own.length >= OPEN_EACH) this.challenges.delete(own[0]![0]);
+    if (this.challenges.size >= OPEN) this.challenges.delete(this.challenges.keys().next().value!);
     const c = random();
-    this.challenges.set(c, { purpose, until: this.now() + CHALLENGE_MS });
+    this.challenges.set(c, { purpose, until: this.now() + CHALLENGE_MS, who });
     return c;
   }
 
-  private checkCode(code: string): void {
+  private checkCode(code: string, who: string): void {
     if (this.enrolled) refuse("a passkey is already enrolled for these books");
-    if (this.wrongCodes >= CODE_TRIES) refuse("too many wrong codes: restart OpenDynamics for a new one");
+    const wrong = this.wrongCodes.get(who) ?? 0;
+    if (wrong >= CODE_TRIES) refuse("too many wrong codes: restart OpenDynamics for a new one");
     if (!timingSafeEqual(sha256(code), sha256(this.setupCode))) {
-      this.wrongCodes++;
+      this.wrongCodes.set(who, wrong + 1);
       refuse("that is not the setup code shown in the terminal");
     }
   }
 
-  enrollOptions(code: string) {
-    this.checkCode(code);
-    return { challenge: this.challenge("first"), rpId: RP_ID, userId: this.read().userId };
+  enrollOptions(code: string, who = "") {
+    this.checkCode(code, who);
+    return { challenge: this.challenge("first", who), rpId: this.rpId, userId: this.read().userId };
   }
 
-  signInOptions() {
-    return { challenge: this.challenge("sign-in"), rpId: RP_ID, credentials: this.read().credentials.map((c) => c.id) };
+  signInOptions(who = "") {
+    return { challenge: this.challenge("sign-in", who), rpId: this.rpId, credentials: this.read().credentials.map((c) => c.id) };
   }
 
   /** What both ceremonies must show: our challenge, used once, on our origin, by a user the authenticator verified. */
@@ -117,7 +127,7 @@ export class Passkeys {
     if (!issued || issued.purpose !== purpose || issued.until < this.now()) refuse("that request has expired: try again");
     if (client.type !== type || client.origin !== origin || client.crossOrigin === true) refuse("the passkey response is for another site");
     const data = bytes(response.authenticatorData);
-    if (data.length < 37 || !data.subarray(0, 32).equals(sha256(RP_ID))) refuse("the passkey response is for another site");
+    if (data.length < 37 || !data.subarray(0, 32).equals(sha256(this.rpId))) refuse("the passkey response is for another site");
     const flags = data[32]!;
     if (!(flags & PRESENT) || !(flags & VERIFIED)) refuse("the passkey did not verify who you are");
     return { clientData, data, flags, counter: data.readUInt32BE(33) };
@@ -132,8 +142,8 @@ export class Passkeys {
     return { id: response.id, publicKey: response.publicKey, counter, added: new Date(this.now()).toISOString(), name };
   }
 
-  enroll(code: string, origin: string, response: Response & { publicKey: string }, name: string): string {
-    this.checkCode(code);
+  enroll(code: string, origin: string, response: Response & { publicKey: string }, name: string, who = ""): string {
+    this.checkCode(code, who);
     const credential = this.created("first", origin, response, named(name.trim() || "First passkey"));
     this.write({ userId: this.read().userId, credentials: [credential] });
     return this.session(credential.id);
@@ -167,7 +177,7 @@ export class Passkeys {
   addOptions(origin: string, proof: Assertion) {
     this.assert(origin, proof);
     const store = this.read();
-    return { challenge: this.challenge("another"), rpId: RP_ID, userId: store.userId, credentials: store.credentials.map((c) => c.id) };
+    return { challenge: this.challenge("another"), rpId: this.rpId, userId: store.userId, credentials: store.credentials.map((c) => c.id) };
   }
 
   add(origin: string, response: Response & { publicKey: string }, name: string): void {
