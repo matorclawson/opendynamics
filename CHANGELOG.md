@@ -5,6 +5,8 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0-alpha.5] - 2026-12-29
+
 ### Added
 
 - One command, `opendynamics <command>`: `server`, `upgrade`, `migrate-paths`, `auth reset`, `reset-passkeys`, `backup`, `verify` and `restore`. `npm run books` is now `npm run opendynamics`.
