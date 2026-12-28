@@ -22,8 +22,10 @@ for f in MANIFEST.json opendynamics-VERSION.tar.gz; do
   openssl pkeyutl -verify -pubin -inkey release-public.pem -rawin -in "$f" -sigfile "$f.sig.bin"
 done
 sudo mkdir -p /opt/ac.zeo/apps/ac.zeo.opendynamics/releases
+sudo install -d -m 755 /var/log/ac.zeo /var/log/ac.zeo/opendynamics /var/lib/ac.zeo /var/lib/ac.zeo/opendynamics
+sudo install -d -m 700 /var/lib/ac.zeo/opendynamics/backups
 sudo tar -xzf opendynamics-VERSION.tar.gz -C /opt/ac.zeo/apps/ac.zeo.opendynamics/releases
-sudo install -D -m 644 release-public.pem /etc/ac.zeo/apps/ac.zeo.opendynamics/release-public.pem
+sudo install -D -m 644 release-public.pem /etc/ac.zeo/opendynamics/release-public.pem
 sudo ln -sfn releases/opendynamics-VERSION /opt/ac.zeo/apps/ac.zeo.opendynamics/current
 ```
 
@@ -32,8 +34,8 @@ sudo ln -sfn releases/opendynamics-VERSION /opt/ac.zeo/apps/ac.zeo.opendynamics/
 ```sh
 id opendynamics >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin opendynamics
 OD_HOST=books.example.com   # your name
-sudo install -d -m 755 /etc/ac.zeo/apps/ac.zeo.opendynamics
-printf 'OPENDYNAMICS_URL=https://%s\nOPENDYNAMICS_PREVIEW_URL=https://originals.%s\n' "$OD_HOST" "$OD_HOST" | sudo tee /etc/ac.zeo/apps/ac.zeo.opendynamics/env
+sudo install -d -m 755 /etc/ac.zeo/opendynamics
+printf 'OPENDYNAMICS_URL=https://%s\nOPENDYNAMICS_PREVIEW_URL=https://originals.%s\n' "$OD_HOST" "$OD_HOST" | sudo tee /etc/ac.zeo/opendynamics/env
 sudo install -m 644 /opt/ac.zeo/apps/ac.zeo.opendynamics/current/deploy/ac.zeo.opendynamics.service /etc/systemd/system/
 sudo install -m 644 /opt/ac.zeo/apps/ac.zeo.opendynamics/current/deploy/ac.zeo.opendynamics-upgrade.path /etc/systemd/system/
 sudo install -m 644 /opt/ac.zeo/apps/ac.zeo.opendynamics/current/deploy/ac.zeo.opendynamics-upgrade.service /etc/systemd/system/
@@ -48,9 +50,9 @@ sudo journalctl -u ac.zeo.opendynamics | grep 'setup code'
 Only when `/health` answers, put the app behind Caddy:
 
 ```sh
-sed "s/books\.example\.com/$OD_HOST/g" /opt/ac.zeo/apps/ac.zeo.opendynamics/current/deploy/site.caddy | sudo tee /etc/ac.zeo/apps/ac.zeo.opendynamics/site.caddy
-sudo chmod 644 /etc/ac.zeo/apps/ac.zeo.opendynamics/site.caddy
-grep -qxF 'import /etc/ac.zeo/apps/ac.zeo.opendynamics/site.caddy' /etc/caddy/Caddyfile || echo 'import /etc/ac.zeo/apps/ac.zeo.opendynamics/site.caddy' | sudo tee -a /etc/caddy/Caddyfile
+sed "s/books\.example\.com/$OD_HOST/g" /opt/ac.zeo/apps/ac.zeo.opendynamics/current/deploy/site.caddy | sudo tee /etc/ac.zeo/opendynamics/site.caddy
+sudo chmod 644 /etc/ac.zeo/opendynamics/site.caddy
+grep -qxF 'import /etc/ac.zeo/opendynamics/site.caddy' /etc/caddy/Caddyfile || echo 'import /etc/ac.zeo/opendynamics/site.caddy' | sudo tee -a /etc/caddy/Caddyfile
 sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
 ```
 
@@ -63,10 +65,10 @@ name only.
 sudo /usr/bin/node /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/upgrade-cli.ts
 ```
 
-It takes the newest release signed by the key in `/etc/ac.zeo/apps/ac.zeo.opendynamics/release-public.pem`, downloads and verifies it, stops
-the service, backs up the books to `/opt/ac.zeo/apps/ac.zeo.opendynamics/backups`, switches `current` and starts it. If the new version does
+It takes the newest release signed by the key in `/etc/ac.zeo/opendynamics/release-public.pem`, downloads and verifies it, stops
+the service, backs up the books to `/var/lib/ac.zeo/opendynamics/backups`, switches `current` and starts it. If the new version does
 not answer `/health`, the old version and the books as they were are put back, and what the new one left is kept as
-`books.sqlite.failed-*`. Each run that switches is a line in `/opt/ac.zeo/apps/ac.zeo.opendynamics/history.jsonl`.
+`books.sqlite.failed-*`. Each run that switches is a line in `/var/log/ac.zeo/opendynamics/history.jsonl`.
 
 The app can write anything in its data folder, so whatever the upgrade does there it does as the service's user, never as
 root. The backups, the releases and the history are root's: the app cannot change what its books are restored from. To
@@ -75,9 +77,9 @@ restore one by hand, copy it where the service's user can read it, then use `bac
 **Back up** (as the service's user, naming the books it serves; each backup needs a new directory)
 
 ```sh
-sudo install -d -m 700 -o opendynamics -g opendynamics /var/backups/ac.zeo.opendynamics
+sudo install -d -m 700 -o opendynamics -g opendynamics /var/lib/ac.zeo/opendynamics/manual-backups
 sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/ac.zeo/ac.zeo.opendynamics /usr/bin/node \
-  /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/backup-cli.ts backup "/var/backups/ac.zeo.opendynamics/$(date +%Y%m%dT%H%M%S)"
+  /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/backup-cli.ts backup "/var/lib/ac.zeo/opendynamics/manual-backups/$(date +%Y%m%dT%H%M%S)"
 ```
 
 A backup on the same disk does not survive the disk: copy it elsewhere.

@@ -14,7 +14,7 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- The server install names no domain of its own: it installs under the `ac.zeo` layout as `ac.zeo.opendynamics`, your addresses go in `/etc/ac.zeo/apps/ac.zeo.opendynamics/env`, and `deploy/README.md` shows how.
+- The server install names no domain of its own: it installs under the `ac.zeo` layout as `ac.zeo.opendynamics`, your addresses go in `/etc/ac.zeo/opendynamics/env`, and `deploy/README.md` shows how.
 
 ## [0.1.0-alpha.4] - 2026-12-28
 

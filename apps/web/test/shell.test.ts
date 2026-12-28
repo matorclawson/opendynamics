@@ -102,7 +102,7 @@ test("the units, the updater and the guide agree on where everything is", () => 
   const set = (name: string) => new RegExp(`^Environment=${name}=(.+)$`, "m").exec(service)![1]!;
   assert.deepEqual([set("OPENDYNAMICS_INSTALL"), set("OPENDYNAMICS_DATA")], [`/opt/ac.zeo/apps/${id}`, `/var/lib/ac.zeo/${id}`]);
   // The updater runs with none of these set.
-  for (const name of ["OPENDYNAMICS_INSTALL", "OPENDYNAMICS_DATA", "OPENDYNAMICS_RELEASE_KEY"]) assert.ok(updater.includes(`"${set(name)}"`), name);
+  for (const name of ["OPENDYNAMICS_INSTALL", "OPENDYNAMICS_DATA", "OPENDYNAMICS_LOGS", "OPENDYNAMICS_RELEASE_KEY"]) assert.ok(updater.includes(`"${set(name)}"`), name);
   assert.ok(updater.includes(`[verb, "${id}"]`));
   assert.ok(service.includes(`\nStateDirectory=ac.zeo/${id}\n`));
   assert.ok(read(`deploy/${id}-upgrade.path`).includes(`PathExists=${set("OPENDYNAMICS_DATA")}/upgrade.request`));

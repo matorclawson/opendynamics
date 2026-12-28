@@ -2,7 +2,7 @@
  * What the app and the updater share on an installed server. The app cannot upgrade itself: it leaves a request among
  * its books, which tells the updater to run and nothing more, and it reads what the updater did.
  */
-import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const requestFile = "upgrade.request";
@@ -13,16 +13,18 @@ const SHOWN = 50;
 export type Run = { at: string; event: string; from?: string; to?: string; why?: string; backup?: string; trouble?: string };
 
 /** The updater's side. Root writes the history, and the app may read it. */
-export function note(root: string, run: Run): void {
-  const file = join(root, historyFile);
+export function note(logs: string, run: Run): void {
+  mkdirSync(logs, { recursive: true });
+  chmodSync(logs, 0o755);
+  const file = join(logs, historyFile);
   appendFileSync(file, `${JSON.stringify(run)}\n`);
   chmodSync(file, 0o644);
 }
 
 /** Newest first. A line cut off by a crash is left out. */
-function runs(root: string): Run[] {
+function runs(logs: string): Run[] {
   let text: string;
-  try { text = readFileSync(join(root, historyFile), "utf8"); } catch (e) {
+  try { text = readFileSync(join(logs, historyFile), "utf8"); } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw e;
   }
@@ -30,14 +32,14 @@ function runs(root: string): Run[] {
 }
 
 /** The app's side. */
-export function installation(root: string, dataDir: string) {
+export function installation(root: string, dataDir: string, logs = root) {
   const request = join(dataDir, requestFile);
   // Waiting for the updater to take it up, or the updater at work: it holds its lock from then until it is done.
   const busy = () => ({ waiting: existsSync(request), running: existsSync(join(root, lockFile)) });
   return {
     busy,
     ask: (): void => writeFileSync(request, `${new Date().toISOString()}\n`, { mode: 0o600 }),
-    state: () => ({ ...busy(), runs: runs(root) }),
+    state: () => ({ ...busy(), runs: runs(logs) }),
   };
 }
 export type Installation = ReturnType<typeof installation>;

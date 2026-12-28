@@ -231,7 +231,7 @@ test("the updater takes the request once the run is on record, without following
   asOwner(dataDir, () => symlinkSync(victim, request));
   // With no release key it goes no further, and says so in the history.
   const cli = fileURLToPath(new URL("../src/upgrade-cli.ts", import.meta.url));
-  const run = spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem") }, timeout: 20_000 });
+  const run = spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem"), OPENDYNAMICS_LOGS: root, OPENDYNAMICS_BACKUPS: join(root, "backups") }, timeout: 20_000 });
   assert.equal(run.status, 1);
   assert.throws(() => lstatSync(request), /ENOENT/);
   assert.equal(readFileSync(victim, "utf8"), "untouched");
@@ -241,7 +241,7 @@ test("the updater takes the request once the run is on record, without following
   writeFileSync(join(root, "release-public.pem"), publicKey.export({ type: "spki", format: "pem" }));
   writeFileSync(join(root, "upgrade.lock"), "1\n");
   asOwner(dataDir, () => writeFileSync(request, ""));
-  assert.equal(spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem") }, timeout: 20_000 }).status, 1);
+  assert.equal(spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem"), OPENDYNAMICS_LOGS: root, OPENDYNAMICS_BACKUPS: join(root, "backups") }, timeout: 20_000 }).status, 1);
   assert.equal(existsSync(request), false);
   assert.match(readFileSync(join(root, "history.jsonl"), "utf8"), /already running/);
   rmSync(join(root, "upgrade.lock"));
@@ -251,7 +251,7 @@ test("the updater takes the request once the run is on record, without following
   const stopped = (why: RegExp, added = 1) => {
     asOwner(dataDir, () => writeFileSync(request, ""));
     const count = lines().length;
-    assert.equal(spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem") }, timeout: 20_000 }).status, 1);
+    assert.equal(spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem"), OPENDYNAMICS_LOGS: root, OPENDYNAMICS_BACKUPS: join(root, "backups") }, timeout: 20_000 }).status, 1);
     assert.equal(existsSync(request), false);
     assert.equal(lines().length, count + added, lines().slice(count).join());
     assert.match(lines().at(-1)!, why);
@@ -270,7 +270,7 @@ test("the updater takes the request once the run is on record, without following
   assert.equal(spawnSync("mkfifo", [key]).status, 0);
   asOwner(dataDir, () => writeFileSync(request, ""));
   const count = lines().length;
-  const held = spawn(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem") }, stdio: "ignore", timeout: 20_000 });
+  const held = spawn(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem"), OPENDYNAMICS_LOGS: root, OPENDYNAMICS_BACKUPS: join(root, "backups") }, stdio: "ignore", timeout: 20_000 });
   const ended = new Promise((ok) => held.on("exit", ok));
   const pipe = await open(key, "w"); // returns once the run is reading
   appendFileSync(join(root, "history.jsonl"), `${JSON.stringify({ at: "x", event: "another run's" })}\n`);
@@ -285,14 +285,25 @@ test("the updater takes the request once the run is on record, without following
   renameSync(join(root, "history.jsonl"), join(root, "history.kept"));
   mkdirSync(join(root, "history.jsonl"));
   asOwner(dataDir, () => writeFileSync(request, ""));
-  assert.equal(spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem") }, timeout: 20_000 }).status, 1);
+  assert.equal(spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem"), OPENDYNAMICS_LOGS: root, OPENDYNAMICS_BACKUPS: join(root, "backups") }, timeout: 20_000 }).status, 1);
   assert.equal(existsSync(request), true);
   rmSync(join(root, "history.jsonl"), { recursive: true });
   renameSync(join(root, "history.kept"), join(root, "history.jsonl"));
   rmSync(request);
 
   asOwner(dataDir, () => { mkdirSync(request); writeFileSync(join(request, "theirs"), "kept"); });
-  const again = spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem") }, timeout: 20_000 });
+  const again = spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir, OPENDYNAMICS_RELEASE_KEY: join(root, "release-public.pem"), OPENDYNAMICS_LOGS: root, OPENDYNAMICS_BACKUPS: join(root, "backups") }, timeout: 20_000 });
   assert.equal(again.status, 1);
   assert.equal(readFileSync(join(request, "theirs"), "utf8"), "kept");
+});
+
+test("on a server the history and the backups are in folders of their own, and the app reads the history there", async (t) => {
+  const { root, dataDir, get } = installation(t);
+  const logs = join(root, "..", "log", "opendynamics"), backups = join(root, "..", "state", "backups");
+  const service: Service = { stop() {}, start() {}, answers: async () => true };
+  await upgrade({ root, dataDir, key: publicKey, service, get, logs, backups });
+  assert.equal(installedAt(root, dataDir, logs).state().runs[0]!.event, "installed");
+  assert.equal(verify(join(backups, readdirSync(backups)[0]!)).originals.length, 1);
+  assert.deepEqual([logs, join(logs, "history.jsonl")].map((p) => statSync(p).mode & 0o777), [0o755, 0o644]);
+  assert.equal(existsSync(join(root, "backups")) || existsSync(join(root, "history.jsonl")), false);
 });
