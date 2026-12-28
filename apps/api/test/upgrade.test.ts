@@ -32,7 +32,7 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
     start: () => { calls.push(`start ${readlinkSync(join(root, "current"))}`); onStart(); },
     answers: async (r) => healthy(r.version),
   });
-  const run = (s: Service) => upgrade({ root, dataDir, key: publicKey, service: s, get });
+  const run = (s: Service, more: { publish?: typeof renameSync } = {}) => upgrade({ root, dataDir, key: publicKey, service: s, get, ...more });
   const history = () => readFileSync(join(root, "history.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).event);
 
   // The new release writes to the books and then does not answer.
@@ -58,11 +58,27 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
   assert.deepEqual(calls, ["stop", "start releases/old"]);
   rmSync(join(root, "backups"));
 
-  // A service that will not stop is not restored under, and nothing is left unsaid.
+  // A service that will not stop may still be running: nothing is changed under it.
   let stops = 0;
-  await assert.rejects(run({ ...service(() => false), stop: () => { if (++stops > 1) throw new Error("stop refused"); } }), /NOT restored.*stop: stop refused/);
+  calls.length = 0;
+  await assert.rejects(run({ ...service(() => false), stop: () => { if (++stops > 1) throw new Error("stop refused"); } }), /could not be confirmed stopped.*stop: stop refused/);
+  assert.equal(history().at(-1), "failed, stop not confirmed, nothing put back");
+  assert.equal(readlinkSync(join(root, "current")), `releases/${built.version}`);
+  assert.deepEqual(calls, [`start releases/${built.version}`], "nothing is started again");
+  rmSync(join(root, "current"));
+  symlinkSync("releases/old", join(root, "current"));
+
+  // The last rename fails, after the sidecars are gone: the database is whole and what was there is kept beside it.
+  const kept = count(), failedBefore = readdirSync(dataDir).filter((f) => f.includes(".failed-")).length;
+  calls.length = 0;
+  await assert.rejects(run(service(() => false), { publish: () => { throw new Error("rename refused"); } }), /NOT restored.*rename refused/);
   assert.equal(history().at(-1), "failed, books not restored, left stopped");
-  assert.equal(readlinkSync(join(root, "current")), "releases/old");
+  assert.deepEqual(calls, ["stop", `start releases/${built.version}`, "stop"]);
+  assert.equal(count(), kept);
+  assert.ok(readdirSync(dataDir).filter((f) => f.includes(".failed-")).length > failedBefore);
+  assert.ok(!readdirSync(dataDir).some((f) => f.includes(".restoring-")));
+  rmSync(join(root, "current"));
+  symlinkSync("releases/old", join(root, "current"));
 
   // So is a restore that fails: the database is left whole, not half written.
   const before = count();

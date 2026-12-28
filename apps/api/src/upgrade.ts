@@ -42,7 +42,7 @@ function hand(dataDir: string, names = DATABASE): void {
  * names SQLite reads together. The replacement is made and checked aside and takes the place by one rename, so the
  * database is never half written. Originals are never removed.
  */
-function putBack(dataDir: string, copy: string, stamp: string): void {
+function putBack(dataDir: string, copy: string, stamp: string, publish: typeof renameSync): void {
   verify(copy);
   const books = join(dataDir, "books.sqlite"), failed = `${books}.failed-${stamp}`, next = `${books}.restoring-${stamp}`;
   for (const suffix of ["", "-wal", "-journal"]) if (existsSync(books + suffix)) copyFileSync(books + suffix, failed + suffix);
@@ -55,14 +55,14 @@ function putBack(dataDir: string, copy: string, stamp: string): void {
     hand(dataDir, [`books.sqlite.restoring-${stamp}`]);
     // Sidecars of the database being replaced must not be read into the restored one.
     for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(books + suffix, { force: true });
-    renameSync(next, books);
+    publish(next, books);
   } finally {
     rmSync(next, { force: true });
   }
 }
 
-export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now }:
-  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number }): Promise<Release> {
+export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync }:
+  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync }): Promise<Release> {
   const current = join(root, "current"), lock = join(root, "upgrade.lock");
   try { writeFileSync(lock, `${process.pid}\n`, { flag: "wx" }); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
@@ -94,20 +94,23 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
       const attempt = (step: string, work: () => void) => {
         try { work(); return true; } catch (failure) { trouble.push(`${step}: ${(failure as Error).message}`); return false; }
       };
-      let usable = true;
-      if (switched) {
-        const stopped = attempt("stop", () => service.stop());
-        const pointed = attempt("point back", () => point(current, before));
-        // It may have changed the database before failing. Never under a running service.
-        usable = pointed && stopped && attempt("restore the books", () => putBack(dataDir, copy, stamp));
+      // A service that may still be running is left as it is: neither its code nor its books are changed under it.
+      const stopped = !switched || attempt("stop", () => service.stop());
+      let usable = stopped;
+      if (switched && stopped) {
+        usable = attempt("point back", () => point(current, before))
+          // It may have changed the database before failing.
+          && attempt("restore the books", () => putBack(dataDir, copy, stamp, publish));
       }
       attempt("hand the books back", () => hand(dataDir));
       // Books that could not be put back are not served: the service stays stopped for the operator.
       if (usable) attempt("start", () => service.start());
       const back = usable && await service.answers(from).catch(() => false);
-      const event = back ? "failed, rolled back" : usable ? "failed, and the old version does not answer" : "failed, books not restored, left stopped";
-      attempt("record", () => record(event, { why, backup: copy, ...(trouble.length && { trouble: trouble.join("; ") }) }));
-      const state = back ? `${from.version} is running again` : usable ? `${from.version} DOES NOT ANSWER` : "the books were NOT restored and the service is left stopped";
+      const [event, state] = back ? ["failed, rolled back", `${from.version} is running again`]
+        : usable ? ["failed, and the old version does not answer", `${from.version} DOES NOT ANSWER`]
+        : stopped ? ["failed, books not restored, left stopped", "the books were NOT restored and the service is left stopped"]
+        : ["failed, stop not confirmed, nothing put back", `the service could not be confirmed stopped, so nothing was put back: it may be running ${to.version}`];
+      attempt("record", () => record(event!, { why, backup: copy, ...(trouble.length && { trouble: trouble.join("; ") }) }));
       throw new Error(`the upgrade to ${to.version} failed (${why}); ${state}. Backup: ${copy}${trouble.length ? `. Also: ${trouble.join("; ")}` : ""}`);
     }
     record("installed", { backup: copy });
