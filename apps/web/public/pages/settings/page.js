@@ -11,7 +11,7 @@ const told = {
   newer: (r) => `${r.latest.version} is available, released ${r.latest.released_at.slice(0, 10)}.`,
 };
 
-export function createSettings({ guard, renamed }) {
+export function createSettings({ state, guard, renamed }) {
   // Not guarded: the check changes nothing and may wait on a slow network, so only its own button waits.
   $("update-check").onclick = async () => {
     if ($("update-check").disabled) return;
@@ -27,6 +27,29 @@ export function createSettings({ guard, renamed }) {
     }
   };
   const passkey = async (work) => { try { await work(); } catch (e) { throw plain(e); } };
+  // Only on an installed server, where something waits to run the upgrade.
+  async function upgrades() {
+    if (!state.installable) return;
+    $("update-server").hidden = false;
+    $("update-hint").textContent = "Checking asks GitHub for the latest release. Installing stops OpenDynamics, keeps a backup of the books, and puts the old version back if the new one does not answer.";
+    let history;
+    try { history = await api("/api/updates/history"); } catch (e) {
+      $("update-history").replaceChildren(el("li", `The history could not be loaded: ${e.message}`));
+      return;
+    }
+    $("update-install").disabled = history.waiting || history.running;
+    $("update-asked").textContent = history.running ? "An upgrade is running. If this stays for many minutes, a run was cut off: see the server."
+      : history.waiting ? "An upgrade has been asked for and has not started." : "";
+    const line = ({ at, event, from, to, why }) => el("li", `${at.slice(0, 16).replace("T", " ")} UTC · ${[from, to].filter(Boolean).join(" → ")} · ${event}${why ? `: ${why}` : ""}`);
+    $("update-history").replaceChildren(...(history.runs.length ? history.runs.map(line) : [el("li", "No upgrade has run yet.")]));
+  }
+  $("update-refresh").onclick = guard(upgrades);
+  $("update-install").onclick = guard(async () => {
+    if (!confirm("Install the newest verified release? OpenDynamics stops while it upgrades, and you sign in again.")) return;
+    await passkey(async () => postJson("/api/updates/install", await prove()));
+    say("Asked. If there is a newer release OpenDynamics restarts; open this page again in a minute to see what happened.");
+    await upgrades();
+  });
   async function open() {
     let list;
     try { list = await api("/api/auth/passkeys"); } catch (e) {
@@ -88,5 +111,5 @@ export function createSettings({ guard, renamed }) {
     keepSession("");
     location.reload();
   });
-  return { open };
+  return { open, upgrades };
 }

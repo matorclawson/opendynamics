@@ -10,7 +10,7 @@ import { createReports } from "./pages/reports/page.js";
 import { createSettings } from "./pages/settings/page.js";
 import { createActivity } from "./pages/activity/page.js";
 
-const state = { docs: [], accounts: [], bank: [], advances: [], previewPort: 0, previewOrigin: null };
+const state = { docs: [], accounts: [], bank: [], advances: [], previewPort: 0, previewOrigin: null, installable: false };
 let router, loaded = false;
 
 const guard = (fn, { reloadOnError = false } = {}) => async (event) => {
@@ -52,6 +52,7 @@ function render() {
   if (loaded && match?.documentId) inbox.reveal(location.search);
   if (loaded && match?.page === "page-bank") bank.open(location.search);
   if (loaded && match?.page === "page-activity") feed.open(location.search).catch((e) => say(e.message));
+  if (loaded && match?.page === "page-updates") settings.upgrades().catch((e) => say(e.message));
   if (loaded && match?.page === "page-security") settings.open().catch((e) => say(e.message));
   if (loaded && match?.page === "page-expenses") reports.open(location.search).catch((e) => say(e.message));
 }
@@ -104,6 +105,7 @@ async function load() {
     const config = await api("/api/config");
     state.previewPort = config.previewPort;
     state.previewOrigin = config.previewOrigin;
+    state.installable = config.installable;
     shell.who(config);
     state.accounts = (await api("/api/accounts")).filter((a) => a.type === "expense");
     $("form").elements.expenseAccount.replaceChildren(...state.accounts.map((a) => new Option(a.name, a.id)));

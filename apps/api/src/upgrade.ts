@@ -4,10 +4,11 @@
  *
  * `root` holds releases/, current (a link into it), backups/ and history.jsonl.
  */
-import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createHash, type KeyObject } from "node:crypto";
 import { backup, type Manifest } from "./backup.ts";
+import { lockFile, note, type Run } from "./install.ts";
 import { parseRelease, releaseFile, type Release } from "./release.ts";
 import { stageUpdate } from "./stage.ts";
 
@@ -107,23 +108,34 @@ function putBack(dataDir: string, saved: Buffer, stamp: string, publish: typeof 
   }
 }
 
-export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync }:
-  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync }): Promise<Release> {
-  const current = join(root, "current"), lock = join(root, "upgrade.lock");
+export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync, locked, write = (run: Run) => note(root, run) }:
+  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync; locked?: () => void; write?: (run: Run) => void }): Promise<Release> {
+  const current = join(root, "current"), lock = join(root, lockFile);
   try { writeFileSync(lock, `${process.pid}\n`, { flag: "wx" }); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-    throw new Error(`an upgrade is already running; if none is, remove ${lock}`);
+    // A run cut off by a restart leaves the lock behind, and from Settings this line is all the owner sees.
+    const why = `an upgrade is already running; if none is, remove ${lock}`;
+    write({ at: new Date(now()).toISOString(), event: "not installed", why });
+    throw new Error(why);
   }
   try {
-    const before = readlinkSync(current), from = releaseAt(current);
-    // Downloaded and verified while the old version still serves.
-    const to = await stageUpdate(key, from.version, join(root, "releases"), get);
+    // On record before whatever asked for the run is put away: if nothing more can be written, this line still says
+    // that one began and has no end. If it cannot be written, nothing is put away.
+    write({ at: new Date(now()).toISOString(), event: "checking for a newer release" });
+    let running: string | undefined;
+    const { before, from, to } = await (async () => {
+      locked?.();
+      const before = readlinkSync(current), from = releaseAt(current);
+      running = from.version;
+      // Downloaded and verified while the old version still serves.
+      return { before, from, to: await stageUpdate(key, from.version, join(root, "releases"), get) };
+    })().catch((e: Error) => {
+      write({ at: new Date(now()).toISOString(), event: "not installed", ...(running && { from: running }), why: e.message });
+      throw e;
+    });
     const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
-    const history = join(root, "history.jsonl");
-    const record = (event: string, detail: Record<string, string> = {}) => {
-      appendFileSync(history, `${JSON.stringify({ at: new Date(now()).toISOString(), event, from: from.version, to: to.version, ...detail })}\n`);
-      chmodSync(history, 0o644);
-    };
+    const record = (event: string, detail: Record<string, string> = {}) =>
+      write({ at: new Date(now()).toISOString(), event, from: from.version, to: to.version, ...detail });
     const copy = join(root, "backups", stamp);
     let switched = false, kept: Manifest | undefined;
     // Written before anything stops: a run that is cut off leaves this behind.

@@ -147,7 +147,9 @@
   <section id="page-updates" class="page" hidden>
     <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link>About</a><a class="zeo-btn" href="/settings/security" data-link>Security</a><a class="zeo-btn" href="/settings/updates" data-link aria-current="page">Updates</a></nav><div class="card-head"><h1>Updates</h1><button type="button" id="update-check" class="zeo-btn">Check for updates</button></div>
       <p id="installed"></p><p id="update-result" role="status"></p>
-      <p class="hint">Checking asks GitHub for the latest release. Nothing is installed: update the source checkout and restart.</p></div>
+      <p class="hint" id="update-hint">Checking asks GitHub for the latest release. Nothing is installed: update the source checkout and restart.</p>
+      <div id="update-server" hidden><button type="button" id="update-install" class="zeo-btn">Install newest release</button>
+        <p id="update-asked" role="status"></p><h2>Upgrade history</h2><button type="button" id="update-refresh" class="zeo-btn">Refresh</button><ul id="update-history"></ul></div></div>
   </section>
 </div>
 <section id="page-notfound" class="page" hidden><div class="card zeo-card"><h1>Page not found</h1><p>There is nothing at this address.</p><a class="zeo-btn" href="/inbox" data-link>Go to Inbox</a></div></section>

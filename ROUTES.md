@@ -20,7 +20,7 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 | `/reports/trial-balance` |  | `apps/web/public/pages/reports/page.js` | `apps/api/src/books.ts` |
 | `/settings/about` | `/settings`, `/settings?tab=about` | `apps/web/public/pages/settings/page.js` | `apps/api/src/server.ts` |
 | `/settings/security` | `/settings?tab=security` | `apps/web/public/pages/settings/page.js` | `apps/api/src/passkey.ts` |
-| `/settings/updates` | `/settings?tab=updates` | `apps/web/public/pages/settings/page.js` | `apps/api/src/updates.ts` |
+| `/settings/updates` | `/settings?tab=updates` | `apps/web/public/pages/settings/page.js` | `apps/api/src/updates.ts`, `apps/api/src/install.ts` |
 
 ## API
 
@@ -44,6 +44,8 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 | POST | `/api/auth/username` | `apps/api/src/passkey.ts` | `apps/web/public/pages/settings/page.js` |
 | POST | `/api/auth/remove` | `apps/api/src/passkey.ts` | `apps/web/public/pages/settings/page.js` |
 | POST | `/api/updates/check` | `apps/api/src/updates.ts` | `apps/web/public/pages/settings/page.js` |
+| GET | `/api/updates/history` | `apps/api/src/install.ts` | `apps/web/public/pages/settings/page.js` |
+| POST | `/api/updates/install` | `apps/api/src/install.ts` | `apps/web/public/pages/settings/page.js` |
 | GET | `/api/config` | `apps/api/src/server.ts` | `apps/web/public/app.js` |
 | GET | `/api/accounts` | `apps/api/src/books.ts` | `apps/web/public/app.js` |
 | GET, POST | `/api/documents` | `apps/api/src/books.ts` | `apps/web/public/app.js` |

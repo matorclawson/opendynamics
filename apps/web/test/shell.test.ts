@@ -94,3 +94,11 @@ test("the reset page gives the command for where the books are", () => {
   const guide = readFileSync(new URL("../../../deploy/README.md", import.meta.url), "utf8").split("\n");
   assert.ok(guide.includes(resetCommand("books.example.com", "CODE").command));
 });
+
+test("an existing install is given the file the new service needs before the service is swapped", () => {
+  const top = new URL("../../../", import.meta.url);
+  const steps = readFileSync(new URL("deploy/README.md", top), "utf8").split("**Installed before the upgrade button?**")[1]!.split("**Back up**")[0]!;
+  const file = /^EnvironmentFile=(.+)$/m.exec(readFileSync(new URL("deploy/opendynamics.service", top), "utf8"))![1]!;
+  const written = steps.indexOf(`| sudo tee ${file}`);
+  assert.ok(written > 0 && written < steps.indexOf("for unit in"));
+});

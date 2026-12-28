@@ -1,0 +1,8 @@
+[Unit]
+Description=OpenDynamics upgrade, when the owner asks for one in Settings
+
+[Path]
+PathExists=/var/lib/opendynamics/upgrade.request
+
+[Install]
+WantedBy=multi-user.target
