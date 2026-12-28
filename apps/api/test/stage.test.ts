@@ -54,6 +54,9 @@ test("the newest release is unpacked beside the others only when every check pas
   writeFileSync(module, intact);
   chmodSync(module, 0o644);
   assert.deepEqual(await stageUpdate(publicKey, "0.0.1", releases, get), staged);
+  chmodSync(staged.directory, 0o700);
+  await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "the release folder itself");
+  chmodSync(staged.directory, 0o755);
   const script = join(staged.directory, "scripts/check-zeo-tokens.mjs");
   chmodSync(script, 0o644);
   await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "a script no longer runnable");
