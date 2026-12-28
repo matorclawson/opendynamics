@@ -285,3 +285,62 @@ test("recovery replaces every passkey and ends every session, and only with a co
   assert.equal((await call("POST", "/api/auth/recover-options", { secret, token })).status, 403, "a token is used once");
   assert.equal(passkeys.history.at(-1)!.event, "sign-in recovered from the machine");
 });
+
+/** A request whose body is held back until `finish`, so that something else can happen in between. */
+function slow(s: Awaited<ReturnType<typeof start>>, path: string, token: string, body: Buffer, type = "application/json") {
+  let finish!: () => void;
+  const status = new Promise<number>((ok, fail) => {
+    const req = request({ host: "127.0.0.1", port: s.port, method: "POST", path, headers: { host: `localhost:${s.port}`, "x-opendynamics": "1", "content-type": type, "content-length": body.length, ...as(token) } },
+      (res) => { res.resume(); res.on("end", () => ok(res.statusCode!)); }).on("error", fail);
+    req.write(body.subarray(0, 5));
+    finish = () => void req.end(body.subarray(5));
+  });
+  return { status, finish };
+}
+const arrive = () => new Promise((ok) => setTimeout(ok, 100));
+
+async function recovered(s: Awaited<ReturnType<typeof start>>, key = authenticator()) {
+  const { challenge, secret } = (await s.call("POST", "/api/auth/recover-start", {})).json;
+  const { token } = confirmRequest(s.dir, challenge);
+  const options = (await s.call("POST", "/api/auth/recover-options", { secret, token })).json;
+  const res = await s.call("POST", "/api/auth/recover", { ...key.create(options.challenge, s.origin), secret, token, name: "" });
+  return { key, secret, token, res };
+}
+
+test("a recovery ends what was already on its way: a passkey being added, and the ceremonies begun", async (t) => {
+  const s = await start(t);
+  const { key, token } = await enrolled(s);
+  const options = async () => (await s.call("POST", "/api/auth/add-options", key.get(await signInChallenge(s), s.origin), as(token))).json.challenge as string;
+  const intruder = authenticator(), add = { ...intruder.create(await options(), s.origin), name: "Intruder" };
+  const later = { ...intruder.create(await options(), s.origin), name: "Later" };
+  const inFlight = slow(s, "/api/auth/add", token, Buffer.from(JSON.stringify(add)));
+  await arrive();
+  const fresh = await recovered(s);
+  inFlight.finish();
+  assert.equal(await inFlight.status, 401);
+  // A challenge issued before the recovery is worth nothing to the session after it either.
+  assert.equal((await s.call("POST", "/api/auth/add", later, as(fresh.res.token))).status, 403);
+  assert.deepEqual((await s.call("GET", "/api/auth/passkeys", undefined, as(fresh.res.token))).json.map((c: { id: string }) => c.id), [fresh.key.id]);
+});
+
+test("a write still arriving when its session ends changes nothing", async (t) => {
+  const s = await start(t);
+  const { token } = await enrolled(s);
+  const upload = slow(s, "/api/documents", token, Buffer.from("%PDF-1.4\nlate"), "application/pdf");
+  await arrive();
+  assert.equal((await s.call("POST", "/api/auth/sign-out", {}, as(token))).status, 200);
+  upload.finish();
+  assert.equal(await upload.status, 401);
+  assert.equal(s.books.documents().length, 0);
+});
+
+test("a recovery that cannot be written leaves the old passkey and nothing to replay", async (t) => {
+  const s = await start(t);
+  const { key } = await enrolled(s);
+  mkdirSync(join(s.dir, "passkeys.json.new"));
+  const failed = await recovered(s);
+  assert.equal(failed.res.status, 500);
+  rmdirSync(join(s.dir, "passkeys.json.new"));
+  assert.equal((await s.call("POST", "/api/auth/recover-options", { secret: failed.secret, token: failed.token })).status, 403);
+  assert.equal((await s.call("POST", "/api/auth/sign-in", key.get(await signInChallenge(s), s.origin))).status, 200);
+});

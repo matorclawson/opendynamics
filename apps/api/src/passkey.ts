@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, rmSync, renameSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { UserError } from "./books.ts";
-import { checkRequest, forgetRequests, openRequest } from "./recovery.ts";
+import { checkRequest, consumeRequest, forgetRequests, openRequest } from "./recovery.ts";
 
 const CHALLENGE_MS = 5 * 60_000;
 const SESSION_MS = 12 * 60 * 60_000;
@@ -102,6 +102,7 @@ export class Passkeys {
    * cannot be read is removed, as there is nothing in it to keep.
    */
   static reset(dataDir: string, now: () => number = Date.now): void {
+    forgetRequests(dataDir);
     let passkeys: Passkeys, store: Store;
     try { passkeys = new Passkeys(dataDir, now); store = passkeys.read(); } catch { rmSync(join(dataDir, "passkeys.json"), { force: true }); return; }
     passkeys.change({ ...store, credentials: [] }, "passkeys removed from the machine", "");
@@ -194,9 +195,12 @@ export class Passkeys {
   recover(secret: string, token: string, origin: string, response: Response & { publicKey: string }, name: string): string {
     checkRequest(dirname(this.file), secret, token, this.now());
     const { credential } = this.created("recovery", origin, response, named(name.trim() || "Recovered passkey"));
-    this.change({ ...this.read(), credentials: [credential] }, "sign-in recovered from the machine", credential.id, { passkey: credential.id, name: credential.name });
-    forgetRequests(dirname(this.file));
+    // Spent and everyone signed out before the new passkey is written: a failure or a crash from here on leaves the old
+    // passkeys and nothing to replay.
+    consumeRequest(dirname(this.file), secret, token, this.now());
     this.sessions.clear();
+    this.challenges.clear(); // nothing begun before this can be finished
+    this.change({ ...this.read(), credentials: [credential] }, "sign-in recovered from the machine", credential.id, { passkey: credential.id, name: credential.name });
     return this.session(credential.id);
   }
 

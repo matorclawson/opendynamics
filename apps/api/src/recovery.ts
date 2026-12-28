@@ -4,64 +4,79 @@
  * passkey. Nothing is sent anywhere: custody of the data directory is the proof.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { UserError } from "./books.ts";
 
 const LASTS_MS = 10 * 60_000;
 const OPEN = 100, OPEN_EACH = 3;
 
-type Request = { challenge: string; secretHash: string; until: number; who: string; tokenHash?: string };
-
 const hash = (v: string) => createHash("sha256").update(v).digest("hex");
 const same = (value: string, hashed: string) => timingSafeEqual(Buffer.from(hash(value)), Buffer.from(hashed));
 
-const fileIn = (dataDir: string) => join(dataDir, "recovery.json");
+const fileIn = (dataDir: string) => join(dataDir, "recovery.sqlite");
 
-// The server and the command are two processes: what one writes, the other reads whole.
-function read(dataDir: string, now: number): Request[] {
-  let text: string;
-  try { text = readFileSync(fileIn(dataDir), "utf8"); } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw e;
-  }
-  return (JSON.parse(text) as Request[]).filter((r) => r.until > now);
-}
-function write(dataDir: string, requests: Request[]): void {
-  const next = `${fileIn(dataDir)}.${randomBytes(4).toString("hex")}`;
-  writeFileSync(next, JSON.stringify(requests), { mode: 0o600 });
-  renameSync(next, fileIn(dataDir));
+/**
+ * The server and the command are two processes. Each step is one transaction that holds the write lock from its first
+ * read, so neither can write back what the other has removed; a process that dies lets go of it.
+ */
+function locked<T>(dataDir: string, now: number, work: (db: DatabaseSync) => T): T {
+  closeSync(openSync(fileIn(dataDir), "a", 0o600));
+  const db = new DatabaseSync(fileIn(dataDir));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("BEGIN IMMEDIATE");
+    db.exec("CREATE TABLE IF NOT EXISTS request (challenge TEXT PRIMARY KEY, secret_hash TEXT NOT NULL, until INTEGER NOT NULL, who TEXT NOT NULL, token_hash TEXT) STRICT");
+    db.prepare("DELETE FROM request WHERE until <= ?").run(now);
+    const result = work(db);
+    db.exec("COMMIT");
+    return result;
+  } finally { db.close(); } // what was not committed is undone
 }
 
 /** For the browser: `challenge` is read out to the machine; `secret` stays in the page, so a token alone is no use. */
 export function openRequest(dataDir: string, who: string, now = Date.now()) {
-  let requests = read(dataDir, now);
-  const own = requests.filter((r) => r.who === who);
-  if (own.length >= OPEN_EACH) requests = requests.filter((r) => r !== own[0]);
   const challenge = randomBytes(6).toString("hex"), secret = randomBytes(32).toString("base64url");
-  write(dataDir, [...requests, { challenge, secretHash: hash(secret), until: now + LASTS_MS, who }].slice(-OPEN));
+  locked(dataDir, now, (db) => {
+    const own = db.prepare("SELECT challenge FROM request WHERE who = ? ORDER BY rowid").all(who) as { challenge: string }[];
+    if (own.length >= OPEN_EACH) db.prepare("DELETE FROM request WHERE challenge = ?").run(own[0]!.challenge);
+    db.prepare("INSERT INTO request (challenge, secret_hash, until, who) VALUES (?, ?, ?, ?)").run(challenge, hash(secret), now + LASTS_MS, who);
+    db.prepare("DELETE FROM request WHERE rowid NOT IN (SELECT rowid FROM request ORDER BY rowid DESC LIMIT ?)").run(OPEN);
+  });
   return { challenge, secret, minutes: LASTS_MS / 60_000 };
 }
 
 /** The command on the machine. A second confirmation of the same challenge replaces the first one's token. */
 export function confirmRequest(dataDir: string, challenge: string, now = Date.now()) {
-  // A file written by another user could not be read back by the server.
+  // A file made by another user could not be used by the server.
   const uid = process.getuid?.();
   if (uid !== undefined && statSync(dataDir).uid !== uid) throw new Error(`run this as the user who owns ${dataDir}`);
-  const requests = read(dataDir, now);
-  const request = requests.find((r) => r.challenge === challenge.trim().toLowerCase());
-  if (!request) throw new Error("no reset is waiting under that code: it may have expired. Start again in the browser");
-  const token = randomBytes(16).toString("hex");
-  request.tokenHash = hash(token);
-  write(dataDir, requests);
-  return { token, from: request.who, started: new Date(request.until - LASTS_MS).toISOString() };
+  return locked(dataDir, now, (db) => {
+    const code = challenge.trim().toLowerCase();
+    const request = db.prepare("SELECT who, until FROM request WHERE challenge = ?").get(code) as { who: string; until: number } | undefined;
+    if (!request) throw new Error("no reset is waiting under that code: it may have expired. Start again in the browser");
+    const token = randomBytes(16).toString("hex");
+    db.prepare("UPDATE request SET token_hash = ? WHERE challenge = ?").run(hash(token), code);
+    return { token, from: request.who, started: new Date(request.until - LASTS_MS).toISOString() };
+  });
+}
+
+function mustMatch(db: DatabaseSync, secret: string, token: string): void {
+  const waiting = db.prepare("SELECT secret_hash, token_hash FROM request").all() as { secret_hash: string; token_hash: string | null }[];
+  const request = waiting.find((r) => same(secret, r.secret_hash));
+  if (!request?.token_hash || !same(token.trim().toLowerCase(), request.token_hash)) throw new UserError("that confirmation does not match a waiting reset: check it, or start again", 403);
 }
 
 /** Refuses unless this browser's request was confirmed with this token. */
-export function checkRequest(dataDir: string, secret: string, token: string, now = Date.now()): void {
-  const request = read(dataDir, now).find((r) => same(secret, r.secretHash));
-  if (!request?.tokenHash || !same(token.trim().toLowerCase(), request.tokenHash)) throw new UserError("that confirmation does not match a waiting reset: check it, or start again", 403);
-}
+export const checkRequest = (dataDir: string, secret: string, token: string, now = Date.now()): void =>
+  locked(dataDir, now, (db) => mustMatch(db, secret, token));
 
-/** A recovery that succeeded ends every other one. */
-export const forgetRequests = (dataDir: string): void => rmSync(fileIn(dataDir), { force: true });
+/** Spends the confirmation, and with it every other waiting reset, in one step. */
+export const consumeRequest = (dataDir: string, secret: string, token: string, now = Date.now()): void =>
+  locked(dataDir, now, (db) => { mustMatch(db, secret, token); db.exec("DELETE FROM request"); });
+
+/** Ends every waiting reset. */
+export function forgetRequests(dataDir: string): void {
+  if (existsSync(fileIn(dataDir))) locked(dataDir, Date.now(), (db) => db.exec("DELETE FROM request"));
+}
