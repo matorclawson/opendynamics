@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Books } from "../src/books.ts";
-import { dataFolder, migratePaths, moving, places } from "../src/paths.ts";
+import { dataFolder, migratePaths, moving, openFolder, places } from "../src/paths.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 function home(t: { after(fn: () => void): void }) {
@@ -68,6 +68,61 @@ test("migrate-paths overwrites nothing", (t) => {
   assert.throws(() => migratePaths(h.where), /already has passkeys\.json/);
   assert.equal(readFileSync(join(h.current, "passkeys.json"), "utf8"), "theirs");
   assert.ok(existsSync(join(h.legacy, "books.sqlite")));
+});
+
+test("books that cannot be looked at are not taken for none", { skip: process.getuid?.() === 0 && "root looks at anything" }, (t) => {
+  for (const which of ["legacy", "current"] as const) {
+    const h = home(t);
+    booksIn(h[which]);
+    chmodSync(h[which], 0);
+    try {
+      assert.throws(() => dataFolder(h.where), /cannot tell/);
+      assert.throws(() => migratePaths(h.where), /cannot tell|EACCES/);
+    } finally { chmodSync(h[which], 0o700); }
+  }
+});
+
+test("books in use are not moved, and books on the move are not opened", (t) => {
+  const h = home(t);
+  booksIn(h.legacy);
+  const one = openFolder(h.where), two = openFolder(h.where);
+  assert.equal(one.folder, h.legacy);
+  one.release();
+  assert.throws(() => migratePaths(h.where), /in use/);
+  assert.ok(existsSync(join(h.legacy, "books.sqlite")));
+  two.release();
+  migratePaths(h.where);
+  assert.equal(existsSync(h.legacy), false);
+  const after = openFolder(h.where);
+  assert.equal(after.folder, h.current);
+  after.release();
+});
+
+test("a server on any port keeps migrate-paths from its books", async (t) => {
+  const h = home(t);
+  booksIn(h.legacy);
+  const free = async () => {
+    const s = createServer().listen(0, "127.0.0.1");
+    await new Promise((r) => s.once("listening", r));
+    const { port } = s.address() as AddressInfo;
+    await new Promise((r) => s.close(r));
+    return String(port);
+  };
+  const server = spawn(process.execPath, ["--expose-gc", "--import", `data:text/javascript,setInterval(gc, 20)`, cli, "server"], { env: { HOME: h.dir, OPENDYNAMICS_PORT: await free(), OPENDYNAMICS_PREVIEW_PORT: await free() } });
+  t.after(() => server.kill());
+  await new Promise<void>((ok, fail) => {
+    server.stdout.on("data", (c) => { if (String(c).includes("OpenDynamics on")) ok(); });
+    server.on("exit", (code) => fail(new Error(`server exited ${code}`)));
+  });
+  await new Promise((r) => setTimeout(r, 200)); // long enough for a lock nothing holds on to to be collected
+  const refused = await run(["migrate-paths"], { HOME: h.dir, OPENDYNAMICS_PORT: await free() });
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.out, /in use/);
+  server.kill("SIGKILL");
+  await new Promise((r) => server.on("close", r));
+  // A killed server leaves nothing held.
+  const moved = await run(["migrate-paths"], { HOME: h.dir, OPENDYNAMICS_PORT: await free() });
+  assert.equal(moved.code, 0, moved.out);
 });
 
 // Not spawnSync: the listener in this process has to be able to answer.

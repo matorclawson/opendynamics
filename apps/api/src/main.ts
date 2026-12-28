@@ -4,12 +4,17 @@ import { createApp, createPreview, type Site } from "./server.ts";
 import { Passkeys } from "./passkey.ts";
 import { installation } from "./install.ts";
 import { confirmRequest } from "./recovery.ts";
-import { dataFolder } from "./paths.ts";
+import { openFolder } from "./paths.ts";
 
 const port = Number(process.env["OPENDYNAMICS_PORT"] ?? 4173);
 const previewPort = Number(process.env["OPENDYNAMICS_PREVIEW_PORT"] ?? port + 1);
 if (port === previewPort) throw new Error("the preview port must differ from the app port");
-const dataDir = dataFolder();
+// Held until this process ends: `migrate-paths` moves nothing while it is.
+let dataDir: string;
+try { dataDir = openFolder().folder; } catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}
 // `opendynamics reset-passkeys`, for an owner who can no longer sign in. Whoever can run it can read the books anyway.
 if (process.argv[2] === "reset-passkeys") {
   Passkeys.reset(dataDir);

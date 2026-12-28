@@ -15,7 +15,7 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Local books now go under `ac.zeo` (`~/Library/Application Support/ac.zeo.opendynamics` on macOS, `~/.local/share/ac.zeo/opendynamics` on Linux). Books in `~/.opendynamics` are still used, with a notice, until `opendynamics migrate-paths` moves them after a verified backup.
+- Local books now go under `ac.zeo` (`~/Library/Application Support/ac.zeo.opendynamics` on macOS, `~/.local/share/ac.zeo/opendynamics` on Linux). Books in `~/.opendynamics` are still used, with a notice, until `opendynamics migrate-paths` moves them after a verified backup. It moves nothing while OpenDynamics is running on them.
 - The server install names no domain of its own: it installs under the `ac.zeo` layout as `ac.zeo.opendynamics`, your addresses go in `/etc/ac.zeo/opendynamics/env`, and `deploy/README.md` shows how.
 
 ## [0.1.0-alpha.4] - 2026-12-28
