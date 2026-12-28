@@ -14,8 +14,8 @@ export type Run = { at: string; event: string; from?: string; to?: string; why?:
 
 /** The updater's side. Root writes the history, and the app may read it. */
 export function note(logs: string, run: Run): void {
-  mkdirSync(logs, { recursive: true });
-  chmodSync(logs, 0o755);
+  // A folder that is already there keeps the mode its owner gave it.
+  if (mkdirSync(logs, { recursive: true })) chmodSync(logs, 0o755);
   const file = join(logs, historyFile);
   appendFileSync(file, `${JSON.stringify(run)}\n`);
   chmodSync(file, 0o644);

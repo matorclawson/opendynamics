@@ -9,7 +9,7 @@ import { open } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Books } from "../src/books.ts";
 import { verify } from "../src/backup.ts";
-import { installation as installedAt } from "../src/install.ts";
+import { installation as installedAt, note } from "../src/install.ts";
 import { asOwner, upgrade, type Service } from "../src/upgrade.ts";
 import { buildRelease } from "../../../scripts/build-release.ts";
 
@@ -306,4 +306,8 @@ test("on a server the history and the backups are in folders of their own, and t
   assert.equal(verify(join(backups, readdirSync(backups)[0]!)).originals.length, 1);
   assert.deepEqual([logs, join(logs, "history.jsonl")].map((p) => statSync(p).mode & 0o777), [0o755, 0o644]);
   assert.equal(existsSync(join(root, "backups")) || existsSync(join(root, "history.jsonl")), false);
+
+  chmodSync(logs, 0o700);
+  note(logs, { at: "2026-01-01T00:00:00Z", event: "installed" });
+  assert.equal(statSync(logs).mode & 0o777, 0o700, "an existing folder keeps its mode");
 });
