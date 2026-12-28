@@ -4,7 +4,7 @@
  */
 import { createPublicKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { manifestName, parseManifest, signedBy, type Release } from "./release.ts";
+import { manifestName, parseManifest, signedBy, type Manifest, type Release } from "./release.ts";
 
 const repository = "rodriveracom/opendynamics";
 const LIMIT = 1_000_000;
@@ -56,20 +56,27 @@ export function compare(a: string, b: string): number {
 type Asset = { name: string; browser_download_url: string };
 type Listed = { tag_name: string; draft: boolean; assets: Asset[] };
 
-export async function checkForUpdate(key: KeyObject | null, running: string, get: typeof fetch = fetch): Promise<Check> {
-  if (!key) return { state: "no-key" };
-  const read = async (url: string) => {
-    const res = await get(url, { headers: { accept: "application/vnd.github+json", "user-agent": "opendynamics" }, signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-    // Counted as it arrives: an oversized answer is dropped, not first held in memory.
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for await (const chunk of res.body ?? []) {
-      if ((size += chunk.length) > LIMIT) throw new Error("GitHub's answer is too large"); // leaving the loop cancels the body
-      chunks.push(chunk);
-    }
-    return Buffer.concat(chunks);
-  };
+export async function download(get: typeof fetch, url: string, limit = LIMIT, wait = 10_000): Promise<Buffer> {
+  const res = await get(url, { headers: { accept: "application/vnd.github+json", "user-agent": "opendynamics" }, signal: AbortSignal.timeout(wait) });
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  // Counted as it arrives: an oversized answer is dropped, not first held in memory.
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of res.body ?? []) {
+    if ((size += chunk.length) > limit) throw new Error("GitHub's answer is too large"); // leaving the loop cancels the body
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+type Newest =
+  | { state: "none" }
+  | { state: "unverified"; tag: string; reason: string }
+  | { state: "verified"; tag: string; manifest: Manifest; assets: Asset[] };
+
+/** The newest release, believed only as far as the release key signed it. */
+export async function newestRelease(key: KeyObject, get: typeof fetch): Promise<Newest> {
+  const read = (url: string) => download(get, url);
   const listed: Listed[] = [];
   for (let page = 1; ; page++) {
     const some = JSON.parse((await read(`https://api.github.com/repos/${repository}/releases?per_page=${PER_PAGE}&page=${page}`)).toString("utf8")) as Listed[];
@@ -83,9 +90,8 @@ export async function checkForUpdate(key: KeyObject | null, running: string, get
     .sort((a, b) => compare(b.tag_name.slice(1), a.tag_name.slice(1)));
   if (!newest) return { state: "none" };
   const tag = newest.tag_name;
-  const unverified = (reason: string): Check => ({ state: "unverified", tag, reason });
-  const asset = (name: string) => newest.assets.find((a) => a.name === name && a.browser_download_url === `${DOWNLOADS}${tag}/${name}`);
-  const manifest = asset(manifestName), signature = asset(`${manifestName}.sig`);
+  const unverified = (reason: string): Newest => ({ state: "unverified", tag, reason });
+  const manifest = assetOf(newest.assets, tag, manifestName), signature = assetOf(newest.assets, tag, `${manifestName}.sig`);
   if (!manifest || !signature) return unverified("it has no signed manifest");
   const bytes = await read(manifest.browser_download_url);
   if (!signedBy(key, bytes, (await read(signature.browser_download_url)).toString("utf8"))) return unverified("its manifest is not signed by the release key");
@@ -93,5 +99,17 @@ export async function checkForUpdate(key: KeyObject | null, running: string, get
   try { m = parseManifest(bytes.toString("utf8")); } catch (e) { return unverified((e as Error).message); }
   // A signed manifest of an older release, attached to a newer tag, must not pass for it.
   if (`v${m.version}` !== tag) return unverified("its manifest names another version");
-  return { state: compare(m.version, running) > 0 ? "newer" : "current", latest: { version: m.version, commit: m.commit, released_at: m.released_at } };
+  return { state: "verified", tag, manifest: m, assets: newest.assets };
+}
+
+/** A release's file, only where this repository's downloads are. */
+export const assetOf = (assets: Asset[], tag: string, name: string) =>
+  assets.find((a) => a.name === name && a.browser_download_url === `${DOWNLOADS}${tag}/${name}`);
+
+export async function checkForUpdate(key: KeyObject | null, running: string, get: typeof fetch = fetch): Promise<Check> {
+  if (!key) return { state: "no-key" };
+  const newest = await newestRelease(key, get);
+  if (newest.state !== "verified") return newest;
+  const { version, commit, released_at } = newest.manifest;
+  return { state: compare(version, running) > 0 ? "newer" : "current", latest: { version, commit, released_at } };
 }

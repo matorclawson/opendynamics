@@ -1,0 +1,40 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { archiveName } from "../src/release.ts";
+import { stageUpdate } from "../src/stage.ts";
+import { buildRelease } from "../../../scripts/build-release.ts";
+
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+
+test("the newest release is unpacked beside the others only when every check passes", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "od-stage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const out = join(dir, "built"), releases = join(dir, "releases");
+  const built = buildRelease(out, privateKey), tag = `v${built.version}`, name = archiveName(built.version);
+  const assets = built.files.map((file) => ({ name: file, browser_download_url: `https://github.com/rodriveracom/opendynamics/releases/download/${tag}/${file}` }));
+  const get = (async (u: string) => new Response(u.startsWith("https://api.github.com/")
+    ? JSON.stringify([{ tag_name: tag, draft: false, assets }])
+    : new Uint8Array(readFileSync(join(out, u.split("/").at(-1)!))))) as unknown as typeof fetch;
+
+  await assert.rejects(stageUpdate(publicKey, built.version, releases, get), /not newer/);
+  await assert.rejects(stageUpdate(generateKeyPairSync("ed25519").publicKey, "0.0.1", releases, get), /not signed by the release key/);
+
+  const archive = readFileSync(join(out, name));
+  writeFileSync(join(out, name), Buffer.concat([archive, Buffer.from("x")]));
+  await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /not what the manifest describes/);
+  assert.equal(existsSync(releases), false, "nothing is written before the bytes are checked");
+
+  writeFileSync(join(out, name), archive);
+  const staged = await stageUpdate(publicKey, "0.0.1", releases, get);
+  assert.equal(staged.commit, built.commit);
+  assert.ok(existsSync(join(staged.directory, "apps/api/src/main.ts")));
+  assert.deepEqual(readdirSync(releases), [built.version]); // no work left behind
+
+  assert.deepEqual(await stageUpdate(publicKey, "0.0.1", releases, get), staged);
+  writeFileSync(join(staged.directory, "RELEASE.json"), JSON.stringify({ version: built.version, commit: "b".repeat(40), released_at: built.released_at }));
+  await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/);
+});
