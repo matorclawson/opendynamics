@@ -83,6 +83,9 @@ test("a higher version behind many later releases is still found", async () => {
   const later = Array.from({ length: 65 }, (_, i) => ({ tag: `v0.1.${i}`, bare: true }));
   const result = await checkForUpdate(publicKey, "0.1.64", github([...later, { tag: "v0.2.0" }]).get);
   assert.equal(result.state === "newer" && result.latest.version, "0.2.0");
-  const endless = Array.from({ length: 600 }, (_, i) => ({ tag: `v0.1.${i}`, bare: true }));
+  const full = Array.from({ length: 600 }, (_, i) => ({ tag: `v0.1.${i}`, bare: true }));
+  const last = await checkForUpdate(publicKey, "0.1.0", github(full).get);
+  assert.equal(last.state === "unverified" && last.tag, "v0.1.599");
+  const endless = Array.from({ length: 601 }, (_, i) => ({ tag: `v0.1.${i}`, bare: true }));
   await assert.rejects(checkForUpdate(publicKey, "0.1.0", github(endless).get), /too many releases/);
 });
