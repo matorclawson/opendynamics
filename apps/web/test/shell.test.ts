@@ -89,7 +89,7 @@ test("nothing in the repository names a particular server", () => {
 });
 
 test("the reset page gives the command for where the books are", () => {
-  assert.equal(resetCommand("localhost", "abc").command, "npm start -- auth reset abc");
+  assert.equal(resetCommand("localhost", "abc").command, "npm run opendynamics -- auth reset abc");
   // On a server it is the line the install guide gives, so the two cannot drift.
   const guide = readFileSync(new URL("../../../deploy/README.md", import.meta.url), "utf8").split("\n");
   assert.ok(guide.includes(resetCommand("books.example.com", "CODE").command));

@@ -1,17 +1,16 @@
 import type { Server } from "node:http";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { Books } from "./books.ts";
 import { createApp, createPreview, type Site } from "./server.ts";
 import { Passkeys } from "./passkey.ts";
 import { installation } from "./install.ts";
 import { confirmRequest } from "./recovery.ts";
+import { dataFolder } from "./paths.ts";
 
 const port = Number(process.env["OPENDYNAMICS_PORT"] ?? 4173);
 const previewPort = Number(process.env["OPENDYNAMICS_PREVIEW_PORT"] ?? port + 1);
 if (port === previewPort) throw new Error("the preview port must differ from the app port");
-const dataDir = process.env["OPENDYNAMICS_DATA"] ?? join(homedir(), ".opendynamics");
-// `npm start -- reset-passkeys`, for an owner who can no longer sign in. Whoever can run it can read the books anyway.
+const dataDir = dataFolder();
+// `opendynamics reset-passkeys`, for an owner who can no longer sign in. Whoever can run it can read the books anyway.
 if (process.argv[2] === "reset-passkeys") {
   Passkeys.reset(dataDir);
   console.log("Passkeys removed. Start OpenDynamics again for a new setup code.");
@@ -28,7 +27,7 @@ const app = origin("OPENDYNAMICS_URL"), preview = origin("OPENDYNAMICS_PREVIEW_U
 if (!app !== !preview) throw new Error("set both OPENDYNAMICS_URL and OPENDYNAMICS_PREVIEW_URL, or neither");
 if (app && app === preview) throw new Error("originals need an address of their own: OPENDYNAMICS_PREVIEW_URL must differ from OPENDYNAMICS_URL");
 const site: Site | undefined = app ? { app, preview: preview! } : undefined;
-// `npm start -- auth reset <code>`: confirms a reset started in a browser, from the machine that holds the books.
+// `opendynamics auth reset <code>`: confirms a reset started in a browser, from the machine that holds the books.
 if (process.argv[2] === "auth" && process.argv[3] === "reset") {
   try {
     const { token, from, started } = confirmRequest(dataDir, process.argv[4] ?? "");

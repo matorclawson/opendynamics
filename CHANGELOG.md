@@ -7,6 +7,7 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- One command, `opendynamics <command>`: `server`, `upgrade`, `migrate-paths`, `auth reset`, `reset-passkeys`, `backup`, `verify` and `restore`. `npm run books` is now `npm run opendynamics`.
 - On an installed server, Settings → Updates can install the newest release, after your passkey, and shows the history of upgrades. It needs the two `ac.zeo.opendynamics-upgrade` units in `deploy/`.
 - On a server, one command upgrades to the newest verified release, keeps a backup and a history, and puts the old version and books back if the new one does not answer. It works among the books as the service's user, so a link the app plants there reaches nothing of root's, and the backups are root's, out of the app's reach.
 - Lost passkeys can be recovered without email at `/login/reset`: confirm the code shown there with `npm start -- auth reset <code>` on the machine holding the books, then create a new passkey. It replaces the old ones.
@@ -14,6 +15,7 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Local books now go under `ac.zeo` (`~/Library/Application Support/ac.zeo.opendynamics` on macOS, `~/.local/share/ac.zeo/opendynamics` on Linux). Books in `~/.opendynamics` are still used, with a notice, until `opendynamics migrate-paths` moves them after a verified backup.
 - The server install names no domain of its own: it installs under the `ac.zeo` layout as `ac.zeo.opendynamics`, your addresses go in `/etc/ac.zeo/opendynamics/env`, and `deploy/README.md` shows how.
 
 ## [0.1.0-alpha.4] - 2026-12-28
