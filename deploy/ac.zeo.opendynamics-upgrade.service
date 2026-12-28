@@ -1,4 +1,4 @@
-# Started by opendynamics-upgrade.path. It runs as root and takes nothing from the request but that there is one.
+# Started by ac.zeo.opendynamics-upgrade.path. It runs as root and takes nothing from the request but that there is one.
 [Unit]
 Description=OpenDynamics upgrade
 After=network-online.target
@@ -8,7 +8,7 @@ Wants=network-online.target
 Type=oneshot
 # systemd's default for oneshot, stated: a run cut off after stopping the app would not put it back.
 TimeoutStartSec=infinity
-ExecStart=/usr/bin/node /opt/opendynamics/current/apps/api/src/upgrade-cli.ts
+ExecStart=/usr/bin/node /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/upgrade-cli.ts
 PrivateTmp=true
 ProtectHome=true
 NoNewPrivileges=true

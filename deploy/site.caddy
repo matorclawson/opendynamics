@@ -1,4 +1,4 @@
-# /etc/opendynamics/site.caddy, imported by /etc/caddy/Caddyfile. Installing puts your name in place of books.example.com.
+# /etc/ac.zeo/opendynamics/site.caddy, imported by /etc/caddy/Caddyfile. Installing puts your name in place of books.example.com.
 # Uploaded originals are untrusted, so they are served from a name of their own.
 books.example.com {
 	header Strict-Transport-Security "max-age=31536000"

@@ -43,7 +43,7 @@ const books = new Books(dataDir);
 const passkeys = new Passkeys(dataDir, Date.now, site ? new URL(site.app).hostname : undefined);
 // Set where the server was installed as deploy/README.md describes, and an updater waits for requests.
 const install = process.env["OPENDYNAMICS_INSTALL"];
-const installed = install ? installation(install, dataDir) : undefined;
+const installed = install ? installation(install, dataDir, process.env["OPENDYNAMICS_LOGS"] ?? install) : undefined;
 // "localhost" is both loopback addresses, and browsers usually try [::1] first. Both are held, so that no other
 // program can answer for the books there; only a machine without IPv6 goes without.
 const listen = (make: () => Server, at: number) => Promise.all(["127.0.0.1", "::1"].map((host) => new Promise<void>((ok, fail) => {

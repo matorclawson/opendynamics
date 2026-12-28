@@ -1,5 +1,5 @@
 // `node upgrade-cli.ts`, run as root on a server installed as deploy/README.md describes: by hand, or by
-// opendynamics-upgrade.path when the app asks.
+// ac.zeo.opendynamics-upgrade.path when the app asks.
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { get } from "node:http";
@@ -8,10 +8,15 @@ import { releaseKey } from "./updates.ts";
 import { asOwner, upgrade } from "./upgrade.ts";
 import { note, requestFile, type Run } from "./install.ts";
 
-const root = process.env["OPENDYNAMICS_INSTALL"] ?? "/opt/opendynamics";
-const dataDir = process.env["OPENDYNAMICS_DATA"] ?? "/var/lib/opendynamics";
+const root = process.env["OPENDYNAMICS_INSTALL"] ?? "/opt/ac.zeo/apps/ac.zeo.opendynamics";
+const dataDir = process.env["OPENDYNAMICS_DATA"] ?? "/var/lib/ac.zeo/ac.zeo.opendynamics";
+const logs = process.env["OPENDYNAMICS_LOGS"] ?? "/var/log/ac.zeo/opendynamics";
+const backups = process.env["OPENDYNAMICS_BACKUPS"] ?? "/var/lib/ac.zeo/opendynamics/backups";
+// The app has to read the history, whatever umask this was started under. What must be private is given its own mode.
+process.umask(0o022);
+const keyFile = process.env["OPENDYNAMICS_RELEASE_KEY"] ?? "/etc/ac.zeo/opendynamics/release-public.pem";
 const port = Number(process.env["OPENDYNAMICS_PORT"] ?? 4173);
-const systemctl = (verb: string) => void execFileSync("systemctl", [verb, "opendynamics"], { stdio: "inherit" });
+const systemctl = (verb: string) => void execFileSync("systemctl", [verb, "ac.zeo.opendynamics"], { stdio: "inherit" });
 // The name on this machine, which the app answers for /health even when it is served publicly.
 const health = () => new Promise<{ version?: string; commit?: string }>((ok) => {
   get({ host: "127.0.0.1", port, path: "/health", headers: { host: `localhost:${port}` }, timeout: 2000 }, (res) => {
@@ -33,14 +38,14 @@ const take = () => {
 // Whether this run has written to the history; other runs write to the same file.
 let recorded = false;
 const write = (entry: Run) => {
-  note(root, entry);
+  note(logs, entry);
   recorded = true;
 };
 
 async function run(): Promise<void> {
-  const key = releaseKey(join(root, "release-public.pem"));
-  if (!key) throw new Error(`no release key at ${join(root, "release-public.pem")}: nothing can be verified`);
-  const installed = await upgrade({ root, dataDir, key, locked: take, write, service: {
+  const key = releaseKey(keyFile);
+  if (!key) throw new Error(`no release key at ${keyFile}: nothing can be verified`);
+  const installed = await upgrade({ root, dataDir, logs, backups, key, locked: take, write, service: {
     stop: () => systemctl("stop"),
     start: () => systemctl("start"),
     async answers(release) {

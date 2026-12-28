@@ -2,7 +2,8 @@
  * Upgrading, second half: switch to the staged release, and back again if it does not answer. This runs outside the
  * app, as whoever may write the installation, so the app never needs to write its own code.
  *
- * `root` holds releases/, current (a link into it), backups/ and history.jsonl.
+ * `root` holds releases/ and current (a link into it). `backups` and `logs` (history.jsonl) are folders of their own on a
+ * server, and inside `root` when not said.
  */
 import { chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -108,8 +109,8 @@ function putBack(dataDir: string, saved: Buffer, stamp: string, publish: typeof 
   }
 }
 
-export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync, locked, write = (run: Run) => note(root, run) }:
-  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync; locked?: () => void; write?: (run: Run) => void }): Promise<Release> {
+export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync, locked, logs = root, backups = join(root, "backups"), write = (run: Run) => note(logs, run) }:
+  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync; locked?: () => void; write?: (run: Run) => void; logs?: string; backups?: string }): Promise<Release> {
   const current = join(root, "current"), lock = join(root, lockFile);
   try { writeFileSync(lock, `${process.pid}\n`, { flag: "wx" }); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
@@ -136,7 +137,7 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
     const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
     const record = (event: string, detail: Record<string, string> = {}) =>
       write({ at: new Date(now()).toISOString(), event, from: from.version, to: to.version, ...detail });
-    const copy = join(root, "backups", stamp);
+    const copy = join(backups, stamp);
     let switched = false, kept: Manifest | undefined;
     // Written before anything stops: a run that is cut off leaves this behind.
     record("started", { backup: copy });
