@@ -12,6 +12,7 @@ import type { Passkeys } from "./passkey.ts";
 import { caller, limiter } from "./rate.ts";
 import { parseRelease, releaseFile } from "./release.ts";
 import { checkForUpdate, releaseKey } from "./updates.ts";
+import type { Installation } from "./install.ts";
 import type { ExtractionRunner } from "../../../packages/extractor/src/index.ts";
 import { matchRoute } from "../../web/public/shell/routes.js";
 
@@ -130,7 +131,7 @@ const mayTry = limiter();
  */
 export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm, runner?: ExtractionRunner, passkeys?: Passkeys,
   updates = () => checkForUpdate(releaseKey(process.env["OPENDYNAMICS_RELEASE_KEY"] ?? root + "release-public.pem"), version),
-  site?: Site): Server {
+  site?: Site, installed?: Installation): Server {
   // What a stranger can ask: limited by caller when served to the internet.
   const open = ["/api/auth/enroll-options", "/api/auth/enroll", "/api/auth/sign-in-options", "/api/auth/sign-in"];
   return createServer(async (req, res) => {
@@ -168,9 +169,10 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/auth") return reply(200, { enrolled: !passkeys || passkeys.enrolled, signedIn });
         if (!signedIn) throw new UserError("sign in first", 401);
         if (passkeys && path === "/api/auth/passkeys") return reply(200, passkeys.list(req));
-        if (path === "/api/config") return reply(200, { previewPort: previewPort(), previewOrigin: site?.preview ?? null, version, build, releasedAt, user: passkeys?.username ?? userName() });
+        if (path === "/api/config") return reply(200, { previewPort: previewPort(), previewOrigin: site?.preview ?? null, version, build, releasedAt, installable: Boolean(passkeys && installed), user: passkeys?.username ?? userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
+        if (path === "/api/updates/history" && installed) return reply(200, installed.state());
         if (path === "/api/accounts") return reply(200, books.accounts());
         if (path === "/api/documents")
           return reply(200, passkeys ? books.documents().map((d) => ({ ...d, view: passkeys.viewKey(req, `/documents/${d.id}`) })) : books.documents());
@@ -251,6 +253,13 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
             passkeys.remove(at, remove!, p as Proof);
             return reply(200, {});
           }
+        }
+        if (path === "/api/updates/install" && passkeys && installed) {
+          const o = await json(req, ["id", "clientDataJSON", "authenticatorData", "signature"]);
+          if (!Object.values(o).every((v) => typeof v === "string")) throw new UserError("the passkey response must be strings");
+          passkeys.approveUpgrade(site?.app ?? `http://localhost:${appPort}`, o as { id: string; clientDataJSON: string; authenticatorData: string; signature: string });
+          installed.ask();
+          return reply(202, {});
         }
         // Only when the owner asks: the books make no call of their own.
         if (path === "/api/updates/check") {

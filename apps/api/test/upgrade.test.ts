@@ -4,6 +4,8 @@ import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { Books } from "../src/books.ts";
 import { verify } from "../src/backup.ts";
 import { asOwner, upgrade, type Service } from "../src/upgrade.ts";
@@ -131,6 +133,12 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
     symlinkSync("releases/old", join(root, "current"));
   }
 
+  // What stops before anything is switched is in the history too.
+  rmSync(join(root, "current"));
+  symlinkSync(`releases/${built.version}`, join(root, "current"));
+  await assert.rejects(run(service(() => true)), /is not newer/);
+  assert.equal(history().at(-1), "not installed");
+
   writeFileSync(join(root, "upgrade.lock"), "1\n");
   await assert.rejects(run(service(() => true)), /already running/);
 });
@@ -189,4 +197,18 @@ test("the app cannot change the backup its books are restored from", { skip: pro
   await assert.rejects(upgrade({ root, dataDir, key: publicKey, service, get }), /0\.0\.1 is running again/);
   assert.deepEqual(refused, ["EACCES", "EACCES", "EACCES"]);
   assert.equal(count(), 1);
+});
+
+test("the updater takes the request away before anything else, without following it", (t) => {
+  const { root, dataDir } = installation(t);
+  const victim = join(root, "of-root"), request = join(dataDir, "upgrade.request");
+  writeFileSync(victim, "untouched", { mode: 0o600 });
+  asOwner(dataDir, () => symlinkSync(victim, request));
+  // With no release key it goes no further, and says so in the history.
+  const cli = fileURLToPath(new URL("../src/upgrade-cli.ts", import.meta.url));
+  const run = spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir }, timeout: 20_000 });
+  assert.equal(run.status, 1);
+  assert.throws(() => lstatSync(request), /ENOENT/);
+  assert.equal(readFileSync(victim, "utf8"), "untouched");
+  assert.match(readFileSync(join(root, "history.jsonl"), "utf8"), /not installed.*no release key/);
 });

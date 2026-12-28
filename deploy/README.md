@@ -33,7 +33,10 @@ sudo ln -sfn releases/opendynamics-VERSION /opt/opendynamics/current
 ```sh
 id opendynamics >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin opendynamics
 sudo install -m 644 /opt/opendynamics/current/deploy/opendynamics.service /etc/systemd/system/
+sudo install -m 644 /opt/opendynamics/current/deploy/opendynamics-upgrade.path /etc/systemd/system/
+sudo install -m 644 /opt/opendynamics/current/deploy/opendynamics-upgrade.service /etc/systemd/system/
 sudo systemctl daemon-reload
+sudo systemctl enable --now opendynamics-upgrade.path
 sudo systemctl enable opendynamics
 sudo systemctl restart opendynamics
 curl --retry 10 --retry-connrefused -H 'host: localhost:4173' http://127.0.0.1:4173/health
@@ -82,4 +85,6 @@ A backup on the same disk does not survive the disk: copy it elsewhere.
 - Sign-in allows 20 requests a minute from one address (one /64 for IPv6). Someone with very many addresses can still
   disturb it. The address counted is the one that connects to Caddy, so no CDN or other proxy may stand in front of it:
   behind one, strangers and the owner share a limit and can lock each other out. `trusted_proxies` does not change this.
-- Settings, Updates only checks for a newer release. Upgrading is the command above, run on the server.
+- Settings, Updates can ask for an upgrade. It takes your passkey and leaves `upgrade.request` in the data folder, which
+  starts the command above as root. The app could ask on its own if it were taken over; all that installs is a newer
+  release signed by your key.

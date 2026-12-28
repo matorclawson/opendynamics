@@ -235,6 +235,12 @@ export class Passkeys {
     this.change(store, "passkey renamed", by, { passkey: id, name: next });
   }
 
+  /** Asking the server to upgrade itself takes a fresh signature too. */
+  approveUpgrade(origin: string, proof: Assertion): void {
+    const by = this.assert(origin, proof);
+    this.change(this.read(), "upgrade asked for", by);
+  }
+
   setUsername(origin: string, username: string, proof: Assertion): void {
     const by = this.assert(origin, proof);
     const next = username.trim();

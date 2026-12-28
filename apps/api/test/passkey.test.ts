@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import { Books } from "../src/books.ts";
 import { Passkeys } from "../src/passkey.ts";
 import { createApp, createPreview } from "../src/server.ts";
+import { installation, note } from "../src/install.ts";
 
 const sha256 = (v: string | Buffer) => createHash("sha256").update(v).digest();
 const b64 = (v: string | Buffer) => Buffer.from(v).toString("base64url");
@@ -43,14 +44,14 @@ function authenticator(type: "ec" | "rsa" = "ec") {
   };
 }
 
-async function start(t: { after(fn: () => void): void }, now?: () => number) {
+async function start(t: { after(fn: () => void): void }, now?: () => number, installed = false) {
   const dir = mkdtempSync(join(tmpdir(), "od-passkey-"));
   const books = new Books(dir), passkeys = new Passkeys(dir, now);
   let port = 0;
   const preview = createPreview(books, () => port, passkeys);
   await new Promise<void>((ok) => preview.listen(0, "127.0.0.1", ok));
   const previewPort = (preview.address() as AddressInfo).port;
-  const app = createApp(books, () => previewPort, undefined, undefined, passkeys);
+  const app = createApp(books, () => previewPort, undefined, undefined, passkeys, undefined, undefined, installed ? installation(dir, dir) : undefined);
   await new Promise<void>((ok) => app.listen(0, "127.0.0.1", ok));
   port = (app.address() as AddressInfo).port;
   t.after(() => { app.close(); preview.close(); books.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -262,4 +263,31 @@ test("renaming a passkey or the owner takes a fresh signature, survives other ch
   assert.equal(passkeys.history.length, before + 1, "what happened is kept");
   assert.equal(passkeys.history.at(-1)!.event, "passkeys removed from the machine");
   assert.equal(statSync(join(dir, "passkeys.json")).mode & 0o777, 0o600);
+});
+
+test("asking for an upgrade takes a session and a fresh signature, and only where an updater waits", async (t) => {
+  const s = await start(t, undefined, true);
+  const { key, token } = await enrolled(s);
+  const proof = async (k = key) => k.get(await signInChallenge(s), s.origin);
+  const request = join(s.dir, "upgrade.request");
+  assert.equal((await s.call("GET", "/api/config", undefined, as(token))).json.installable, true);
+  assert.equal((await s.call("POST", "/api/updates/install", await proof())).status, 401, "no session");
+  assert.equal((await s.call("POST", "/api/updates/install", {}, as(token))).status, 400, "a session alone");
+  assert.equal((await s.call("POST", "/api/updates/install", await proof(authenticator()), as(token))).status, 403, "a stranger's signature");
+  assert.equal(existsSync(request), false);
+  assert.equal((await s.call("POST", "/api/updates/install", await proof(), as(token))).status, 202);
+  assert.equal(statSync(request).mode & 0o777, 0o600);
+  assert.equal(s.passkeys.history.at(-1)!.event, "upgrade asked for");
+
+  assert.equal((await s.call("GET", "/api/updates/history")).status, 401);
+  note(s.dir, { at: "2026-01-01T00:00:00Z", event: "installed", from: "1", to: "2" });
+  appendFileSync(join(s.dir, "history.jsonl"), "{cut off");
+  const { json } = await s.call("GET", "/api/updates/history", undefined, as(token));
+  assert.deepEqual([json.waiting, json.runs.map((r: { event: string }) => r.event)], [true, ["installed"]]);
+
+  const plain = await start(t);
+  const other = await enrolled(plain);
+  assert.equal((await plain.call("GET", "/api/config", undefined, as(other.token))).json.installable, false);
+  assert.equal((await plain.call("GET", "/api/updates/history", undefined, as(other.token))).status, 404);
+  assert.equal((await plain.call("POST", "/api/updates/install", {}, as(other.token))).status, 404);
 });

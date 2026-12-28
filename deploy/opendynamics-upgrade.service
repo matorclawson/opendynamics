@@ -1,0 +1,12 @@
+# Started by opendynamics-upgrade.path. It runs as root and takes nothing from the request but that there is one.
+[Unit]
+Description=OpenDynamics upgrade
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node /opt/opendynamics/current/apps/api/src/upgrade-cli.ts
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true

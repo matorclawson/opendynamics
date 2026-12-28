@@ -4,10 +4,11 @@
  *
  * `root` holds releases/, current (a link into it), backups/ and history.jsonl.
  */
-import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createHash, type KeyObject } from "node:crypto";
 import { backup, type Manifest } from "./backup.ts";
+import { note } from "./install.ts";
 import { parseRelease, releaseFile, type Release } from "./release.ts";
 import { stageUpdate } from "./stage.ts";
 
@@ -117,13 +118,13 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
   try {
     const before = readlinkSync(current), from = releaseAt(current);
     // Downloaded and verified while the old version still serves.
-    const to = await stageUpdate(key, from.version, join(root, "releases"), get);
+    const to = await stageUpdate(key, from.version, join(root, "releases"), get).catch((e: Error) => {
+      note(root, { at: new Date(now()).toISOString(), event: "not installed", from: from.version, why: e.message });
+      throw e;
+    });
     const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
-    const history = join(root, "history.jsonl");
-    const record = (event: string, detail: Record<string, string> = {}) => {
-      appendFileSync(history, `${JSON.stringify({ at: new Date(now()).toISOString(), event, from: from.version, to: to.version, ...detail })}\n`);
-      chmodSync(history, 0o644);
-    };
+    const record = (event: string, detail: Record<string, string> = {}) =>
+      note(root, { at: new Date(now()).toISOString(), event, from: from.version, to: to.version, ...detail });
     const copy = join(root, "backups", stamp);
     let switched = false, kept: Manifest | undefined;
     // Written before anything stops: a run that is cut off leaves this behind.

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Books } from "./books.ts";
 import { createApp, createPreview, type Site } from "./server.ts";
 import { Passkeys } from "./passkey.ts";
+import { installation } from "./install.ts";
 
 const port = Number(process.env["OPENDYNAMICS_PORT"] ?? 4173);
 const previewPort = Number(process.env["OPENDYNAMICS_PREVIEW_PORT"] ?? port + 1);
@@ -28,6 +29,9 @@ if (app && app === preview) throw new Error("originals need an address of their 
 const site: Site | undefined = app ? { app, preview: preview! } : undefined;
 const books = new Books(dataDir);
 const passkeys = new Passkeys(dataDir, Date.now, site ? new URL(site.app).hostname : undefined);
+// Set where the server was installed as deploy/README.md describes, and an updater waits for requests.
+const install = process.env["OPENDYNAMICS_INSTALL"];
+const installed = install ? installation(install, dataDir) : undefined;
 // "localhost" is both loopback addresses, and browsers usually try [::1] first. Both are held, so that no other
 // program can answer for the books there; only a machine without IPv6 goes without.
 const listen = (make: () => Server, at: number) => Promise.all(["127.0.0.1", "::1"].map((host) => new Promise<void>((ok, fail) => {
@@ -35,6 +39,6 @@ const listen = (make: () => Server, at: number) => Promise.all(["127.0.0.1", "::
     .listen(at, host, ok);
 })));
 await listen(() => createPreview(books, () => port, passkeys, site), previewPort);
-await listen(() => createApp(books, () => previewPort, undefined, undefined, passkeys, undefined, site), port);
+await listen(() => createApp(books, () => previewPort, undefined, undefined, passkeys, undefined, site, installed), port);
 console.log(`OpenDynamics on ${site?.app ?? `http://localhost:${port}`} (data: ${dataDir})`);
 if (!passkeys.enrolled) console.log(`No passkey yet. Open that address and enter the setup code: ${passkeys.setupCode}`);

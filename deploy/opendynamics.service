@@ -10,6 +10,8 @@ Group=opendynamics
 StateDirectory=opendynamics
 StateDirectoryMode=0700
 Environment=OPENDYNAMICS_DATA=/var/lib/opendynamics
+# Lets Settings, Updates ask opendynamics-upgrade.path for an upgrade.
+Environment=OPENDYNAMICS_INSTALL=/opt/opendynamics
 Environment=OPENDYNAMICS_RELEASE_KEY=/opt/opendynamics/release-public.pem
 Environment=OPENDYNAMICS_PORT=4173
 Environment=OPENDYNAMICS_PREVIEW_PORT=4174

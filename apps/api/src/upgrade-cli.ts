@@ -1,9 +1,12 @@
-// `node upgrade-cli.ts`, run as root on a server installed as deploy/README.md describes.
+// `node upgrade-cli.ts`, run as root on a server installed as deploy/README.md describes: by hand, or by
+// opendynamics-upgrade.path when the app asks.
 import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { get } from "node:http";
 import { join } from "node:path";
 import { releaseKey } from "./updates.ts";
-import { upgrade } from "./upgrade.ts";
+import { asOwner, upgrade } from "./upgrade.ts";
+import { note, requestFile } from "./install.ts";
 
 const root = process.env["OPENDYNAMICS_INSTALL"] ?? "/opt/opendynamics";
 const dataDir = process.env["OPENDYNAMICS_DATA"] ?? "/var/lib/opendynamics";
@@ -18,8 +21,14 @@ const health = () => new Promise<{ version?: string; commit?: string }>((ok) => 
 });
 
 try {
+  // Taken away first, so one request is one run. As the books' owner: it is the app's file.
+  asOwner(dataDir, () => rmSync(join(dataDir, requestFile), { recursive: true, force: true }));
   const key = releaseKey(join(root, "release-public.pem"));
-  if (!key) throw new Error(`no release key at ${join(root, "release-public.pem")}: nothing can be verified`);
+  if (!key) {
+    const why = `no release key at ${join(root, "release-public.pem")}: nothing can be verified`;
+    note(root, { at: new Date().toISOString(), event: "not installed", why });
+    throw new Error(why);
+  }
   const installed = await upgrade({ root, dataDir, key, service: {
     stop: () => systemctl("stop"),
     start: () => systemctl("start"),
