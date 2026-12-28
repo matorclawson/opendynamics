@@ -1,15 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
+import { execFileSync } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import { Books } from "../../api/src/books.ts";
 import { createApp } from "../../api/src/server.ts";
 import { matchRoute, ROUTES } from "../public/shell/routes.js";
 import { search } from "../public/shell/search.js";
 import { createRouter } from "../public/shell/router.js";
+import { resetCommand } from "../public/shell/signin.js";
 
 test("search ranks word starts first and forgives one slip", () => {
   const items = ["Hetzner Online HZ-1001", "Ryanair FR1234", "Trial balance"].map((text) => ({ text }));
@@ -75,4 +77,20 @@ test("refusing to go back past entries this app did not stamp rewrites none of t
     assert.equal(at, 2, `after ${back}`);
     assert.deepEqual(entries, before);
   }
+});
+
+test("nothing in the repository names a particular server", () => {
+  const top = new URL("../../../", import.meta.url);
+  // Every tracked file but the retired Python app.
+  const files = execFileSync("git", ["ls-files", "-z"], { cwd: top, encoding: "utf8" }).split("\0").filter((f) => f && !f.startsWith("legacy/"));
+  assert.ok(files.includes("deploy/site.caddy") && files.length > 30);
+  // The vendor's own domains; `zeo.activity` is a schema name, not one of them.
+  assert.deepEqual(files.filter((f) => /(zeo\.ac|aistartup\.dev)(?![a-z])/.test(readFileSync(new URL(f, top), "utf8"))), []);
+});
+
+test("the reset page gives the command for where the books are", () => {
+  assert.equal(resetCommand("localhost", "abc").command, "npm start -- auth reset abc");
+  // On a server it is the line the install guide gives, so the two cannot drift.
+  const guide = readFileSync(new URL("../../../deploy/README.md", import.meta.url), "utf8").split("\n");
+  assert.ok(guide.includes(resetCommand("books.example.com", "CODE").command));
 });

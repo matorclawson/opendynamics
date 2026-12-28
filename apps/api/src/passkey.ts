@@ -5,9 +5,10 @@
  */
 import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify, type KeyObject } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { UserError } from "./books.ts";
+import { checkRequest, consumeRequest, forgetRequests, openRequest } from "./recovery.ts";
 
 const CHALLENGE_MS = 5 * 60_000;
 const SESSION_MS = 12 * 60 * 60_000;
@@ -25,7 +26,7 @@ type Store = { userId: string; credentials: Credential[]; username?: string; his
 const KEPT = 500;
 type Ceremony = "webauthn.create" | "webauthn.get";
 // A challenge to create is issued either against the setup code or against a signature just made.
-type Purpose = "first" | "another" | "sign-in";
+type Purpose = "first" | "another" | "recovery" | "sign-in";
 export type Response = { id: string; clientDataJSON: string; authenticatorData: string };
 export type Assertion = Response & { signature: string };
 
@@ -101,6 +102,7 @@ export class Passkeys {
    * cannot be read is removed, as there is nothing in it to keep.
    */
   static reset(dataDir: string, now: () => number = Date.now): void {
+    forgetRequests(dataDir);
     let passkeys: Passkeys, store: Store;
     try { passkeys = new Passkeys(dataDir, now); store = passkeys.read(); } catch { rmSync(join(dataDir, "passkeys.json"), { force: true }); return; }
     passkeys.change({ ...store, credentials: [] }, "passkeys removed from the machine", "");
@@ -162,7 +164,7 @@ export class Passkeys {
     return { clientData, data, flags, counter: data.readUInt32BE(33), by: issued!.by };
   }
 
-  private created(purpose: "first" | "another", origin: string, response: Response & { publicKey: string }, name: string): { credential: Credential; by: string } {
+  private created(purpose: "first" | "another" | "recovery", origin: string, response: Response & { publicKey: string }, name: string): { credential: Credential; by: string } {
     const { data, flags, counter, by } = this.ceremony(purpose, origin, response);
     // Attested data: 16 bytes of authenticator model, then the credential id with its length.
     const id = flags & ATTESTED && data.length >= 55 ? data.subarray(55, 55 + data.readUInt16BE(53)) : Buffer.alloc(0);
@@ -175,6 +177,30 @@ export class Passkeys {
     this.checkCode(code, who);
     const { credential } = this.created("first", origin, response, named(name.trim() || "First passkey"));
     this.change({ ...this.read(), credentials: [credential] }, "passkey added", credential.id, { passkey: credential.id, name: credential.name });
+    return this.session(credential.id);
+  }
+
+  // Recovery: see recovery.ts. There is nothing to recover before the first passkey, which the setup code makes.
+  recoveryStart(who = "") {
+    if (!this.enrolled) refuse("no passkey is enrolled yet: use the setup code");
+    return openRequest(dirname(this.file), who, this.now());
+  }
+
+  recoveryOptions(secret: string, token: string, who = "") {
+    checkRequest(dirname(this.file), secret, token, this.now());
+    return { challenge: this.challenge("recovery", who), rpId: this.rpId, userId: this.read().userId };
+  }
+
+  /** The new passkey replaces every old one, so a lost or stolen device signs in no longer. */
+  recover(secret: string, token: string, origin: string, response: Response & { publicKey: string }, name: string): string {
+    checkRequest(dirname(this.file), secret, token, this.now());
+    const { credential } = this.created("recovery", origin, response, named(name.trim() || "Recovered passkey"));
+    // Spent and everyone signed out before the new passkey is written: a failure or a crash from here on leaves the old
+    // passkeys and nothing to replay.
+    consumeRequest(dirname(this.file), secret, token, this.now());
+    this.sessions.clear();
+    this.challenges.clear(); // nothing begun before this can be finished
+    this.change({ ...this.read(), credentials: [credential] }, "sign-in recovered from the machine", "", { passkey: credential.id, name: credential.name });
     return this.session(credential.id);
   }
 
