@@ -26,7 +26,7 @@ const ctx = { state, guard, refresh, setQuery: (q) => router.setQuery(q) };
 const inbox = createInbox(ctx);
 const bank = createBank(ctx);
 const reports = createReports(ctx);
-const settings = createSettings(ctx);
+const settings = createSettings({ ...ctx, renamed: (name) => shell.named(name) });
 const feed = createActivity({ navigate: (url) => router.navigate(url, { internal: true, replace: true }) });
 const shell = createShell({
   records: () => [
@@ -52,7 +52,7 @@ function render() {
   if (loaded && match?.documentId) inbox.reveal(location.search);
   if (loaded && match?.page === "page-bank") bank.open(location.search);
   if (loaded && match?.page === "page-activity") feed.open(location.search).catch((e) => say(e.message));
-  if (loaded && match?.page === "page-settings") settings.open().catch((e) => say(e.message));
+  if (loaded && match?.page === "page-security") settings.open().catch((e) => say(e.message));
   if (loaded && match?.page === "page-expenses") reports.open(location.search).catch((e) => say(e.message));
 }
 

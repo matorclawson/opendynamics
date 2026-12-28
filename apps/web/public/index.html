@@ -117,9 +117,15 @@
       <p id="tb-empty" class="hint">Nothing has been posted yet.</p></div>
   </section>
   <section id="page-settings" class="page" hidden>
-    <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link aria-current="page">About</a><a class="zeo-btn" href="/settings/updates" data-link>Updates</a></nav><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
+    <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link aria-current="page">About</a><a class="zeo-btn" href="/settings/security" data-link>Security</a><a class="zeo-btn" href="/settings/updates" data-link>Updates</a></nav><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
+  </section>
+  <section id="page-security" class="page" hidden>
+    <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link>About</a><a class="zeo-btn" href="/settings/security" data-link aria-current="page">Security</a><a class="zeo-btn" href="/settings/updates" data-link>Updates</a></nav><h1>Security</h1>
+      <form id="username-form"><label>Your name<input name="username" required maxlength="40" autocomplete="nickname"></label>
+      <p class="hint">Shown in the corner of this app. Changing it asks for your passkey.</p>
+      <div class="actions"><button class="zeo-btn">Change name</button></div></form></div>
     <div id="security" class="card zeo-card" hidden><div class="card-head"><h2>Passkeys</h2><button type="button" id="sign-out" class="zeo-btn">Sign out</button></div>
-      <p class="hint">Any of these signs you in. Adding or removing one asks for a passkey again.</p>
+      <p class="hint">Any of these signs you in. Adding, renaming or removing one asks for a passkey again.</p>
       <ul id="passkeys"></ul>
       <p id="passkey-note" class="hint"></p>
       <button type="button" id="passkey-retry" class="zeo-btn" hidden>Try again</button>
@@ -127,7 +133,7 @@
       <div class="actions"><button class="zeo-btn">Add a passkey</button></div></form></div>
   </section>
   <section id="page-updates" class="page" hidden>
-    <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link>About</a><a class="zeo-btn" href="/settings/updates" data-link aria-current="page">Updates</a></nav><div class="card-head"><h1>Updates</h1><button type="button" id="update-check" class="zeo-btn">Check for updates</button></div>
+    <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link>About</a><a class="zeo-btn" href="/settings/security" data-link>Security</a><a class="zeo-btn" href="/settings/updates" data-link aria-current="page">Updates</a></nav><div class="card-head"><h1>Updates</h1><button type="button" id="update-check" class="zeo-btn">Check for updates</button></div>
       <p id="installed"></p><p id="update-result" role="status"></p>
       <p class="hint">Checking asks GitHub for the latest release. Nothing is installed: update the source checkout and restart.</p></div>
   </section>

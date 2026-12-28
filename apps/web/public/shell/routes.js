@@ -11,6 +11,7 @@ export const ROUTES = [
   route("/reports/expenses", "page-expenses", "reports", [["Reports", "/reports"], ["Expenses", "/reports/expenses"]]),
   route("/reports/trial-balance", "page-tb", "reports", [["Reports", "/reports"], ["Trial balance", "/reports/trial-balance"]]),
   route("/settings/about", "page-settings", "settings", [["Settings", "/settings/about"], ["About", "/settings/about"]]),
+  route("/settings/security", "page-security", "settings", [["Settings", "/settings/about"], ["Security", "/settings/security"]]),
   route("/settings/updates", "page-updates", "settings", [["Settings", "/settings/about"], ["Updates", "/settings/updates"]]),
 ];
 export const REDIRECTS = { "/": "/activity", "/settings": "/settings/about", "/reports": "/reports/expenses" };
