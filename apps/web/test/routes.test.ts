@@ -1,0 +1,46 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { matchRoute, redirect, REDIRECTS, ROUTES } from "../public/shell/routes.js";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const map = readFileSync(root + "ROUTES.md", "utf8");
+const server = readFileSync(root + "apps/api/src/server.ts", "utf8");
+
+/** The cells of every table row under a heading, without their code marks. */
+const rows = (heading: string) => map.split(`## ${heading}\n`)[1]!.split("\n## ")[0]!.split("\n")
+  .filter((l) => l.startsWith("| ") && l.includes("`")).map((l) => l.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim().replaceAll("`", "").replaceAll("\\|", "|")));
+
+test("ROUTES.md names exactly the pages and redirects of the route table", () => {
+  assert.deepEqual(rows("Pages").map(([path]) => path), ROUTES.map((r) => r.path));
+  assert.deepEqual(Object.fromEntries(rows("Redirects")), REDIRECTS);
+});
+
+test("ROUTES.md names exactly the paths the server handles", () => {
+  const exact = [...server.matchAll(/\bpath === "([^"]+)"/g)].map((m) => m[1]!);
+  const patterns = [...server.matchAll(/\/(\^\\\/.*?\$)\/\.exec\(path\)/g)].map((m) => new RegExp(m[1]!));
+  assert.ok(exact.length > 20 && patterns.length > 5, "the server is still written the way this test reads it");
+  // A documented address stands for each of its spellings: `(a|b)` for either, `:id` for an id.
+  const spellings = (path: string): string[] => {
+    const either = /\(([^)]*)\)/.exec(path);
+    return either ? either[1]!.split("|").flatMap((one) => spellings(path.replace(either[0], one))) : [path.replace(":id", "00000000-0000-0000-0000-000000000000")];
+  };
+  const documented = rows("API").flatMap(([, path]) => spellings(path!.split(" ")[0]!));
+  for (const path of documented) assert.ok(exact.includes(path) || patterns.some((p) => p.test(path)), `${path} is not handled by the server`);
+  for (const path of exact) assert.ok(documented.includes(path), `${path} is missing from ROUTES.md`);
+  for (const p of patterns) assert.ok(documented.some((path) => p.test(path)), `${p} is missing from ROUTES.md`);
+});
+
+test("every file ROUTES.md points to exists", () => {
+  for (const [file] of map.matchAll(/apps\/[\w./-]+\.(ts|js|html)/g)) assert.ok(existsSync(root + file), file);
+});
+
+test("an old tab bookmark leads to the section's own address", () => {
+  assert.equal(redirect("/settings", "?tab=updates"), "/settings/updates");
+  assert.equal(redirect("/settings", "?tab=about"), "/settings/about");
+  assert.equal(redirect("/settings", "?tab=../bank"), "/settings/about");
+  assert.equal(redirect("/settings"), "/settings/about");
+  assert.equal(redirect("/settings/updates"), undefined);
+  assert.equal(matchRoute("/settings/updates")?.page, "page-updates");
+});

@@ -117,10 +117,7 @@
       <p id="tb-empty" class="hint">Nothing has been posted yet.</p></div>
   </section>
   <section id="page-settings" class="page" hidden>
-    <div class="card zeo-card"><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
-    <div class="card zeo-card" id="updates"><div class="card-head"><h2>Updates</h2><button type="button" id="update-check" class="zeo-btn">Check for updates</button></div>
-      <p id="installed"></p><p id="update-result" role="status"></p>
-      <p class="hint">Checking asks GitHub for the latest release. Nothing is installed: update the source checkout and restart.</p></div>
+    <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link aria-current="page">About</a><a class="zeo-btn" href="/settings/updates" data-link>Updates</a></nav><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
     <div id="security" class="card zeo-card" hidden><div class="card-head"><h2>Passkeys</h2><button type="button" id="sign-out" class="zeo-btn">Sign out</button></div>
       <p class="hint">Any of these signs you in. Adding or removing one asks for a passkey again.</p>
       <ul id="passkeys"></ul>
@@ -128,6 +125,11 @@
       <button type="button" id="passkey-retry" class="zeo-btn" hidden>Try again</button>
       <form id="passkey-new"><label>Name for a new passkey<input name="name" required maxlength="40" placeholder="Phone, security key…" autocomplete="off"></label>
       <div class="actions"><button class="zeo-btn">Add a passkey</button></div></form></div>
+  </section>
+  <section id="page-updates" class="page" hidden>
+    <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link>About</a><a class="zeo-btn" href="/settings/updates" data-link aria-current="page">Updates</a></nav><div class="card-head"><h1>Updates</h1><button type="button" id="update-check" class="zeo-btn">Check for updates</button></div>
+      <p id="installed"></p><p id="update-result" role="status"></p>
+      <p class="hint">Checking asks GitHub for the latest release. Nothing is installed: update the source checkout and restart.</p></div>
   </section>
 </div>
 <section id="page-notfound" class="page" hidden><div class="card zeo-card"><h1>Page not found</h1><p>There is nothing at this address.</p><a class="zeo-btn" href="/inbox" data-link>Go to Inbox</a></div></section>

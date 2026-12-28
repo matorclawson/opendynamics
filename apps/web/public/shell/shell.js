@@ -65,7 +65,7 @@ export function createShell({ records, navigate, isBusy, onDocument, step }) {
     const commands = [
       { text: "Go to Activity", href: "/activity" }, { text: "Go to Inbox", href: "/inbox" }, { text: "Go to Bank", href: "/bank" }, { text: "Import a bank CSV", run: () => { navigate("/bank/import"); $("csv").click(); } },
       { text: "Go to Reports", href: "/reports" }, { text: "Expense report", href: "/reports/expenses" }, { text: "Trial balance", href: "/reports/trial-balance" },
-      { text: "Settings: About", href: "/settings/about" }, { text: "Add a PDF or image", run: () => $("file").click() }, { text: "Change theme", run: nextTheme },
+      { text: "Settings: About", href: "/settings/about" }, { text: "Settings: Updates", href: "/settings/updates" }, { text: "Add a PDF or image", run: () => $("file").click() }, { text: "Change theme", run: nextTheme },
     ];
     hits = search($("palette-q").value, [...commands, ...records()]);
     active = 0;
@@ -117,7 +117,7 @@ export function createShell({ records, navigate, isBusy, onDocument, step }) {
     },
     route(match, current) {
       rail(false);
-      for (const id of ["page-activity", "page-inbox", "page-bank", "page-expenses", "page-tb", "page-settings", "page-notfound"])
+      for (const id of ["page-activity", "page-inbox", "page-bank", "page-expenses", "page-tb", "page-settings", "page-updates", "page-notfound"])
         $(id).hidden = id !== (match?.page ?? "page-notfound");
       for (const n of NAV) $(`nav-${n}`).setAttribute("aria-current", match?.nav === n ? "page" : "false");
       const crumbs = match?.crumbs ?? [["Not found"]];

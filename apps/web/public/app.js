@@ -1,6 +1,6 @@
 // Wires the pages to the shell. Each page owns its elements; this file owns loading and navigation.
 import { $, api, say } from "./shell/dom.js";
-import { matchRoute, REDIRECTS } from "./shell/routes.js";
+import { matchRoute, redirect } from "./shell/routes.js";
 import { createRouter } from "./shell/router.js";
 import { createShell } from "./shell/shell.js";
 import { signIn } from "./shell/signin.js";
@@ -44,7 +44,8 @@ const shell = createShell({
 });
 
 function render() {
-  if (REDIRECTS[location.pathname]) return void router.navigate(REDIRECTS[location.pathname], { internal: true, replace: true });
+  const to = redirect(location.pathname, location.search);
+  if (to) return void router.navigate(to, { internal: true, replace: true });
   const match = matchRoute(location.pathname);
   if (loaded) inbox.open(match?.documentId ?? null);
   shell.route(match, inbox.title());

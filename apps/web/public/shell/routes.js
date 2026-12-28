@@ -11,8 +11,18 @@ export const ROUTES = [
   route("/reports/expenses", "page-expenses", "reports", [["Reports", "/reports"], ["Expenses", "/reports/expenses"]]),
   route("/reports/trial-balance", "page-tb", "reports", [["Reports", "/reports"], ["Trial balance", "/reports/trial-balance"]]),
   route("/settings/about", "page-settings", "settings", [["Settings", "/settings/about"], ["About", "/settings/about"]]),
+  route("/settings/updates", "page-updates", "settings", [["Settings", "/settings/about"], ["Updates", "/settings/updates"]]),
 ];
 export const REDIRECTS = { "/": "/activity", "/settings": "/settings/about", "/reports": "/reports/expenses" };
+
+/** Where an address that is not itself a page leads, or undefined. An old `?tab=` bookmark names its section. */
+export function redirect(pathname, search = "") {
+  if (pathname === "/settings") {
+    const section = `/settings/${new URLSearchParams(search).get("tab")}`;
+    if (ROUTES.some((r) => r.path === section)) return section;
+  }
+  return REDIRECTS[pathname];
+}
 
 export function matchRoute(pathname) {
   const path = REDIRECTS[pathname] ?? pathname;
