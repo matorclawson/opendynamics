@@ -52,11 +52,16 @@ test("the newest release is unpacked beside the others only when every check pas
   rmSync(module);
   await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "a file gone missing");
   writeFileSync(module, intact);
+  chmodSync(module, 0o644);
   assert.deepEqual(await stageUpdate(publicKey, "0.0.1", releases, get), staged);
   const script = join(staged.directory, "scripts/check-zeo-tokens.mjs");
   chmodSync(script, 0o644);
   await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "a script no longer runnable");
-  chmodSync(script, 0o700); // other permissions are the unpacker's own
+  chmodSync(script, 0o744);
+  await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "no longer runnable by others");
+  chmodSync(script, 0o755);
+  const umask = process.umask(0o077); // a stricter shell must not make an intact release look changed
+  t.after(() => void process.umask(umask));
   assert.deepEqual(await stageUpdate(publicKey, "0.0.1", releases, get), staged);
   writeFileSync(join(staged.directory, "RELEASE.json"), JSON.stringify({ version: built.version, commit: "b".repeat(40), released_at: built.released_at }));
   await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/);

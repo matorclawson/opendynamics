@@ -4,20 +4,27 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash, type KeyObject } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parseRelease, releaseFile, type Release } from "./release.ts";
 import { assetOf, compare, download, newestRelease } from "./updates.ts";
 
 const ARCHIVE_LIMIT = 50_000_000;
 
+/** Permissions as the archive means them, whatever the umask of whoever unpacked it. */
+function settle(root: string): void {
+  for (const path of readdirSync(root, { recursive: true }) as string[]) {
+    const at = join(root, path), info = lstatSync(at);
+    if (!info.isSymbolicLink()) chmodSync(at, info.isDirectory() || info.mode & 0o100 ? 0o755 : 0o644);
+  }
+}
+
 /** Every file, link and folder under `root`, with what it holds. */
 function contents(root: string): string {
   return (readdirSync(root, { recursive: true }) as string[]).sort().map((path) => {
     const at = join(root, path), info = lstatSync(at);
     const held = info.isSymbolicLink() ? readlinkSync(at) : info.isFile() ? createHash("sha256").update(readFileSync(at)).digest("hex") : "";
-    // The kind of entry and whether it can be run. Other permissions follow whoever unpacked it.
-    return JSON.stringify([path, info.mode & 0o170100, held]);
+    return JSON.stringify([path, info.mode, held]);
   }).join("\n");
 }
 
@@ -51,6 +58,7 @@ export async function stageUpdate(key: KeyObject, running: string, releases: str
     if (tar.status !== 0) throw new Error(`${source.file} could not be unpacked: ${tar.error?.message ?? tar.stderr.toString().trim()}`);
     const unpacked = join(work, `opendynamics-${version}`);
     if (!holds(unpacked)) throw new Error(`${source.file} does not hold the release the manifest describes`);
+    settle(unpacked);
     try {
       symlinkSync(relative(releases, unpacked), directory);
       linked = true;
