@@ -8,6 +8,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } fr
 import { dirname, join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { UserError } from "./books.ts";
+import { checkRequest, forgetRequests, openRequest } from "./recovery.ts";
 
 const CHALLENGE_MS = 5 * 60_000;
 const SESSION_MS = 12 * 60 * 60_000;
@@ -21,7 +22,7 @@ type Credential = { id: string; publicKey: string; counter: number; added: strin
 type Store = { userId: string; credentials: Credential[]; username?: string };
 type Ceremony = "webauthn.create" | "webauthn.get";
 // A challenge to create is issued either against the setup code or against a signature just made.
-type Purpose = "first" | "another" | "sign-in";
+type Purpose = "first" | "another" | "recovery" | "sign-in";
 export type Response = { id: string; clientDataJSON: string; authenticatorData: string };
 export type Assertion = Response & { signature: string };
 
@@ -143,7 +144,7 @@ export class Passkeys {
     return { clientData, data, flags, counter: data.readUInt32BE(33) };
   }
 
-  private created(purpose: "first" | "another", origin: string, response: Response & { publicKey: string }, name: string): Credential {
+  private created(purpose: "first" | "another" | "recovery", origin: string, response: Response & { publicKey: string }, name: string): Credential {
     const { data, flags, counter } = this.ceremony(purpose, origin, response);
     // Attested data: 16 bytes of authenticator model, then the credential id with its length.
     const id = flags & ATTESTED && data.length >= 55 ? data.subarray(55, 55 + data.readUInt16BE(53)) : Buffer.alloc(0);
@@ -157,6 +158,28 @@ export class Passkeys {
     const credential = this.created("first", origin, response, named(name.trim() || "First passkey"));
     this.write({ ...this.read(), credentials: [credential] });
     this.record("passkey added", credential.id, { name: credential.name });
+    return this.session(credential.id);
+  }
+
+  // Recovery: see recovery.ts. There is nothing to recover before the first passkey, which the setup code makes.
+  recoveryStart(who = "") {
+    if (!this.enrolled) refuse("no passkey is enrolled yet: use the setup code");
+    return openRequest(dirname(this.file), who, this.now());
+  }
+
+  recoveryOptions(secret: string, token: string, who = "") {
+    checkRequest(dirname(this.file), secret, token, this.now());
+    return { challenge: this.challenge("recovery", who), rpId: this.rpId, userId: this.read().userId };
+  }
+
+  /** The new passkey replaces every old one, so a lost or stolen device signs in no longer. */
+  recover(secret: string, token: string, origin: string, response: Response & { publicKey: string }, name: string): string {
+    checkRequest(dirname(this.file), secret, token, this.now());
+    const credential = this.created("recovery", origin, response, named(name.trim() || "Recovered passkey"));
+    this.write({ ...this.read(), credentials: [credential] });
+    forgetRequests(dirname(this.file));
+    this.sessions.clear();
+    this.record("sign-in recovered from the machine", credential.id, { name: credential.name });
     return this.session(credential.id);
   }
 

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { Books } from "../src/books.ts";
 import { Passkeys } from "../src/passkey.ts";
+import { confirmRequest } from "../src/recovery.ts";
 import { createApp, createPreview } from "../src/server.ts";
 
 const sha256 = (v: string | Buffer) => createHash("sha256").update(v).digest();
@@ -245,4 +246,25 @@ test("renaming a passkey or the owner takes a fresh signature, survives other ch
   const log = readFileSync(join(dir, "security.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(log.map((e) => [e.event, e.by]), [["passkey added", key.id], ["name changed", key.id], ["passkey renamed", key.id]]);
   assert.equal(statSync(join(dir, "security.log")).mode & 0o777, 0o600);
+});
+
+test("recovery replaces every passkey and ends every session, and only with a confirmed token", async (t) => {
+  const { dir, passkeys, call, origin } = await start(t);
+  assert.equal((await call("POST", "/api/auth/recover-start", {})).status, 403, "nothing to recover yet");
+  const lost = authenticator(), fresh = authenticator();
+  const made = lost.create((await call("POST", "/api/auth/enroll-options", { code: passkeys.setupCode })).json.challenge, origin);
+  const { token: old } = await call("POST", "/api/auth/enroll", { ...made, code: passkeys.setupCode, name: "Lost" });
+
+  const { challenge, secret } = (await call("POST", "/api/auth/recover-start", {})).json;
+  assert.equal((await call("POST", "/api/auth/recover-options", { secret, token: "0".repeat(32) })).status, 403);
+  const { token } = confirmRequest(dir, challenge);
+  const options = (await call("POST", "/api/auth/recover-options", { secret, token })).json;
+  const next = fresh.create(options.challenge, origin);
+  assert.equal((await call("POST", "/api/auth/recover", { ...next, secret, token: "0".repeat(32), name: "" })).status, 403);
+  const done = await call("POST", "/api/auth/recover", { ...next, secret, token, name: "New" });
+  assert.equal(done.status, 200, done.json.error);
+  assert.equal((await call("GET", "/api/auth/passkeys", undefined, { authorization: `Bearer ${old}` })).status, 401);
+  assert.deepEqual((await call("GET", "/api/auth/passkeys", undefined, { authorization: `Bearer ${done.token}` })).json.map((c: { id: string }) => c.id), [fresh.id]);
+  assert.equal((await call("POST", "/api/auth/recover-options", { secret, token })).status, 403, "a token is used once");
+  assert.match(readFileSync(join(dir, "security.log"), "utf8"), /sign-in recovered/);
 });

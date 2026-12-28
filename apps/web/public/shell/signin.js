@@ -35,6 +35,28 @@ const enroll = async (code, name) => keepSession((await postJson("/api/auth/enro
 const use = async () => keepSession((await postJson("/api/auth/sign-in", await prove())).token);
 export const addPasskey = async (name) => postJson("/api/auth/add", { ...await create(await postJson("/api/auth/add-options", await prove())), name });
 
+// Back in with no passkey: a challenge shown here, a token from the machine, then a new passkey.
+function reset(guard) {
+  let request;
+  $("reset").hidden = false;
+  $("reset-start").onclick = guard(async () => {
+    request = await postJson("/api/auth/recover-start", {});
+    $("reset-minutes").textContent = String(request.minutes);
+    $("reset-command").textContent = `npm start -- auth reset ${request.challenge}`;
+    $("reset-start").hidden = true;
+    $("reset-form").hidden = false;
+  });
+  $("reset-form").onsubmit = guard(async () => {
+    const { token, name } = $("reset-form").elements;
+    const proof = { secret: request.secret, token: token.value.trim() };
+    try {
+      const made = await create(await postJson("/api/auth/recover-options", proof));
+      keepSession((await postJson("/api/auth/recover", { ...made, ...proof, name: name.value })).token);
+    } catch (e) { throw plain(e); }
+    location.replace("/activity");
+  });
+}
+
 // The browser's own words for a cancelled or timed-out prompt are a paragraph of specification.
 export const plain = (e) => (e.name === "NotAllowedError" ? new Error("The passkey prompt was closed. Try again.") : e);
 
@@ -42,6 +64,13 @@ export const plain = (e) => (e.name === "NotAllowedError" ? new Error("The passk
 export async function signIn(guard) {
   let state;
   try { state = await api("/api/auth"); } catch { return; } // the load that follows reports an unreachable server
+  if (location.pathname === "/login/reset") {
+    if (state.signedIn) return void location.replace("/settings/security");
+    $("file").disabled = true;
+    $("search").disabled = true;
+    reset(guard);
+    return new Promise(() => {}); // nothing of the books loads until a new page does
+  }
   if (state.signedIn) return;
   const first = !state.enrolled;
   $("signin-title").textContent = first ? "Create your passkey" : "Sign in";
@@ -49,6 +78,7 @@ export async function signIn(guard) {
     ? "Enter the setup code shown in the terminal that started OpenDynamics, then create a passkey."
     : "Your books are protected by a passkey.";
   $("signin-code").hidden = $("signin-name").hidden = !first;
+  $("signin-lost").hidden = first;
   $("signin-go").textContent = first ? "Create passkey" : "Use passkey";
   $("file").disabled = true;
   $("search").disabled = true;

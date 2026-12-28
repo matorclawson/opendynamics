@@ -42,8 +42,20 @@
   <form id="signin-form"><label id="signin-code">Setup code<input name="code" autocomplete="off" spellcheck="false"></label>
   <label id="signin-name">Name for this passkey (optional)<input name="name" maxlength="40" placeholder="This Mac, phone, security key…" autocomplete="off"></label>
   <div class="actions"><button id="signin-go" class="zeo-btn primary">Use passkey</button></div></form>
+  <p id="signin-lost" hidden><a href="/login/reset">Lost your passkey?</a></p>
+</div>
+<div id="reset" class="card zeo-card" hidden><h1>Reset sign-in</h1>
+  <p class="hint">For an owner who can run commands on the machine that holds these books. The new passkey replaces all the old ones.</p>
+  <button type="button" id="reset-start" class="zeo-btn">Start</button>
+  <form id="reset-form" hidden>
+    <p>Within <span id="reset-minutes"></span> minutes, run this on that machine:</p><p><code id="reset-command" class="mono"></code></p>
+    <label>Confirmation token it prints<input name="token" required autocomplete="off" spellcheck="false"></label>
+    <label>Name for the new passkey (optional)<input name="name" maxlength="40" autocomplete="off"></label>
+    <div class="actions"><button class="zeo-btn primary">Create new passkey</button></div></form>
+  <p><a href="/activity">Back to sign in</a></p>
 </div>
 <div id="books" hidden>
+  <section id="page-login" class="page" hidden></section>
   <section id="page-activity" class="page" hidden>
     <div class="card zeo-card"><h1>Waiting for you</h1><div id="activity"></div>
       <p id="activity-loading" class="hint" role="status" hidden>Loading what is waiting…</p>

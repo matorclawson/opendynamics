@@ -4,6 +4,7 @@
 
 ### Added
 
+- Lost passkeys can be recovered without email at `/login/reset`: confirm the code shown there with `npm start -- auth reset <code>` on the machine holding the books, then create a new passkey. It replaces the old ones.
 - Settings has a Security page, `/settings/security`: passkeys move there and can be renamed, and you can change the name shown for you. Each change asks for your passkey and is written to `security.log` beside the books.
 
 ## 0.1.0-alpha.3

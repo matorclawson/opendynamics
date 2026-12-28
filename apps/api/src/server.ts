@@ -132,7 +132,8 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
   updates = () => checkForUpdate(releaseKey(process.env["OPENDYNAMICS_RELEASE_KEY"] ?? root + "release-public.pem"), version),
   site?: Site): Server {
   // What a stranger can ask: limited by caller when served to the internet.
-  const open = ["/api/auth/enroll-options", "/api/auth/enroll", "/api/auth/sign-in-options", "/api/auth/sign-in"];
+  const open = ["/api/auth/enroll-options", "/api/auth/enroll", "/api/auth/sign-in-options", "/api/auth/sign-in",
+    "/api/auth/recover-start", "/api/auth/recover-options", "/api/auth/recover"];
   return createServer(async (req, res) => {
     const reply = (status: number, v: unknown) => send(res, status, "application/json", JSON.stringify(v));
     try {
@@ -211,6 +212,15 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           if (path === "/api/auth/enroll") {
             const o = await strings(["code", "publicKey", "name", ...response]);
             return signIn(passkeys.enroll(o["code"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }, o["name"]!, who));
+          }
+          if (path === "/api/auth/recover-start") { await strings([]); return reply(200, passkeys.recoveryStart(who)); }
+          if (path === "/api/auth/recover-options") {
+            const o = await strings(["secret", "token"]);
+            return reply(200, passkeys.recoveryOptions(o["secret"]!, o["token"]!, who));
+          }
+          if (path === "/api/auth/recover") {
+            const o = await strings(["secret", "token", "publicKey", "name", ...response]);
+            return signIn(passkeys.recover(o["secret"]!, o["token"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }, o["name"]!));
           }
           if (path === "/api/auth/sign-in-options") { await strings([]); return reply(200, passkeys.signInOptions(who)); }
           if (path === "/api/auth/sign-in") {

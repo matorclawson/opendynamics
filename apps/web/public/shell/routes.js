@@ -3,6 +3,7 @@ const DOC = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const route = (path, page, nav, crumbs) => ({ path, page, nav, crumbs, pattern: new RegExp(`^${path.replace(":documentId", `(${DOC})`)}$`) });
 
 export const ROUTES = [
+  route("/login/reset", "page-login", "activity", [["Reset sign-in", "/login/reset"]]),
   route("/activity", "page-activity", "activity", [["Activity", "/activity"]]),
   route("/inbox", "page-inbox", "inbox", [["Inbox", "/inbox"]]),
   route("/inbox/:documentId", "page-inbox", "inbox", [["Inbox", "/inbox"], [null]]),
@@ -14,7 +15,7 @@ export const ROUTES = [
   route("/settings/security", "page-security", "settings", [["Settings", "/settings/about"], ["Security", "/settings/security"]]),
   route("/settings/updates", "page-updates", "settings", [["Settings", "/settings/about"], ["Updates", "/settings/updates"]]),
 ];
-export const REDIRECTS = { "/": "/activity", "/settings": "/settings/about", "/reports": "/reports/expenses" };
+export const REDIRECTS = { "/": "/activity", "/login": "/activity", "/settings": "/settings/about", "/reports": "/reports/expenses" };
 
 /** Where an address that is not itself a page leads, or undefined. An old `?tab=` bookmark names its section. */
 export function redirect(pathname, search = "") {
