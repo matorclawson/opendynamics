@@ -2,9 +2,9 @@
  * Where the books are when nobody says. They were in `~/.opendynamics`; they belong under `ac.zeo` now. Both are read
  * until `opendynamics migrate-paths` has moved them.
  */
-import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { backup } from "./backup.ts";
 
@@ -126,10 +126,20 @@ export function migratePaths(where: Where = {}, now = Date.now()): string {
   } finally { for (const release of held) release(); }
 }
 
+/** The names of the links at `name` in `folder`, or anywhere under it. */
+function linksAt(folder: string, name: string): string[] {
+  const found = entry(join(folder, name));
+  if (found?.isSymbolicLink()) return [name];
+  return found?.isDirectory() ? readdirSync(join(folder, name)).flatMap((n) => linksAt(folder, join(name, n))) : [];
+}
+
 function move(legacy: string, current: string, marker: string, now: number): string {
   const resuming = there(marker);
   if (!resuming && there(join(current, BOOKS))) throw new Error(`there are books in both ${current} and ${legacy}: nothing was moved`);
   if (statSync(legacy).dev !== statSync(current).dev) throw new Error(`${legacy} and ${current} are on different disks: nothing was moved. Set OPENDYNAMICS_DATA to keep the books where they are`);
+  // A link among them may lead to something that is moving, or lead elsewhere once moved itself. None is followed.
+  const links = readdirSync(legacy).filter((n) => n !== "backups").flatMap((n) => linksAt(legacy, n));
+  if (links.length) throw new Error(`there are links among the books in ${legacy} (${links.slice(0, 5).join(", ")}), which a move could break: nothing was moved. Put the files themselves there, or set OPENDYNAMICS_DATA to keep the books where they are`);
   let saved = "";
   if (!resuming) {
     saved = join(current, "backups", `before-migration-${new Date(now).toISOString().replace(/[:.]/g, "-")}`);
@@ -140,8 +150,6 @@ function move(legacy: string, current: string, marker: string, now: number): str
   const names = readdirSync(legacy).filter((n) => n !== "backups" && n !== inUse).sort((a, b) => Number(a === BOOKS) - Number(b === BOOKS));
   const taken = names.filter((n) => entry(join(current, n)));
   if (taken.length) throw new Error(`${current} already has ${taken.join(", ")}: nothing was moved${saved && `. A backup is in ${saved}`}`);
-  const relative = names.filter((n) => entry(join(legacy, n))!.isSymbolicLink() && !isAbsolute(readlinkSync(join(legacy, n))));
-  if (relative.length) throw new Error(`${relative.join(", ")} in ${legacy} would lead elsewhere once moved: make each link absolute. Nothing was moved`);
   writeFileSync(marker, `${legacy}\n`, { mode: 0o600, flush: true });
   for (const name of names) renameSync(join(legacy, name), join(current, name));
   rmSync(marker);

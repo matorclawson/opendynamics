@@ -102,19 +102,35 @@ test("a link that leads nowhere is not taken for no books, nor written over", (t
   assert.equal(readlinkSync(join(h.current, "passkeys.json")), join(h.dir, "unmounted"));
 });
 
-test("a linked old folder is emptied and left, and a relative link inside it stops the move", (t) => {
+test("a linked old folder is emptied and left, and a link inside it stops the move", (t) => {
   const h = home(t);
   const real = join(h.dir, "real");
   booksIn(real);
   symlinkSync(real, h.legacy);
   symlinkSync("elsewhere", join(real, "note"));
-  assert.throws(() => migratePaths(h.where), /would lead elsewhere/);
+  assert.throws(() => migratePaths(h.where), /links among the books.*\(note\)/);
   assert.equal(dataFolder(h.where), h.legacy);
   rmSync(join(real, "note"));
   assert.match(migratePaths(h.where), /Moved/);
   assert.equal(dataFolder(h.where), h.current);
   assert.equal(readlinkSync(h.legacy), real);
   assert.deepEqual(readdirSync(real).filter((n) => n !== "backups"), []);
+});
+
+test("books reached through a link are not moved out from under it, and still open", (t) => {
+  for (const at of ["books.sqlite", join("objects", "scan")]) {
+    const h = home(t);
+    booksIn(h.legacy);
+    const actual = join(h.legacy, "actual");
+    if (at === "books.sqlite") renameSync(join(h.legacy, at), actual);
+    else writeFileSync(actual, "scan");
+    symlinkSync(actual, join(h.legacy, at));
+    assert.throws(() => migratePaths(h.where), /links among the books/);
+    assert.equal(existsSync(h.current) && readdirSync(h.current).includes("backups"), false);
+    assert.equal(dataFolder(h.where), h.legacy);
+    booksIn(h.legacy);
+    assert.ok(existsSync(join(h.legacy, at)));
+  }
 });
 
 test("books in use are not moved, and books on the move are not opened", (t) => {
