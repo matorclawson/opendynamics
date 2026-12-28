@@ -4,7 +4,7 @@
  * enrollment is the one-time code printed in the owner's terminal.
  */
 import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify, type KeyObject } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { UserError } from "./books.ts";
@@ -19,7 +19,11 @@ const OPEN = 1000, OPEN_EACH = 5;
 const PRESENT = 0x01, VERIFIED = 0x04, ATTESTED = 0x40;
 
 type Credential = { id: string; publicKey: string; counter: number; added: string; name: string };
-type Store = { userId: string; credentials: Credential[]; username?: string };
+/** A change to who can sign in or what they are called, naming the passkey that allowed it. */
+export type Change = { at: string; event: string; by: string; [detail: string]: string };
+// Kept with the passkeys, so a change and its record are written as one or not at all.
+type Store = { userId: string; credentials: Credential[]; username?: string; history?: Change[] };
+const KEPT = 500;
 type Ceremony = "webauthn.create" | "webauthn.get";
 // A challenge to create is issued either against the setup code or against a signature just made.
 type Purpose = "first" | "another" | "recovery" | "sign-in";
@@ -50,7 +54,7 @@ export class Passkeys {
   // By caller, so that a stranger's wrong guesses do not lock the owner out. Local use is the one caller "".
   private readonly wrongCodes = new Map<string, number>();
   private readonly file: string;
-  private readonly challenges = new Map<string, { purpose: Purpose; until: number; who: string }>();
+  private readonly challenges = new Map<string, { purpose: Purpose; until: number; who: string; by: string }>();
   private readonly sessions = new Map<string, { credential: string; until: number; ref: string }>();
   private readonly viewSecret = randomBytes(32);
   private readonly now: () => number;
@@ -83,9 +87,24 @@ export class Passkeys {
     renameSync(next, this.file);
   }
 
-  /** One line for each change to who can sign in or what they are called, naming the passkey that allowed it. */
-  private record(event: string, by: string, detail: Record<string, string> = {}): void {
-    appendFileSync(join(dirname(this.file), "security.log"), `${JSON.stringify({ at: new Date(this.now()).toISOString(), event, by, ...detail })}\n`, { mode: 0o600 });
+  private change(store: Store, event: string, by: string, detail: Record<string, string> = {}): void {
+    const entry: Change = { at: new Date(this.now()).toISOString(), event, by, ...detail };
+    this.write({ ...store, history: [...(store.history ?? []), entry].slice(-KEPT) });
+  }
+
+  /** Oldest first. */
+  get history(): Change[] {
+    return this.read().history ?? [];
+  }
+
+  /**
+   * `npm start -- reset-passkeys`, from the machine itself: every passkey goes, what has happened stays. A file that
+   * cannot be read is removed, as there is nothing in it to keep.
+   */
+  static reset(dataDir: string, now: () => number = Date.now): void {
+    let passkeys: Passkeys, store: Store;
+    try { passkeys = new Passkeys(dataDir, now); store = passkeys.read(); } catch { rmSync(join(dataDir, "passkeys.json"), { force: true }); return; }
+    passkeys.change({ ...store, credentials: [] }, "passkeys removed from the machine", "");
   }
 
   /** The name the owner chose to be shown, if any. */
@@ -97,14 +116,14 @@ export class Passkeys {
     return this.read().credentials.length > 0;
   }
 
-  private challenge(purpose: Purpose, who = ""): string {
+  private challenge(purpose: Purpose, who = "", by = ""): string {
     for (const [c, v] of this.challenges) if (v.until < this.now()) this.challenges.delete(c);
     // A caller from outside only ever pushes out their own.
     const own = who ? [...this.challenges].filter(([, v]) => v.who === who) : [];
     if (own.length >= OPEN_EACH) this.challenges.delete(own[0]![0]);
     if (this.challenges.size >= OPEN) this.challenges.delete(this.challenges.keys().next().value!);
     const c = random();
-    this.challenges.set(c, { purpose, until: this.now() + CHALLENGE_MS, who });
+    this.challenges.set(c, { purpose, until: this.now() + CHALLENGE_MS, who, by });
     return c;
   }
 
@@ -141,23 +160,22 @@ export class Passkeys {
     if (data.length < 37 || !data.subarray(0, 32).equals(sha256(this.rpId))) refuse("the passkey response is for another site");
     const flags = data[32]!;
     if (!(flags & PRESENT) || !(flags & VERIFIED)) refuse("the passkey did not verify who you are");
-    return { clientData, data, flags, counter: data.readUInt32BE(33) };
+    return { clientData, data, flags, counter: data.readUInt32BE(33), by: issued!.by };
   }
 
-  private created(purpose: "first" | "another" | "recovery", origin: string, response: Response & { publicKey: string }, name: string): Credential {
-    const { data, flags, counter } = this.ceremony(purpose, origin, response);
+  private created(purpose: "first" | "another" | "recovery", origin: string, response: Response & { publicKey: string }, name: string): { credential: Credential; by: string } {
+    const { data, flags, counter, by } = this.ceremony(purpose, origin, response);
     // Attested data: 16 bytes of authenticator model, then the credential id with its length.
     const id = flags & ATTESTED && data.length >= 55 ? data.subarray(55, 55 + data.readUInt16BE(53)) : Buffer.alloc(0);
     if (!id.length || id.toString("base64url") !== response.id) refuse("the passkey response names another passkey");
     publicKey(response.publicKey);
-    return { id: response.id, publicKey: response.publicKey, counter, added: new Date(this.now()).toISOString(), name };
+    return { credential: { id: response.id, publicKey: response.publicKey, counter, added: new Date(this.now()).toISOString(), name }, by };
   }
 
   enroll(code: string, origin: string, response: Response & { publicKey: string }, name: string, who = ""): string {
     this.checkCode(code, who);
-    const credential = this.created("first", origin, response, named(name.trim() || "First passkey"));
-    this.write({ ...this.read(), credentials: [credential] });
-    this.record("passkey added", credential.id, { name: credential.name });
+    const { credential } = this.created("first", origin, response, named(name.trim() || "First passkey"));
+    this.change({ ...this.read(), credentials: [credential] }, "passkey added", credential.id, { passkey: credential.id, name: credential.name });
     return this.session(credential.id);
   }
 
@@ -175,11 +193,10 @@ export class Passkeys {
   /** The new passkey replaces every old one, so a lost or stolen device signs in no longer. */
   recover(secret: string, token: string, origin: string, response: Response & { publicKey: string }, name: string): string {
     checkRequest(dirname(this.file), secret, token, this.now());
-    const credential = this.created("recovery", origin, response, named(name.trim() || "Recovered passkey"));
-    this.write({ ...this.read(), credentials: [credential] });
+    const { credential } = this.created("recovery", origin, response, named(name.trim() || "Recovered passkey"));
+    this.change({ ...this.read(), credentials: [credential] }, "sign-in recovered from the machine", credential.id, { passkey: credential.id, name: credential.name });
     forgetRequests(dirname(this.file));
     this.sessions.clear();
-    this.record("sign-in recovered from the machine", credential.id, { name: credential.name });
     return this.session(credential.id);
   }
 
@@ -209,17 +226,17 @@ export class Passkeys {
 
   // Changing who can sign in takes a fresh signature: a session alone is not enough to leave a key behind.
   addOptions(origin: string, proof: Assertion) {
-    this.assert(origin, proof);
+    // The passkey that allowed it is remembered with the challenge, for the record of what gets added.
+    const by = this.assert(origin, proof);
     const store = this.read();
-    return { challenge: this.challenge("another"), rpId: this.rpId, userId: store.userId, credentials: store.credentials.map((c) => c.id) };
+    return { challenge: this.challenge("another", "", by), rpId: this.rpId, userId: store.userId, credentials: store.credentials.map((c) => c.id) };
   }
 
   add(origin: string, response: Response & { publicKey: string }, name: string): void {
-    const credential = this.created("another", origin, response, named(name.trim()));
+    const { credential, by } = this.created("another", origin, response, named(name.trim()));
     const store = this.read();
     if (store.credentials.some((c) => c.id === credential.id)) refuse("that passkey is already enrolled");
-    this.write({ ...store, credentials: [...store.credentials, credential] });
-    this.record("passkey added", credential.id, { name: credential.name });
+    this.change({ ...store, credentials: [...store.credentials, credential] }, "passkey added", by, { passkey: credential.id, name: credential.name });
   }
 
   remove(origin: string, id: string, proof: Assertion): void {
@@ -228,8 +245,7 @@ export class Passkeys {
     const left = store.credentials.filter((c) => c.id !== id);
     if (left.length === store.credentials.length) refuse("that passkey is not enrolled for these books");
     if (!left.length) refuse("the last passkey stays: add another before removing this one");
-    this.write({ ...store, credentials: left });
-    this.record("passkey removed", by, { passkey: id });
+    this.change({ ...store, credentials: left }, "passkey removed", by, { passkey: id });
   }
 
   rename(origin: string, id: string, name: string, proof: Assertion): void {
@@ -238,16 +254,14 @@ export class Passkeys {
     const store = this.read();
     const credential = store.credentials.find((c) => c.id === id) ?? refuse("that passkey is not enrolled for these books");
     credential.name = next;
-    this.write(store);
-    this.record("passkey renamed", by, { passkey: id, name: next });
+    this.change(store, "passkey renamed", by, { passkey: id, name: next });
   }
 
   setUsername(origin: string, username: string, proof: Assertion): void {
     const by = this.assert(origin, proof);
     const next = username.trim();
     if (!next || next.length > 40 || /\p{Cc}|\p{Cf}/u.test(next)) throw new UserError("choose a name of 1 to 40 visible characters");
-    this.write({ ...this.read(), username: next });
-    this.record("name changed", by, { name: next });
+    this.change({ ...this.read(), username: next }, "name changed", by, { name: next });
   }
 
   /**

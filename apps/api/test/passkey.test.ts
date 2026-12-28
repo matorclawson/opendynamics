@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -243,9 +243,26 @@ test("renaming a passkey or the owner takes a fresh signature, survives other ch
   assert.deepEqual((await call("GET", "/api/auth/passkeys", undefined, as)).json.map((c: { name: string }) => c.name), ["Desk"]);
   assert.equal(passkeys.username, "Ada");
 
-  const log = readFileSync(join(dir, "security.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.deepEqual(log.map((e) => [e.event, e.by]), [["passkey added", key.id], ["name changed", key.id], ["passkey renamed", key.id]]);
-  assert.equal(statSync(join(dir, "security.log")).mode & 0o777, 0o600);
+  assert.deepEqual(passkeys.history.map((e) => [e.event, e.by]), [["passkey added", key.id], ["name changed", key.id], ["passkey renamed", key.id]]);
+
+  // A second passkey is recorded as allowed by the one that signed for it.
+  const second = authenticator();
+  const options = (await call("POST", "/api/auth/add-options", await proof(), as)).json;
+  assert.equal((await call("POST", "/api/auth/add", { ...second.create(options.challenge, origin), name: "Phone" }, as)).status, 201);
+  assert.deepEqual([passkeys.history.at(-1)!.by, passkeys.history.at(-1)!["passkey"]], [key.id, second.id]);
+
+  // When the record cannot be written, nothing changes.
+  mkdirSync(join(dir, "passkeys.json.new"));
+  const before = passkeys.history.length;
+  assert.equal((await call("POST", "/api/auth/username", { username: "Eve", ...await proof() }, as)).status, 500);
+  assert.deepEqual([passkeys.username, passkeys.history.length], ["Ada", before]);
+  rmdirSync(join(dir, "passkeys.json.new"));
+
+  Passkeys.reset(dir);
+  assert.equal(passkeys.enrolled, false);
+  assert.equal(passkeys.history.length, before + 1, "what happened is kept");
+  assert.equal(passkeys.history.at(-1)!.event, "passkeys removed from the machine");
+  assert.equal(statSync(join(dir, "passkeys.json")).mode & 0o777, 0o600);
 });
 
 test("recovery replaces every passkey and ends every session, and only with a confirmed token", async (t) => {
@@ -266,5 +283,5 @@ test("recovery replaces every passkey and ends every session, and only with a co
   assert.equal((await call("GET", "/api/auth/passkeys", undefined, { authorization: `Bearer ${old}` })).status, 401);
   assert.deepEqual((await call("GET", "/api/auth/passkeys", undefined, { authorization: `Bearer ${done.token}` })).json.map((c: { id: string }) => c.id), [fresh.id]);
   assert.equal((await call("POST", "/api/auth/recover-options", { secret, token })).status, 403, "a token is used once");
-  assert.match(readFileSync(join(dir, "security.log"), "utf8"), /sign-in recovered/);
+  assert.equal(passkeys.history.at(-1)!.event, "sign-in recovered from the machine");
 });

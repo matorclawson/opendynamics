@@ -1,5 +1,4 @@
 import type { Server } from "node:http";
-import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Books } from "./books.ts";
@@ -13,7 +12,7 @@ if (port === previewPort) throw new Error("the preview port must differ from the
 const dataDir = process.env["OPENDYNAMICS_DATA"] ?? join(homedir(), ".opendynamics");
 // `npm start -- reset-passkeys`, for an owner who can no longer sign in. Whoever can run it can read the books anyway.
 if (process.argv[2] === "reset-passkeys") {
-  rmSync(join(dataDir, "passkeys.json"), { force: true });
+  Passkeys.reset(dataDir);
   console.log("Passkeys removed. Start OpenDynamics again for a new setup code.");
   process.exit(0);
 }
