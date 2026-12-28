@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- On a server, one command upgrades to the newest verified release, keeps a backup and a history, and puts the old version and books back if the new one does not answer.
+
 ## 0.1.0-alpha.3
 
 - **Sign-in is now required.** The first start prints a setup code in the terminal to create a passkey; open `http://localhost:4173`. This applies to `npm run demo` too. `npm start -- reset-passkeys` if the passkey is lost.

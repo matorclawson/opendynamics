@@ -24,11 +24,11 @@ for f in MANIFEST.json opendynamics-VERSION.tar.gz; do
 done
 sudo mkdir -p /opt/opendynamics/releases
 sudo tar -xzf opendynamics-VERSION.tar.gz -C /opt/opendynamics/releases
-sudo install -m 644 release-public.pem /opt/opendynamics/releases/opendynamics-VERSION/
+sudo install -m 644 release-public.pem /opt/opendynamics/
 sudo ln -sfn releases/opendynamics-VERSION /opt/opendynamics/current
 ```
 
-**Start** (the same steps after unpacking a newer release; `restart` is what picks it up)
+**Start**
 
 ```sh
 id opendynamics >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin opendynamics
@@ -51,6 +51,17 @@ sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && sudo sy
 Open `https://dynamics.zeo.ac` at once, enter the setup code and create the passkey. A passkey made here signs in at this
 name only.
 
+**Upgrade**
+
+```sh
+sudo /usr/bin/node /opt/opendynamics/current/apps/api/src/upgrade-cli.ts
+```
+
+It takes the newest release signed by the key in `/opt/opendynamics/release-public.pem`, downloads and verifies it, stops
+the service, backs up the books to `/opt/opendynamics/backups`, switches `current` and starts it. If the new version does
+not answer `/health`, the old version and the books as they were are put back, and what the new one left is kept as
+`books.sqlite.failed-*`. Each run that switches is a line in `/opt/opendynamics/history.jsonl`.
+
 **Back up** (as the service's user, naming the books it serves; each backup needs a new directory)
 
 ```sh
@@ -67,4 +78,4 @@ A backup on the same disk does not survive the disk: copy it elsewhere.
 - Sign-in allows 20 requests a minute from one address (one /64 for IPv6). Someone with very many addresses can still
   disturb it. The address counted is the one that connects to Caddy, so no CDN or other proxy may stand in front of it:
   behind one, strangers and the owner share a limit and can lock each other out. `trusted_proxies` does not change this.
-- Settings, Updates only checks for a newer release. Upgrading is the steps above again with the new version.
+- Settings, Updates only checks for a newer release. Upgrading is the command above, run on the server.
