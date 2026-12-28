@@ -8,7 +8,7 @@ import { chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, m
 import { join, relative } from "node:path";
 import { createHash, type KeyObject } from "node:crypto";
 import { backup, type Manifest } from "./backup.ts";
-import { note } from "./install.ts";
+import { lockFile, note } from "./install.ts";
 import { parseRelease, releaseFile, type Release } from "./release.ts";
 import { stageUpdate } from "./stage.ts";
 
@@ -110,7 +110,7 @@ function putBack(dataDir: string, saved: Buffer, stamp: string, publish: typeof 
 
 export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync }:
   { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync }): Promise<Release> {
-  const current = join(root, "current"), lock = join(root, "upgrade.lock");
+  const current = join(root, "current"), lock = join(root, lockFile);
   try { writeFileSync(lock, `${process.pid}\n`, { flag: "wx" }); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     // A run cut off by a restart leaves the lock behind, and from Settings this line is all the owner sees.

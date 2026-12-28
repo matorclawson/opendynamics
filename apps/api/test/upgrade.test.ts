@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Books } from "../src/books.ts";
 import { verify } from "../src/backup.ts";
+import { installation as installedAt } from "../src/install.ts";
 import { asOwner, upgrade, type Service } from "../src/upgrade.ts";
 import { buildRelease } from "../../../scripts/build-release.ts";
 
@@ -104,7 +105,11 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
   await assert.rejects(run(service(() => false, () => { for (const f of readdirSync(join(root, "backups"))) writeFileSync(join(root, "backups", f, "books.sqlite"), "altered"); })), /NOT restored.*does not match what was saved/);
   assert.equal(count(), before);
 
-  const installed = await run(service(() => true, () => add("written by the new release")));
+  // While a release is still on its way down, the app can say one is running.
+  const seen: boolean[] = [];
+  const installed = await upgrade({ root, dataDir, key: publicKey, service: service(() => true, () => add("written by the new release")),
+    get: (async (u: string) => { seen.push(installedAt(root, dataDir).busy().running); return get(u); }) as unknown as typeof fetch });
+  assert.ok(seen.length > 0 && seen.every(Boolean));
   assert.equal(installed.version, built.version);
   assert.equal(readlinkSync(join(root, "current")), `releases/${built.version}`);
   assert.equal(count(), before + 1);
@@ -212,4 +217,9 @@ test("the updater takes the request away before anything else, without following
   assert.throws(() => lstatSync(request), /ENOENT/);
   assert.equal(readFileSync(victim, "utf8"), "untouched");
   assert.match(readFileSync(join(root, "history.jsonl"), "utf8"), /not installed.*no release key/);
+
+  asOwner(dataDir, () => { mkdirSync(request); writeFileSync(join(request, "theirs"), "kept"); });
+  const again = spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir }, timeout: 20_000 });
+  assert.equal(again.status, 1);
+  assert.equal(readFileSync(join(request, "theirs"), "utf8"), "kept");
 });

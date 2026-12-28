@@ -278,6 +278,15 @@ test("asking for an upgrade takes a session and a fresh signature, and only wher
   assert.equal((await s.call("POST", "/api/updates/install", await proof(), as(token))).status, 202);
   assert.equal(statSync(request).mode & 0o777, 0o600);
   assert.equal(s.passkeys.history.at(-1)!.event, "upgrade asked for");
+  const asked = s.passkeys.history.length;
+  assert.equal((await s.call("POST", "/api/updates/install", await proof(), as(token))).status, 409, "one at a time");
+  rmSync(request);
+  writeFileSync(join(s.dir, "upgrade.lock"), "1\n");
+  assert.equal((await s.call("POST", "/api/updates/install", await proof(), as(token))).status, 409, "nor while one runs");
+  const during = (await s.call("GET", "/api/updates/history", undefined, as(token))).json;
+  assert.deepEqual([during.waiting, during.running, s.passkeys.history.length, existsSync(request)], [false, true, asked, false]);
+  rmSync(join(s.dir, "upgrade.lock"));
+  writeFileSync(request, "");
 
   assert.equal((await s.call("GET", "/api/updates/history")).status, 401);
   note(s.dir, { at: "2026-01-01T00:00:00Z", event: "installed", from: "1", to: "2" });

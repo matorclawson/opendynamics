@@ -37,7 +37,9 @@ export function createSettings({ state, guard, renamed }) {
       $("update-history").replaceChildren(el("li", `The history could not be loaded: ${e.message}`));
       return;
     }
-    $("update-asked").textContent = history.waiting ? "An upgrade has been asked for and has not started." : "";
+    $("update-install").disabled = history.waiting || history.running;
+    $("update-asked").textContent = history.running ? "An upgrade is running. If this stays for many minutes, a run was cut off: see the server."
+      : history.waiting ? "An upgrade has been asked for and has not started." : "";
     const line = ({ at, event, from, to, why }) => el("li", `${at.slice(0, 16).replace("T", " ")} UTC · ${[from, to].filter(Boolean).join(" → ")} · ${event}${why ? `: ${why}` : ""}`);
     $("update-history").replaceChildren(...(history.runs.length ? history.runs.map(line) : [el("li", "No upgrade has run yet.")]));
   }

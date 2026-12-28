@@ -22,7 +22,8 @@ const health = () => new Promise<{ version?: string; commit?: string }>((ok) => 
 
 try {
   // Taken away first, so one request is one run. As the books' owner: it is the app's file.
-  asOwner(dataDir, () => rmSync(join(dataDir, requestFile), { recursive: true, force: true }));
+  // Only a file or a link goes: a folder by that name is nothing the app's request makes, and is left with what it holds.
+  asOwner(dataDir, () => rmSync(join(dataDir, requestFile), { force: true }));
   const key = releaseKey(join(root, "release-public.pem"));
   if (!key) {
     const why = `no release key at ${join(root, "release-public.pem")}: nothing can be verified`;

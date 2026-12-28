@@ -6,6 +6,7 @@ import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } fr
 import { join } from "node:path";
 
 export const requestFile = "upgrade.request";
+export const lockFile = "upgrade.lock";
 const historyFile = "history.jsonl";
 const SHOWN = 50;
 
@@ -31,9 +32,12 @@ function runs(root: string): Run[] {
 /** The app's side. */
 export function installation(root: string, dataDir: string) {
   const request = join(dataDir, requestFile);
+  // Waiting for the updater to take it up, or the updater at work: it holds its lock from then until it is done.
+  const busy = () => ({ waiting: existsSync(request), running: existsSync(join(root, lockFile)) });
   return {
+    busy,
     ask: (): void => writeFileSync(request, `${new Date().toISOString()}\n`, { mode: 0o600 }),
-    state: () => ({ waiting: existsSync(request), runs: runs(root) }),
+    state: () => ({ ...busy(), runs: runs(root) }),
   };
 }
 export type Installation = ReturnType<typeof installation>;

@@ -257,6 +257,8 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/updates/install" && passkeys && installed) {
           const o = await json(req, ["id", "clientDataJSON", "authenticatorData", "signature"]);
           if (!Object.values(o).every((v) => typeof v === "string")) throw new UserError("the passkey response must be strings");
+          const { waiting, running } = installed.busy();
+          if (waiting || running) throw new UserError("an upgrade is already asked for or running", 409);
           passkeys.approveUpgrade(site?.app ?? `http://localhost:${appPort}`, o as { id: string; clientDataJSON: string; authenticatorData: string; signature: string });
           installed.ask();
           return reply(202, {});
