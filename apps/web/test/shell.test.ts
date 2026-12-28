@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
@@ -75,4 +75,15 @@ test("refusing to go back past entries this app did not stamp rewrites none of t
     assert.equal(at, 2, `after ${back}`);
     assert.deepEqual(entries, before);
   }
+});
+
+test("nothing that ships names a particular server", () => {
+  const top = new URL("../../../", import.meta.url);
+  const shipped = ["README.md", "deploy", "scripts", "apps/api/src", "apps/web/public", "packages"];
+  const files = shipped.flatMap((at) => (statSync(new URL(at, top)).isDirectory()
+    ? (readdirSync(new URL(`${at}/`, top), { recursive: true }) as string[]).map((f) => `${at}/${f}`)
+    : [at])).filter((f) => !f.includes("node_modules") && statSync(new URL(f, top)).isFile());
+  assert.ok(files.includes("deploy/site.caddy") && files.length > 30);
+  // The vendor's own domains; `zeo.activity` is a schema name, not one of them.
+  assert.deepEqual(files.filter((f) => /(zeo\.ac|aistartup\.dev)(?![a-z])/.test(readFileSync(new URL(f, top), "utf8"))), []);
 });

@@ -9,6 +9,10 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 - Settings has a Security page, `/settings/security`: passkeys move there and can be renamed, and you can change the name shown for you. Each change asks for your passkey and is recorded with the passkeys, including which passkey allowed it.
 
+### Changed
+
+- The server install names no domain of its own: your addresses go in `/etc/opendynamics/env`, and `deploy/README.md` shows how.
+
 ## [0.1.0-alpha.4] - 2026-12-28
 
 ### Added
