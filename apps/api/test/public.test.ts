@@ -24,9 +24,9 @@ test("behind a proxy the books answer to their public names, and only those", as
     child.stdout.on("data", (c) => { out += c; const m = /setup code: (\S+)/.exec(out); if (m) ok(m[1]!); });
     child.on("exit", (n) => fail(new Error(`exited ${n}`)));
   });
-  const ask = (at: number, path: string, host: string, headers: Record<string, string> = {}, body?: string) =>
+  const ask = (at: number, path: string, host: string, headers: Record<string, string> = {}, body?: string, via = "127.0.0.1") =>
     new Promise<{ status: number; headers: IncomingHttpHeaders; text: string }>((ok, fail) => {
-      const req = request({ host: "127.0.0.1", port: at, path, method: body === undefined ? "GET" : "POST", headers: { host, ...headers } }, (res) => {
+      const req = request({ host: via, port: at, path, method: body === undefined ? "GET" : "POST", headers: { host, ...headers } }, (res) => {
         let text = "";
         res.on("data", (c) => (text += c)).on("end", () => ok({ status: res.statusCode!, headers: res.headers, text }));
       }).on("error", fail);
@@ -45,9 +45,10 @@ test("behind a proxy the books answer to their public names, and only those", as
   assert.equal(JSON.parse((await options(APP)).text).rpId, host); // the passkey is made for the public name
 
   // Sign-in is limited by the caller the proxy saw, which is the last address it wrote.
-  const tries = (from: string) => ask(port, "/api/auth/sign-in-options", host, { "content-type": "application/json", "x-opendynamics": "1", origin: APP, "x-forwarded-for": from }, "{}").then((r) => r.status);
+  const tries = (from: string, via?: string) => ask(port, "/api/auth/sign-in-options", host, { "content-type": "application/json", "x-opendynamics": "1", origin: APP, "x-forwarded-for": from }, "{}", via).then((r) => r.status);
   for (let i = 0; i < 20; i++) assert.equal(await tries(`10.0.0.${i}, 203.0.113.7`), 200, `try ${i}`);
   assert.equal(await tries("203.0.113.7"), 429);
+  assert.equal(await tries("203.0.113.7", "::1"), 429, "the other listener counts the same caller");
   assert.equal(await tries("203.0.113.7, 198.51.100.2"), 200, "another caller is not held up");
   for (let i = 0; i < 20; i++) assert.equal(await tries(`2001:db8:1:2::${i + 1}`), 200);
   assert.equal(await tries("2001:0db8:0001:0002:ffff:ffff:ffff:ffff"), 429, "one /64 is one caller");

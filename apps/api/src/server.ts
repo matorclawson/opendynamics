@@ -121,6 +121,9 @@ export function createPreview(books: Books, appPort: () => number, passkeys?: Pa
   });
 }
 
+// One count for the process: the app listens on both loopback addresses, and a caller is the same on either.
+const mayTry = limiter();
+
 /**
  * Local single-user server: bind to loopback only. With `passkeys` (as `main.ts` always starts it) everything
  * that reads or changes the books needs a signed-in session.
@@ -128,7 +131,6 @@ export function createPreview(books: Books, appPort: () => number, passkeys?: Pa
 export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm, runner?: ExtractionRunner, passkeys?: Passkeys,
   updates = () => checkForUpdate(releaseKey(process.env["OPENDYNAMICS_RELEASE_KEY"] ?? root + "release-public.pem"), version),
   site?: Site): Server {
-  const mayTry = limiter();
   // What a stranger can ask: limited by caller when served to the internet.
   const open = ["/api/auth/enroll-options", "/api/auth/enroll", "/api/auth/sign-in-options", "/api/auth/sign-in"];
   return createServer(async (req, res) => {
