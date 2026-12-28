@@ -30,12 +30,20 @@ test("ROUTES.md names exactly the paths the server handles", () => {
   // A documented address stands for each of its spellings: `(a|b)` for either, `:id` for an id.
   const spellings = (path: string): string[] => {
     const either = /\(([^)]*)\)/.exec(path);
-    return either ? either[1]!.split("|").flatMap((one) => spellings(path.replace(either[0], one))) : [path.replace(":id", "00000000-0000-0000-0000-000000000000")];
+    return either ? either[1]!.split("|").flatMap((one) => spellings(path.replace(either[0], one))) : [path.replace(":id", id)];
+  };
+  const id = "00000000-0000-0000-0000-000000000000";
+  // Every path a server pattern takes: each branch of a group, and with and without an optional one.
+  const taken = (source: string): string[] => {
+    const group = /\(([^()]*)\)(\??)/.exec(source);
+    if (!group) return [source.replace(/^\^|\$$/g, "").replace(/\\(.)/g, "$1")];
+    const branches = group[1] === "[0-9a-f-]{36}" ? [id] : group[1]!.split("|");
+    return [...branches, ...(group[2] ? [""] : [])].flatMap((one) => taken(source.replace(group[0], one)));
   };
   const documented = rows("API").flatMap(([, path]) => spellings(path!.split(" ")[0]!));
   for (const path of documented) assert.ok(exact.includes(path) || patterns.some((p) => p.test(path)), `${path} is not handled by the server`);
   for (const path of exact) assert.ok(documented.includes(path), `${path} is missing from ROUTES.md`);
-  for (const p of patterns) assert.ok(documented.some((path) => p.test(path)), `${p} is missing from ROUTES.md`);
+  for (const path of patterns.flatMap((p) => taken(p.source))) assert.ok(documented.includes(path), `${path} is missing from ROUTES.md`);
 });
 
 test("every file ROUTES.md points to exists", () => {
