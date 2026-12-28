@@ -5,7 +5,8 @@ One owner's books on one Linux server, behind Caddy. These are the operator's st
 **Before you start**
 
 - Node 24 or newer at `/usr/bin/node`. A release is source that Node runs, so one archive serves ARM64 and x86-64.
-- DNS for `dynamics.zeo.ac` and `originals.dynamics.zeo.ac` pointing at the server. To use other names, change both
+- DNS for `dynamics.zeo.ac` and `originals.dynamics.zeo.ac` pointing straight at the server, not through a CDN or proxy
+  (in Cloudflare, "DNS only"). To use other names, change both
   `deploy/opendynamics.service` and `deploy/site.caddy`.
 - Ports 4173 and 4174 free on loopback.
 - A signed release: `MANIFEST.json`, `MANIFEST.json.sig`, the archive and the release public key. No release key exists
@@ -64,6 +65,6 @@ A backup on the same disk does not survive the disk: copy it elsewhere.
 
 - Originals and books are stored unencrypted in `/var/lib/opendynamics`.
 - Sign-in allows 20 requests a minute from one address (one /64 for IPv6). Someone with very many addresses can still
-  disturb it. Caddy must see the callers' own addresses: keep the DNS records unproxied, or set Caddy's
-  `trusted_proxies`, or every visitor shares one limit.
+  disturb it. The address counted is the one that connects to Caddy, so no CDN or other proxy may stand in front of it:
+  behind one, strangers and the owner share a limit and can lock each other out. `trusted_proxies` does not change this.
 - Settings, Updates only checks for a newer release. Upgrading is the steps above again with the new version.
