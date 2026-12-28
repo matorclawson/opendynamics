@@ -13,8 +13,14 @@ const rows = (heading: string) => map.split(`## ${heading}\n`)[1]!.split("\n## "
   .filter((l) => l.startsWith("| ") && l.includes("`")).map((l) => l.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim().replaceAll("`", "").replaceAll("\\|", "|")));
 
 test("ROUTES.md names exactly the pages and redirects of the route table", () => {
-  assert.deepEqual(rows("Pages").map(([path]) => path), ROUTES.map((r) => r.path));
-  assert.deepEqual(Object.fromEntries(rows("Redirects")), REDIRECTS);
+  const pages = rows("Pages");
+  assert.deepEqual(pages.map(([path]) => path), ROUTES.map((r) => r.path));
+  const from = pages.flatMap(([to, sources]) => sources!.split(", ").filter(Boolean).map((source) => [source, to!] as const));
+  assert.deepEqual(Object.fromEntries(from.filter(([source]) => !source.includes("?"))), REDIRECTS);
+  for (const [source, to] of from) {
+    const url = new URL(source, "http://localhost");
+    assert.equal(redirect(url.pathname, url.search), to, source);
+  }
 });
 
 test("ROUTES.md names exactly the paths the server handles", () => {

@@ -5,31 +5,20 @@ the page table in `apps/web/public/shell/routes.js` or the paths `apps/api/src/s
 
 ## Pages
 
-Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`.
+Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redirects are decided in
+`apps/web/public/shell/routes.js`.
 
-| Address | View |
-| --- | --- |
-| `/activity` | `apps/web/public/pages/activity/page.js` |
-| `/inbox` | `apps/web/public/pages/inbox/page.js` |
-| `/inbox/:documentId` | `apps/web/public/pages/inbox/page.js` |
-| `/bank` | `apps/web/public/pages/bank/page.js` |
-| `/bank/import` | `apps/web/public/pages/bank/page.js` |
-| `/reports/expenses` | `apps/web/public/pages/reports/page.js` |
-| `/reports/trial-balance` | `apps/web/public/pages/reports/page.js` |
-| `/settings/about` | `apps/web/public/pages/settings/page.js` |
-| `/settings/updates` | `apps/web/public/pages/settings/page.js` |
-
-## Redirects
-
-Decided in `apps/web/public/shell/routes.js`.
-
-| Address | Leads to |
-| --- | --- |
-| `/` | `/activity` |
-| `/settings` | `/settings/about` |
-| `/reports` | `/reports/expenses` |
-
-An old `/settings?tab=about` or `/settings?tab=updates` leads to the page of that name.
+| Canonical Path | Redirects From | Frontend View File | Backend Handler / API File |
+| --- | --- | --- | --- |
+| `/activity` | `/` | `apps/web/public/pages/activity/page.js` | `apps/api/src/activity.ts` |
+| `/inbox` |  | `apps/web/public/pages/inbox/page.js` | `apps/api/src/books.ts` |
+| `/inbox/:documentId` |  | `apps/web/public/pages/inbox/page.js` | `apps/api/src/books.ts` |
+| `/bank` |  | `apps/web/public/pages/bank/page.js` | `apps/api/src/books.ts` |
+| `/bank/import` |  | `apps/web/public/pages/bank/page.js` | `apps/api/src/books.ts` |
+| `/reports/expenses` | `/reports` | `apps/web/public/pages/reports/page.js` | `apps/api/src/books.ts` |
+| `/reports/trial-balance` |  | `apps/web/public/pages/reports/page.js` | `apps/api/src/books.ts` |
+| `/settings/about` | `/settings`, `/settings?tab=about` | `apps/web/public/pages/settings/page.js` | `apps/api/src/server.ts`, `apps/api/src/passkey.ts` |
+| `/settings/updates` | `/settings?tab=updates` | `apps/web/public/pages/settings/page.js` | `apps/api/src/updates.ts` |
 
 ## API
 
