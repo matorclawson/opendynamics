@@ -73,9 +73,16 @@ root. The backups, the releases and the history are root's: the app cannot chang
 restore one by hand, copy it where the service's user can read it, then use `backup-cli.ts restore` as that user.
 
 **Installed before the upgrade button?** An upgrade changes only the release, never `/etc/systemd/system`. Once, after
-upgrading to a release that has `deploy/opendynamics-upgrade.path`, install the three units and restart:
+upgrading to a release that has `deploy/opendynamics-upgrade.path`, install the three units and restart.
+
+The new `opendynamics.service` takes your addresses from `/etc/opendynamics/env` and does not start without it. Write it
+first, with the name your books are already served at (the old unit has it, and so does your passkey):
 
 ```sh
+grep OPENDYNAMICS_ /etc/systemd/system/opendynamics.service   # your current addresses
+OD_HOST=books.example.com   # that name
+sudo install -d -m 755 /etc/opendynamics
+test -f /etc/opendynamics/env || printf 'OPENDYNAMICS_URL=https://%s\nOPENDYNAMICS_PREVIEW_URL=https://originals.%s\n' "$OD_HOST" "$OD_HOST" | sudo tee /etc/opendynamics/env
 for unit in opendynamics.service opendynamics-upgrade.path opendynamics-upgrade.service; do
   sudo install -m 644 "/opt/opendynamics/current/deploy/$unit" /etc/systemd/system/
 done
@@ -84,7 +91,7 @@ sudo systemctl enable --now opendynamics-upgrade.path
 sudo systemctl restart opendynamics
 ```
 
-This replaces `opendynamics.service`: carry over any names you changed in it.
+This replaces `opendynamics.service`: carry over anything else you changed in it.
 
 **Back up** (as the service's user, naming the books it serves; each backup needs a new directory)
 
