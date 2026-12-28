@@ -9,7 +9,6 @@ import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { UserError } from "./books.ts";
 
-const RP_ID = "localhost";
 const CHALLENGE_MS = 5 * 60_000;
 const SESSION_MS = 12 * 60 * 60_000;
 const CODE_TRIES = 10;
@@ -52,7 +51,11 @@ export class Passkeys {
   private readonly viewSecret = randomBytes(32);
   private readonly now: () => number;
 
-  constructor(dataDir: string, now: () => number = Date.now) {
+  private readonly rpId: string;
+
+  /** `rpId` is the name in the address these books are used at: a passkey made for one name signs in at no other. */
+  constructor(dataDir: string, now: () => number = Date.now, rpId = "localhost") {
+    this.rpId = rpId;
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     this.file = join(dataDir, "passkeys.json");
     this.now = now;
@@ -99,11 +102,11 @@ export class Passkeys {
 
   enrollOptions(code: string) {
     this.checkCode(code);
-    return { challenge: this.challenge("first"), rpId: RP_ID, userId: this.read().userId };
+    return { challenge: this.challenge("first"), rpId: this.rpId, userId: this.read().userId };
   }
 
   signInOptions() {
-    return { challenge: this.challenge("sign-in"), rpId: RP_ID, credentials: this.read().credentials.map((c) => c.id) };
+    return { challenge: this.challenge("sign-in"), rpId: this.rpId, credentials: this.read().credentials.map((c) => c.id) };
   }
 
   /** What both ceremonies must show: our challenge, used once, on our origin, by a user the authenticator verified. */
@@ -117,7 +120,7 @@ export class Passkeys {
     if (!issued || issued.purpose !== purpose || issued.until < this.now()) refuse("that request has expired: try again");
     if (client.type !== type || client.origin !== origin || client.crossOrigin === true) refuse("the passkey response is for another site");
     const data = bytes(response.authenticatorData);
-    if (data.length < 37 || !data.subarray(0, 32).equals(sha256(RP_ID))) refuse("the passkey response is for another site");
+    if (data.length < 37 || !data.subarray(0, 32).equals(sha256(this.rpId))) refuse("the passkey response is for another site");
     const flags = data[32]!;
     if (!(flags & PRESENT) || !(flags & VERIFIED)) refuse("the passkey did not verify who you are");
     return { clientData, data, flags, counter: data.readUInt32BE(33) };
@@ -167,7 +170,7 @@ export class Passkeys {
   addOptions(origin: string, proof: Assertion) {
     this.assert(origin, proof);
     const store = this.read();
-    return { challenge: this.challenge("another"), rpId: RP_ID, userId: store.userId, credentials: store.credentials.map((c) => c.id) };
+    return { challenge: this.challenge("another"), rpId: this.rpId, userId: store.userId, credentials: store.credentials.map((c) => c.id) };
   }
 
   add(origin: string, response: Response & { publicKey: string }, name: string): void {

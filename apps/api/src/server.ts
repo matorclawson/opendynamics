@@ -70,8 +70,15 @@ const releasedAt = (() => {
 const userName = () => { try { return userInfo().username; } catch { return "owner"; } };
 
 const loopback = (port: number) => `http://127.0.0.1:${port} http://localhost:${port}`;
-const hostAllowed = (req: IncomingMessage) =>
-  [`127.0.0.1:${req.socket.localPort}`, `localhost:${req.socket.localPort}`].includes(req.headers.host ?? "");
+/** The two `https` origins a proxy serves these books at; without them they are used on this computer only. */
+export type Site = { app: string; preview: string };
+
+// Behind a proxy only the public name is answered, and the machine's own name still asks whether the app is up.
+const hostAllowed = (req: IncomingMessage, path: string, origin?: string) => {
+  const host = req.headers.host ?? "";
+  if (origin && host === new URL(origin).host) return true;
+  return (!origin || path === "/health") && [`127.0.0.1:${req.socket.localPort}`, `localhost:${req.socket.localPort}`].includes(host);
+};
 
 function send(res: ServerResponse, status: number, type: string, data: string | Buffer, csp = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"): void {
   res.writeHead(status, {
@@ -92,13 +99,13 @@ function send(res: ServerResponse, status: number, type: string, data: string | 
 // Both listeners answer it, with the same words.
 const health = () => ({ status: "ok", version: `v${version}`, commit: build, released_at: releasedAt });
 
-export function createPreview(books: Books, appPort: () => number, passkeys?: Passkeys): Server {
+export function createPreview(books: Books, appPort: () => number, passkeys?: Passkeys, site?: Site): Server {
   return createServer((req, res) => {
-    const csp = `default-src 'self'; frame-ancestors ${loopback(appPort())}; base-uri 'none'; form-action 'none'`;
+    const csp = `default-src 'self'; frame-ancestors ${site?.app ?? loopback(appPort())}; base-uri 'none'; form-action 'none'`;
     const fail = (status: number, error: string) => send(res, status, "application/json", JSON.stringify({ error }), csp);
     try {
-      if (!hostAllowed(req)) return fail(403, "unexpected host");
       const url = new URL(req.url ?? "/", "http://localhost"), path = url.pathname;
+      if (!hostAllowed(req, path, site?.preview)) return fail(403, "unexpected host");
       if (req.method === "GET" && path === "/health") return send(res, 200, "application/json", JSON.stringify(health()), csp);
       const m = /^\/documents\/([0-9a-f-]{36})$/.exec(path);
       if (req.method !== "GET" || !m) return fail(404, "not found");
@@ -118,14 +125,15 @@ export function createPreview(books: Books, appPort: () => number, passkeys?: Pa
  * that reads or changes the books needs a signed-in session.
  */
 export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm, runner?: ExtractionRunner, passkeys?: Passkeys,
-  updates = () => checkForUpdate(releaseKey(process.env["OPENDYNAMICS_RELEASE_KEY"] ?? root + "release-public.pem"), version)): Server {
+  updates = () => checkForUpdate(releaseKey(process.env["OPENDYNAMICS_RELEASE_KEY"] ?? root + "release-public.pem"), version),
+  site?: Site): Server {
   return createServer(async (req, res) => {
     const reply = (status: number, v: unknown) => send(res, status, "application/json", JSON.stringify(v));
     try {
       // Refuse DNS-rebinding and cross-site requests.
-      if (!hostAllowed(req)) throw new UserError("unexpected host", 403);
       const url = new URL(req.url ?? "/", "http://localhost");
       const path = url.pathname;
+      if (!hostAllowed(req, path, site?.app)) throw new UserError("unexpected host", 403);
       const appPort = req.socket.localPort!;
       const signedIn = !passkeys || passkeys.signedIn(req);
       const range = () => [url.searchParams.get("from") ?? "", url.searchParams.get("to") ?? ""] as const;
@@ -140,13 +148,13 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         const known = matchRoute(path) !== null;
         const page = !file && (known || (!path.startsWith("/api/") && !/\.[^/]*$/.test(path) && (req.headers.accept ?? "").includes("text/html")));
         // A passkey belongs to a name, not an address: the pages are only ever used at localhost.
-        if (page && passkeys && req.headers.host === `127.0.0.1:${appPort}`) {
+        if (page && passkeys && !site && req.headers.host === `127.0.0.1:${appPort}`) {
           res.writeHead(302, { location: `http://localhost:${appPort}${url.pathname}${url.search}` });
           return void res.end();
         }
         if (file || page) {
           const name = file ?? "index.html";
-          const from = loopback(previewPort());
+          const from = site?.preview ?? loopback(previewPort());
           return send(res, file || known ? 200 : 404, TYPES[name.slice(name.lastIndexOf(".") + 1)]!, readFileSync(WEB + name),
             `default-src 'self'; img-src 'self' ${from}; frame-src ${from}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
         }
@@ -154,7 +162,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (path === "/api/auth") return reply(200, { enrolled: !passkeys || passkeys.enrolled, signedIn });
         if (!signedIn) throw new UserError("sign in first", 401);
         if (passkeys && path === "/api/auth/passkeys") return reply(200, passkeys.list(req));
-        if (path === "/api/config") return reply(200, { previewPort: previewPort(), version, build, releasedAt, user: userName() });
+        if (path === "/api/config") return reply(200, { previewPort: previewPort(), previewOrigin: site?.preview ?? null, version, build, releasedAt, user: userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
         if (path === "/api/accounts") return reply(200, books.accounts());
@@ -180,10 +188,10 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         }
       } else if (req.method === "POST") {
         const origin = req.headers.origin;
-        if (req.headers["x-opendynamics"] !== "1" || (origin !== undefined && origin !== `http://${req.headers.host}`))
+        if (req.headers["x-opendynamics"] !== "1" || (origin !== undefined && origin !== (site?.app ?? `http://${req.headers.host}`)))
           throw new UserError("cross-site request refused", 403);
         if (passkeys && path.startsWith("/api/auth/")) {
-          const at = `http://localhost:${appPort}`;
+          const at = site?.app ?? `http://localhost:${appPort}`;
           const strings = async (keys: readonly string[]) => {
             const o = await json(req, keys);
             if (!keys.every((k) => typeof o[k] === "string")) throw new UserError(`${keys.join(", ")} must be strings`);
@@ -204,7 +212,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         }
         if (!signedIn) throw new UserError("sign in first", 401);
         if (passkeys && path.startsWith("/api/auth/")) {
-          const at = `http://localhost:${appPort}`;
+          const at = site?.app ?? `http://localhost:${appPort}`;
           const strings = async (keys: readonly string[]) => {
             const o = await json(req, keys);
             if (!keys.every((k) => typeof o[k] === "string")) throw new UserError(`${keys.join(", ")} must be strings`);
