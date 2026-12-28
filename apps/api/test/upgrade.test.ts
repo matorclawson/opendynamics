@@ -141,6 +141,7 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
 
   writeFileSync(join(root, "upgrade.lock"), "1\n");
   await assert.rejects(run(service(() => true)), /already running/);
+  assert.equal(history().at(-1), "not installed");
 });
 
 test("root works among the books as their owner, and is root again afterwards", () => {

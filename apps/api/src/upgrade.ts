@@ -113,7 +113,10 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
   const current = join(root, "current"), lock = join(root, "upgrade.lock");
   try { writeFileSync(lock, `${process.pid}\n`, { flag: "wx" }); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-    throw new Error(`an upgrade is already running; if none is, remove ${lock}`);
+    // A run cut off by a restart leaves the lock behind, and from Settings this line is all the owner sees.
+    const why = `an upgrade is already running; if none is, remove ${lock}`;
+    note(root, { at: new Date(now()).toISOString(), event: "not installed", why });
+    throw new Error(why);
   }
   try {
     const before = readlinkSync(current), from = releaseAt(current);

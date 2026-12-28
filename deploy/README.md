@@ -69,6 +69,20 @@ The app can write anything in its data folder, so whatever the upgrade does ther
 root. The backups, the releases and the history are root's: the app cannot change what its books are restored from. To
 restore one by hand, copy it where the service's user can read it, then use `backup-cli.ts restore` as that user.
 
+**Installed before the upgrade button?** An upgrade changes only the release, never `/etc/systemd/system`. Once, after
+upgrading to a release that has `deploy/opendynamics-upgrade.path`, install the three units and restart:
+
+```sh
+for unit in opendynamics.service opendynamics-upgrade.path opendynamics-upgrade.service; do
+  sudo install -m 644 "/opt/opendynamics/current/deploy/$unit" /etc/systemd/system/
+done
+sudo systemctl daemon-reload
+sudo systemctl enable --now opendynamics-upgrade.path
+sudo systemctl restart opendynamics
+```
+
+This replaces `opendynamics.service`: carry over any names you changed in it.
+
 **Back up** (as the service's user, naming the books it serves; each backup needs a new directory)
 
 ```sh

@@ -6,6 +6,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# systemd's default for oneshot, stated: a run cut off after stopping the app would not put it back.
+TimeoutStartSec=infinity
 ExecStart=/usr/bin/node /opt/opendynamics/current/apps/api/src/upgrade-cli.ts
 PrivateTmp=true
 ProtectHome=true
