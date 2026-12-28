@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { archiveName } from "../src/release.ts";
@@ -34,11 +34,18 @@ test("the newest release is unpacked beside the others only when every check pas
   await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "an empty directory is not replaced");
   assert.deepEqual(readdirSync(empty), []);
   rmSync(empty, { recursive: true });
+  symlinkSync("nowhere", empty);
+  await assert.rejects(stageUpdate(publicKey, "0.0.1", releases, get), /holds something else/, "a link to nothing is not replaced");
+  rmSync(empty);
+  assert.deepEqual(readdirSync(releases), []); // a refusal leaves nothing behind
   const [staged, beside] = await Promise.all([stageUpdate(publicKey, "0.0.1", releases, get), stageUpdate(publicKey, "0.0.1", releases, get)]);
   assert.deepEqual(beside, staged);
   assert.equal(staged.commit, built.commit);
   assert.ok(existsSync(join(staged.directory, "apps/api/src/main.ts")));
-  assert.deepEqual(readdirSync(releases), [built.version]); // no work left behind
+  const left = readdirSync(releases).sort(); // one tree and the link to it, also after two runs at once
+  assert.equal(left.length, 2);
+  assert.ok(left[0]!.startsWith(".tree-"));
+  assert.equal(left[1], built.version);
 
   assert.deepEqual(await stageUpdate(publicKey, "0.0.1", releases, get), staged);
   const module = join(staged.directory, "apps/api/src/server.ts"), intact = readFileSync(module);

@@ -4,8 +4,8 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash, type KeyObject } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { join, relative } from "node:path";
 import { parseRelease, releaseFile, type Release } from "./release.ts";
 import { assetOf, compare, download, newestRelease } from "./updates.ts";
 
@@ -21,7 +21,10 @@ function contents(root: string): string {
   }).join("\n");
 }
 
-/** `releases/<version>` holds a whole release or does not exist: it appears by one rename, after every check. */
+/**
+ * `releases/<version>` leads to a whole release or does not exist. It is a link, made after every check: making one
+ * fails when anything is already there, so nothing is ever replaced.
+ */
 export async function stageUpdate(key: KeyObject, running: string, releases: string, get: typeof fetch = fetch): Promise<Release & { directory: string }> {
   const newest = await newestRelease(key, get);
   if (newest.state === "none") throw new Error("there is no release");
@@ -41,27 +44,23 @@ export async function stageUpdate(key: KeyObject, running: string, releases: str
   // The signed manifest names these bytes; only then are they unpacked.
   if (createHash("sha256").update(bytes).digest("hex") !== source.sha256) throw new Error(`${source.file} is not what the manifest describes`);
   mkdirSync(releases, { recursive: true });
-  const work = mkdtempSync(join(releases, ".staging-"));
+  const work = mkdtempSync(join(releases, ".tree-"));
+  let linked = false;
   try {
     const tar = spawnSync("tar", ["-xzf", "-", "-C", work], { input: bytes });
     if (tar.status !== 0) throw new Error(`${source.file} could not be unpacked: ${tar.error?.message ?? tar.stderr.toString().trim()}`);
     const unpacked = join(work, `opendynamics-${version}`);
     if (!holds(unpacked)) throw new Error(`${source.file} does not hold the release the manifest describes`);
-    // Rename alone would replace an empty directory, so whatever is already there is left and compared instead. Node
-    // has no no-replace rename: another staging run can only appear here whole, and makes the rename fail.
-    let installed = false;
-    if (!lstatSync(directory, { throwIfNoEntry: false })) {
-      try {
-        renameSync(unpacked, directory);
-        installed = true;
-      } catch (e) {
-        if (!["ENOTEMPTY", "EEXIST", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
-      }
+    try {
+      symlinkSync(relative(releases, unpacked), directory);
+      linked = true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      // Already there, from an earlier run or one running beside this: it counts only if nothing differs.
+      if (!statSync(directory, { throwIfNoEntry: false })?.isDirectory() || contents(realpathSync(directory)) !== contents(unpacked)) throw new Error(`${directory} holds something else`);
     }
-    // Already there, from an earlier run or one running beside this: it counts only if nothing differs.
-    if (!installed && (!lstatSync(directory).isDirectory() || contents(directory) !== contents(unpacked))) throw new Error(`${directory} holds something else`);
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    if (!linked) rmSync(work, { recursive: true, force: true });
   }
   return staged;
 }
