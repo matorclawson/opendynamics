@@ -16,6 +16,7 @@ One owner's books on one Linux server, behind Caddy. These are the operator's st
 Go on only if both checks print `Signature Verified Successfully`.
 
 ```sh
+umask 022
 for f in MANIFEST.json opendynamics-VERSION.tar.gz; do
   base64 -d "$f.sig" > "$f.sig.bin"
   openssl pkeyutl -verify -pubin -inkey release-public.pem -rawin -in "$f" -sigfile "$f.sig.bin"
@@ -26,24 +27,43 @@ sudo install -m 644 release-public.pem /opt/opendynamics/releases/opendynamics-V
 sudo ln -sfn releases/opendynamics-VERSION /opt/opendynamics/current
 ```
 
-**Start**
+**Start** (the same steps after unpacking a newer release; `restart` is what picks it up)
 
 ```sh
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin opendynamics
+id opendynamics >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin opendynamics
 sudo install -m 644 /opt/opendynamics/current/deploy/opendynamics.service /etc/systemd/system/
-sudo install -D -m 644 /opt/opendynamics/current/deploy/site.caddy /etc/opendynamics/site.caddy
-sudo systemctl daemon-reload && sudo systemctl enable --now opendynamics
-sudo systemctl reload caddy
-curl -H 'host: localhost:4173' http://127.0.0.1:4173/health
+sudo systemctl daemon-reload
+sudo systemctl enable opendynamics
+sudo systemctl restart opendynamics
+curl --retry 10 --retry-connrefused -H 'host: localhost:4173' http://127.0.0.1:4173/health
 sudo journalctl -u opendynamics | grep 'setup code'
+```
+
+Only when `/health` answers, put the app behind Caddy:
+
+```sh
+sudo install -D -m 644 /opt/opendynamics/current/deploy/site.caddy /etc/opendynamics/site.caddy
+grep -qxF 'import /etc/opendynamics/site.caddy' /etc/caddy/Caddyfile || echo 'import /etc/opendynamics/site.caddy' | sudo tee -a /etc/caddy/Caddyfile
+sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
 ```
 
 Open `https://dynamics.zeo.ac` at once, enter the setup code and create the passkey. A passkey made here signs in at this
 name only.
 
+**Back up** (as the service's user, naming the books it serves; each backup needs a new directory)
+
+```sh
+sudo install -d -m 700 -o opendynamics -g opendynamics /var/backups/opendynamics
+sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/opendynamics /usr/bin/node \
+  /opt/opendynamics/current/apps/api/src/backup-cli.ts backup "/var/backups/opendynamics/$(date +%Y%m%dT%H%M%S)"
+```
+
+A backup on the same disk does not survive the disk: copy it elsewhere.
+
 **Know before exposing it**
 
-- Originals and books are stored unencrypted in `/var/lib/opendynamics`. Back that directory up with `npm run books`.
-- Sign-in has no rate limit. A stranger cannot sign in, but can disturb it: ten wrong setup codes lock enrollment until
-  a restart, and a flood of sign-in requests can push the owner's own request out.
+- Originals and books are stored unencrypted in `/var/lib/opendynamics`.
+- Sign-in allows 20 requests a minute from one address (one /64 for IPv6). Someone with very many addresses can still
+  disturb it. Caddy must see the callers' own addresses: keep the DNS records unproxied, or set Caddy's
+  `trusted_proxies`, or every visitor shares one limit.
 - Settings, Updates only checks for a newer release. Upgrading is the steps above again with the new version.

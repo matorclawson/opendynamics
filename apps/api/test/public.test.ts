@@ -44,6 +44,15 @@ test("behind a proxy the books answer to their public names, and only those", as
   assert.equal((await options(`http://${host}`)).status, 403);
   assert.equal(JSON.parse((await options(APP)).text).rpId, host); // the passkey is made for the public name
 
+  // Sign-in is limited by the caller the proxy saw, which is the last address it wrote.
+  const tries = (from: string) => ask(port, "/api/auth/sign-in-options", host, { "content-type": "application/json", "x-opendynamics": "1", origin: APP, "x-forwarded-for": from }, "{}").then((r) => r.status);
+  for (let i = 0; i < 20; i++) assert.equal(await tries(`10.0.0.${i}, 203.0.113.7`), 200, `try ${i}`);
+  assert.equal(await tries("203.0.113.7"), 429);
+  assert.equal(await tries("203.0.113.7, 198.51.100.2"), 200, "another caller is not held up");
+  for (let i = 0; i < 20; i++) assert.equal(await tries(`2001:db8:1:2::${i + 1}`), 200);
+  assert.equal(await tries("2001:0db8:0001:0002:ffff:ffff:ffff:ffff"), 429, "one /64 is one caller");
+  assert.equal(await tries("2001:db8:1:3::1"), 200);
+
   const original = await ask(preview, "/documents/00000000-0000-0000-0000-000000000000", "originals.example.com");
   assert.equal(original.status, 401);
   assert.match(String(original.headers["content-security-policy"]), /frame-ancestors https:\/\/books\.example\.com;/);

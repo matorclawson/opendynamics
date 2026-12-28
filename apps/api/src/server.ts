@@ -9,6 +9,7 @@ import { localConfirm, type ApprovalGate } from "./approval.ts";
 import { propose } from "./proposal.ts";
 import { activity } from "./activity.ts";
 import type { Passkeys } from "./passkey.ts";
+import { caller, limiter } from "./rate.ts";
 import { parseRelease, releaseFile } from "./release.ts";
 import { checkForUpdate, releaseKey } from "./updates.ts";
 import type { ExtractionRunner } from "../../../packages/extractor/src/index.ts";
@@ -127,6 +128,9 @@ export function createPreview(books: Books, appPort: () => number, passkeys?: Pa
 export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm, runner?: ExtractionRunner, passkeys?: Passkeys,
   updates = () => checkForUpdate(releaseKey(process.env["OPENDYNAMICS_RELEASE_KEY"] ?? root + "release-public.pem"), version),
   site?: Site): Server {
+  const mayTry = limiter();
+  // What a stranger can ask: limited by caller when served to the internet.
+  const open = ["/api/auth/enroll-options", "/api/auth/enroll", "/api/auth/sign-in-options", "/api/auth/sign-in"];
   return createServer(async (req, res) => {
     const reply = (status: number, v: unknown) => send(res, status, "application/json", JSON.stringify(v));
     try {
@@ -190,6 +194,8 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         const origin = req.headers.origin;
         if (req.headers["x-opendynamics"] !== "1" || (origin !== undefined && origin !== (site?.app ?? `http://${req.headers.host}`)))
           throw new UserError("cross-site request refused", 403);
+        const who = site ? caller(req) : "";
+        if (site && open.includes(path) && !mayTry(who)) throw new UserError("too many sign-in attempts: wait a minute and try again", 429);
         if (passkeys && path.startsWith("/api/auth/")) {
           const at = site?.app ?? `http://localhost:${appPort}`;
           const strings = async (keys: readonly string[]) => {
@@ -199,12 +205,12 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           };
           const signIn = (token: string) => reply(200, { token });
           const response = ["id", "clientDataJSON", "authenticatorData"] as const;
-          if (path === "/api/auth/enroll-options") return reply(200, passkeys.enrollOptions((await strings(["code"]))["code"]!));
+          if (path === "/api/auth/enroll-options") return reply(200, passkeys.enrollOptions((await strings(["code"]))["code"]!, who));
           if (path === "/api/auth/enroll") {
             const o = await strings(["code", "publicKey", "name", ...response]);
-            return signIn(passkeys.enroll(o["code"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }, o["name"]!));
+            return signIn(passkeys.enroll(o["code"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }, o["name"]!, who));
           }
-          if (path === "/api/auth/sign-in-options") { await strings([]); return reply(200, passkeys.signInOptions()); }
+          if (path === "/api/auth/sign-in-options") { await strings([]); return reply(200, passkeys.signInOptions(who)); }
           if (path === "/api/auth/sign-in") {
             const o = await strings(["signature", ...response]);
             return signIn(passkeys.signIn(at, o as { id: string; clientDataJSON: string; authenticatorData: string; signature: string }));
