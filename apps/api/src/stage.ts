@@ -13,7 +13,7 @@ const ARCHIVE_LIMIT = 50_000_000;
 
 /** Permissions as the archive means them, whatever the umask of whoever unpacked it. */
 function settle(root: string): void {
-  for (const path of readdirSync(root, { recursive: true }) as string[]) {
+  for (const path of [".", ...readdirSync(root, { recursive: true }) as string[]]) {
     const at = join(root, path), info = lstatSync(at);
     if (!info.isSymbolicLink()) chmodSync(at, info.isDirectory() || info.mode & 0o100 ? 0o755 : 0o644);
   }
@@ -21,7 +21,7 @@ function settle(root: string): void {
 
 /** Every file, link and folder under `root`, with what it holds. */
 function contents(root: string): string {
-  return (readdirSync(root, { recursive: true }) as string[]).sort().map((path) => {
+  return [".", ...(readdirSync(root, { recursive: true }) as string[]).sort()].map((path) => {
     const at = join(root, path), info = lstatSync(at);
     const held = info.isSymbolicLink() ? readlinkSync(at) : info.isFile() ? createHash("sha256").update(readFileSync(at)).digest("hex") : "";
     return JSON.stringify([path, info.mode, held]);
