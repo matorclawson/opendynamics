@@ -1,23 +1,42 @@
 # Changelog
 
-## 0.1.0-alpha.4
+All notable changes to this project are listed here, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+format. Versions follow [Semantic Versioning](https://semver.org/).
 
-- The books can be served from a server at a public `https` address behind a proxy: set `OPENDYNAMICS_URL` and `OPENDYNAMICS_PREVIEW_URL`, and see `deploy/README.md`. Sign-in is rate limited there. Local use is unchanged.
-- Updates have their own page, `/settings/updates`; `/settings?tab=` addresses lead to the matching page. `ROUTES.md` maps every address to its code.
+## [Unreleased]
+
+## [0.1.0-alpha.4] - 2026-12-28
+
+### Added
+
+- The books can be served from a server at a public `https` address behind a proxy: set `OPENDYNAMICS_URL` and `OPENDYNAMICS_PREVIEW_URL`, and see `deploy/README.md` for the service, proxy, install and backup steps. Local use is unchanged.
+- Sign-in attempts are rate limited when the books are served that way.
+- Updates have their own page, `/settings/updates`; `/settings?tab=` addresses lead to the matching page.
+- `ROUTES.md` maps every address to the code behind it, and a test keeps the two in step.
+- Groundwork for upgrading in place: a verified release can be unpacked beside the installed one. Nothing in the app does this yet.
+
+### Fixed
+
 - The start page shows no old list while it loads or after it fails to, and offers to try again.
 - The update check reads every page of releases, so the newest is not missed.
 - An answer that is not the server's is reported by its status, not as a parsing error.
-- Groundwork for upgrading in place: a verified release can be unpacked beside the installed one. Nothing in the app does this yet.
 
-## 0.1.0-alpha.3
+## [0.1.0-alpha.3] - not released
 
-- **Sign-in is now required.** The first start prints a setup code in the terminal to create a passkey; open `http://localhost:4173`. This applies to `npm run demo` too. `npm start -- reset-passkeys` if the passkey is lost.
-- Settings lists, adds and removes passkeys, and signs out.
+### Added
+
 - `/activity` is the start page: what waits for you, also readable as `zeo.activity/v1`.
+- Settings lists, adds and removes passkeys, and signs out.
 - Settings → Updates checks the latest release's signed manifest and installs nothing. No release key is pinned yet, so it reports that and asks nothing.
 - `scripts/build-release.ts` builds a signed source archive and `MANIFEST.json` for whoever holds the release key.
 
-## 0.1.0-alpha.2
+### Changed
+
+- **Sign-in is now required.** The first start prints a setup code in the terminal to create a passkey; open `http://localhost:4173`. This applies to `npm run demo` too. `npm start -- reset-passkeys` if the passkey is lost.
+
+## [0.1.0-alpha.2] - 2026-12-27
+
+### Changed
 
 - ZEO v1.2 interface: shared shell, rail and switches; Inbox opens on what is left to do.
 - Posting saves what is on screen, then confirms and posts.
@@ -28,9 +47,11 @@
 - Long lists draw a page at a time.
 - `npm run demo` starts on 1,000 synthetic invoices.
 
-## 0.1.0-alpha.1
+## [0.1.0-alpha.1] - 2026-12-26
 
 First versioned pre-release. A local, single-owner app.
+
+### Added
 
 - Upload a supplier invoice (PDF or image), review its fields, post it to a double-entry ledger, reverse it.
 - Import a Revolut Business CSV export, set expense categories, match payments to invoices.
