@@ -1,12 +1,12 @@
 // `node upgrade-cli.ts`, run as root on a server installed as deploy/README.md describes: by hand, or by
 // opendynamics-upgrade.path when the app asks.
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
 import { get } from "node:http";
 import { join } from "node:path";
 import { releaseKey } from "./updates.ts";
 import { asOwner, upgrade } from "./upgrade.ts";
-import { note, requestFile } from "./install.ts";
+import { historyFile, note, requestFile } from "./install.ts";
 
 const root = process.env["OPENDYNAMICS_INSTALL"] ?? "/opt/opendynamics";
 const dataDir = process.env["OPENDYNAMICS_DATA"] ?? "/var/lib/opendynamics";
@@ -32,11 +32,7 @@ const take = () => {
 
 async function run(): Promise<void> {
   const key = releaseKey(join(root, "release-public.pem"));
-  if (!key) {
-    const why = `no release key at ${join(root, "release-public.pem")}: nothing can be verified`;
-    note(root, { at: new Date().toISOString(), event: "not installed", why });
-    throw new Error(why);
-  }
+  if (!key) throw new Error(`no release key at ${join(root, "release-public.pem")}: nothing can be verified`);
   const installed = await upgrade({ root, dataDir, key, locked: take, service: {
     stop: () => systemctl("stop"),
     start: () => systemctl("start"),
@@ -52,8 +48,14 @@ async function run(): Promise<void> {
   console.log(`Upgraded to ${installed.version}.`);
 }
 
+// A run that ends without having written why is written here, whatever stopped it, before the request goes.
+const written = () => statSync(join(root, historyFile), { throwIfNoEntry: false })?.size ?? 0;
 try {
-  try { await run(); } finally { take(); }
+  const before = written();
+  try { await run(); } catch (e) {
+    if (written() === before) note(root, { at: new Date().toISOString(), event: "not installed", why: (e as Error).message });
+    throw e;
+  } finally { take(); }
 } catch (e) {
   console.error((e as Error).message);
   process.exitCode = 1;

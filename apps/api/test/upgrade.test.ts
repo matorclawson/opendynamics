@@ -231,6 +231,22 @@ test("the updater takes the request away before anything else, without following
   assert.match(readFileSync(join(root, "history.jsonl"), "utf8"), /already running/);
   rmSync(join(root, "upgrade.lock"));
 
+  // Whatever stops a run is written once, and the request is taken: a key that is none, then no installed release.
+  const lines = () => readFileSync(join(root, "history.jsonl"), "utf8").trim().split("\n");
+  const stopped = (why: RegExp) => {
+    asOwner(dataDir, () => writeFileSync(request, ""));
+    const count = lines().length;
+    assert.equal(spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir }, timeout: 20_000 }).status, 1);
+    assert.equal(existsSync(request), false);
+    assert.equal(lines().length, count + 1, lines().slice(count).join());
+    assert.match(lines().at(-1)!, why);
+  };
+  writeFileSync(join(root, "release-public.pem"), "not a key");
+  stopped(/not installed/);
+  writeFileSync(join(root, "release-public.pem"), publicKey.export({ type: "spki", format: "pem" }));
+  rmSync(join(root, "current"));
+  stopped(/not installed.*current/);
+
   asOwner(dataDir, () => { mkdirSync(request); writeFileSync(join(request, "theirs"), "kept"); });
   const again = spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir }, timeout: 20_000 });
   assert.equal(again.status, 1);

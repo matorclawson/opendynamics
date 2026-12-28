@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 export const requestFile = "upgrade.request";
 export const lockFile = "upgrade.lock";
-const historyFile = "history.jsonl";
+export const historyFile = "history.jsonl";
 const SHOWN = 50;
 
 export type Run = { at: string; event: string; from?: string; to?: string; why?: string; backup?: string; trouble?: string };
