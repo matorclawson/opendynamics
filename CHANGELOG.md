@@ -7,14 +7,14 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- On an installed server, Settings → Updates can install the newest release, after your passkey, and shows the history of upgrades. It needs the two `opendynamics-upgrade` units in `deploy/`.
+- On an installed server, Settings → Updates can install the newest release, after your passkey, and shows the history of upgrades. It needs the two `ac.zeo.opendynamics-upgrade` units in `deploy/`.
 - On a server, one command upgrades to the newest verified release, keeps a backup and a history, and puts the old version and books back if the new one does not answer. It works among the books as the service's user, so a link the app plants there reaches nothing of root's, and the backups are root's, out of the app's reach.
 - Lost passkeys can be recovered without email at `/login/reset`: confirm the code shown there with `npm start -- auth reset <code>` on the machine holding the books, then create a new passkey. It replaces the old ones.
 - Settings has a Security page, `/settings/security`: passkeys move there and can be renamed, and you can change the name shown for you. Each change asks for your passkey and is recorded with the passkeys, including which passkey allowed it.
 
 ### Changed
 
-- The server install names no domain of its own: your addresses go in `/etc/opendynamics/env`, and `deploy/README.md` shows how.
+- The server install names no domain of its own: it installs under the `ac.zeo` layout as `ac.zeo.opendynamics`, your addresses go in `/etc/ac.zeo/apps/ac.zeo.opendynamics/env`, and `deploy/README.md` shows how.
 
 ## [0.1.0-alpha.4] - 2026-12-28
 

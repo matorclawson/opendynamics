@@ -94,3 +94,17 @@ test("the reset page gives the command for where the books are", () => {
   const guide = readFileSync(new URL("../../../deploy/README.md", import.meta.url), "utf8").split("\n");
   assert.ok(guide.includes(resetCommand("books.example.com", "CODE").command));
 });
+
+test("the units, the updater and the guide agree on where everything is", () => {
+  const top = new URL("../../../", import.meta.url);
+  const read = (path: string) => readFileSync(new URL(path, top), "utf8");
+  const id = "ac.zeo.opendynamics", service = read(`deploy/${id}.service`), updater = read("apps/api/src/upgrade-cli.ts");
+  const set = (name: string) => new RegExp(`^Environment=${name}=(.+)$`, "m").exec(service)![1]!;
+  assert.deepEqual([set("OPENDYNAMICS_INSTALL"), set("OPENDYNAMICS_DATA")], [`/opt/ac.zeo/apps/${id}`, `/var/lib/ac.zeo/${id}`]);
+  // The updater runs with none of these set.
+  for (const name of ["OPENDYNAMICS_INSTALL", "OPENDYNAMICS_DATA", "OPENDYNAMICS_RELEASE_KEY"]) assert.ok(updater.includes(`"${set(name)}"`), name);
+  assert.ok(updater.includes(`[verb, "${id}"]`));
+  assert.ok(service.includes(`\nStateDirectory=ac.zeo/${id}\n`));
+  assert.ok(read(`deploy/${id}-upgrade.path`).includes(`PathExists=${set("OPENDYNAMICS_DATA")}/upgrade.request`));
+  for (const [unit] of read("deploy/README.md").matchAll(/deploy\/ac\.zeo[\w.-]*\.(service|path)/g)) read(unit);
+});
