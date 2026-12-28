@@ -1,16 +1,17 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Books } from "../src/books.ts";
-import { upgrade, type Service } from "../src/upgrade.ts";
+import { asOwner, upgrade, type Service } from "../src/upgrade.ts";
 import { buildRelease } from "../../../scripts/build-release.ts";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 
-test("an upgrade switches only to a release that answers, and otherwise puts code and books back", async (t) => {
+/** An installation on version 0.0.1 with one document in its books, and a newer signed release to be had. */
+function installation(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "od-upgrade-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const out = join(dir, "built"), root = join(dir, "root"), dataDir = join(dir, "data");
@@ -22,9 +23,20 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
   mkdirSync(join(root, "releases", "old"), { recursive: true });
   writeFileSync(join(root, "releases", "old", "RELEASE.json"), JSON.stringify({ version: "0.0.1", commit: "c".repeat(40), released_at: "2026-01-01T00:00:00Z" }));
   symlinkSync("releases/old", join(root, "current"));
-  const add = (text: string) => { const books = new Books(dataDir); books.addDocument(Buffer.from(`%PDF-1.4\n% ${text}\n`)); books.close(); };
-  const count = () => { const books = new Books(dataDir); const n = books.documents().length; books.close(); return n; };
+  mkdirSync(dataDir);
+  if (process.getuid?.() === 0) {
+    // The books belong to the service's user (nobody), who must be able to reach them.
+    for (const path of [dir, root]) chmodSync(path, 0o755);
+    chownSync(dataDir, 65534, 65534);
+  }
+  const add = (text: string) => asOwner(dataDir, () => { const books = new Books(dataDir); books.addDocument(Buffer.from(`%PDF-1.4\n% ${text}\n`)); books.close(); });
+  const count = () => asOwner(dataDir, () => { const books = new Books(dataDir); const n = books.documents().length; books.close(); return n; });
   add("kept");
+  return { built, root, dataDir, get, add, count };
+}
+
+test("an upgrade switches only to a release that answers, and otherwise puts code and books back", async (t) => {
+  const { built, root, dataDir, get, add, count } = installation(t);
 
   const calls: string[] = [];
   const service = (healthy: (version: string) => boolean, onStart = () => {}): Service => ({
@@ -94,4 +106,39 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
 
   writeFileSync(join(root, "upgrade.lock"), "1\n");
   await assert.rejects(run(service(() => true)), /already running/);
+});
+
+test("root works among the books as their owner, and is root again afterwards", () => {
+  const calls: unknown[][] = [];
+  const self = {
+    getuid: () => 0, geteuid: () => 0, getegid: () => 0, getgroups: () => [0, 4],
+    seteuid: (id: number | string) => void calls.push(["uid", id]),
+    setegid: (id: number | string) => void calls.push(["gid", id]),
+    setgroups: (ids: readonly (number | string)[]) => void calls.push(["groups", ids]),
+  };
+  const dir = mkdtempSync(join(tmpdir(), "od-owner-"));
+  try {
+    if (process.getuid?.() === 0) chownSync(dir, 65534, 65534);
+    const { uid, gid } = statSync(dir);
+    assert.throws(() => asOwner(dir, () => { calls.push(["work"]); throw new Error("work failed"); }, self), /work failed/);
+    assert.deepEqual(calls, [["groups", [gid]], ["gid", gid], ["uid", uid], ["work"], ["uid", 0], ["gid", 0], ["groups", [0, 4]]]);
+    calls.length = 0;
+    assert.throws(() => asOwner("/", () => calls.push(["work"]), self), /belongs to root/);
+    assert.deepEqual(calls, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a link planted among the books gets the app nothing of root's", { skip: process.getuid?.() !== 0 && "needs root" }, async (t) => {
+  const { root, dataDir, get } = installation(t);
+  const victim = join(root, "of-root");
+  writeFileSync(victim, "only root's", { mode: 0o600 });
+  const at = Date.parse("2026-01-02T03:04:05.000Z"), stamp = "2026-01-02T03-04-05-000Z";
+  // What the app's user can do: links at every name root is known to touch.
+  const planted = ["-shm", `.failed-${stamp}`, `.restoring-${stamp}`].map((suffix) => join(dataDir, `books.sqlite${suffix}`));
+  asOwner(dataDir, () => { for (const link of planted) { rmSync(link, { force: true }); symlinkSync(victim, link); } });
+  const service: Service = { stop() {}, start() {}, answers: async () => false };
+  await assert.rejects(upgrade({ root, dataDir, key: publicKey, service, get, now: () => at }), /failed/);
+  assert.equal(readFileSync(victim, "utf8"), "only root's");
+  assert.deepEqual([lstatSync(victim).uid, lstatSync(victim).mode & 0o777], [0, 0o600]);
+  assert.equal(statSync(join(root, "history.jsonl")).mode & 0o777, 0o644);
 });

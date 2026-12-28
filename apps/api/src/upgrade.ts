@@ -4,7 +4,7 @@
  *
  * `root` holds releases/, current (a link into it), backups/ and history.jsonl.
  */
-import { appendFileSync, chmodSync, chownSync, closeSync, copyFileSync, existsSync, fsyncSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, chownSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { KeyObject } from "node:crypto";
 import { backup, verify } from "./backup.ts";
@@ -28,13 +28,41 @@ function point(current: string, target: string): void {
   renameSync(next, current);
 }
 
-const DATABASE = ["books.sqlite", "books.sqlite-wal", "books.sqlite-shm", "books.sqlite-journal"];
+type Ids = Pick<NodeJS.Process, "getuid" | "geteuid" | "getegid" | "getgroups" | "seteuid" | "setegid" | "setgroups">;
 
-/** Run as root, a file written among the books would be one the service cannot open. */
-function hand(dataDir: string, names = DATABASE): void {
-  if (process.getuid?.() !== 0) return;
-  const { uid, gid } = statSync(dataDir);
-  for (const name of names) if (existsSync(join(dataDir, name))) chownSync(join(dataDir, name), uid, gid);
+/**
+ * The app can put anything in its data folder, a link to a file of root's included. So root does nothing there as
+ * root: the work runs as the folder's owner, and reaches only what the app already could. `work` is synchronous, so
+ * nothing else runs under that identity.
+ */
+export function asOwner<T>(folder: string, work: () => T, self: Ids = process): T {
+  if (self.getuid!() !== 0) return work();
+  const { uid, gid } = statSync(folder);
+  if (uid === 0) throw new Error(`${folder} belongs to root: it must belong to the user the service runs as`);
+  const before = { uid: self.geteuid!(), gid: self.getegid!(), groups: self.getgroups!() };
+  try {
+    self.setgroups!([gid]);
+    self.setegid!(gid);
+    self.seteuid!(uid);
+    return work();
+  } finally {
+    self.seteuid!(before.uid);
+    self.setegid!(before.gid);
+    self.setgroups!(before.groups);
+  }
+}
+
+/** An empty folder for this run's backup, which the data folder's owner can fill. Only root can add or rename one. */
+function room(backups: string, stamp: string, dataDir: string): string {
+  mkdirSync(backups, { recursive: true });
+  chmodSync(backups, 0o755); // the owner passes through, whatever root's umask
+  const copy = join(backups, stamp);
+  mkdirSync(copy, { mode: 0o700 });
+  if (process.getuid?.() === 0) {
+    const { uid, gid } = statSync(dataDir);
+    chownSync(copy, uid, gid);
+  }
+  return copy;
 }
 
 /**
@@ -52,7 +80,6 @@ function putBack(dataDir: string, copy: string, stamp: string, publish: typeof r
     if (!readFileSync(next).equals(readFileSync(join(copy, "books.sqlite")))) throw new Error("the restored copy differs from the backup");
     const fd = openSync(next, "r");
     try { fsyncSync(fd); } finally { closeSync(fd); }
-    hand(dataDir, [`books.sqlite.restoring-${stamp}`]);
     // Sidecars of the database being replaced must not be read into the restored one.
     for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(books + suffix, { force: true });
     publish(next, books);
@@ -73,16 +100,19 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
     // Downloaded and verified while the old version still serves.
     const to = await stageUpdate(key, from.version, join(root, "releases"), get);
     const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
-    const record = (event: string, detail: Record<string, string> = {}) =>
-      appendFileSync(join(root, "history.jsonl"), `${JSON.stringify({ at: new Date(now()).toISOString(), event, from: from.version, to: to.version, ...detail })}\n`);
+    const history = join(root, "history.jsonl");
+    const record = (event: string, detail: Record<string, string> = {}) => {
+      appendFileSync(history, `${JSON.stringify({ at: new Date(now()).toISOString(), event, from: from.version, to: to.version, ...detail })}\n`);
+      chmodSync(history, 0o644);
+    };
     const copy = join(root, "backups", stamp);
     let switched = false;
     // Written before anything stops: a run that is cut off leaves this behind.
     record("started", { backup: copy });
     try {
       service.stop();
-      backup(dataDir, copy);
-      hand(dataDir);
+      room(join(root, "backups"), stamp, dataDir);
+      asOwner(dataDir, () => backup(dataDir, copy));
       point(current, relative(root, to.directory));
       switched = true;
       service.start();
@@ -100,9 +130,8 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
       if (switched && stopped) {
         usable = attempt("point back", () => point(current, before))
           // It may have changed the database before failing.
-          && attempt("restore the books", () => putBack(dataDir, copy, stamp, publish));
+          && attempt("restore the books", () => asOwner(dataDir, () => putBack(dataDir, copy, stamp, publish)));
       }
-      attempt("hand the books back", () => hand(dataDir));
       // Books that could not be put back are not served: the service stays stopped for the operator.
       if (usable) attempt("start", () => service.start());
       const back = usable && await service.answers(from).catch(() => false);

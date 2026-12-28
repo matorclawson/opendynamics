@@ -62,6 +62,9 @@ the service, backs up the books to `/opt/opendynamics/backups`, switches `curren
 not answer `/health`, the old version and the books as they were are put back, and what the new one left is kept as
 `books.sqlite.failed-*`. Each run that switches is a line in `/opt/opendynamics/history.jsonl`.
 
+The app can write anything in its data folder, so whatever the upgrade does there it does as the service's user, never as
+root. Each backup therefore belongs to that user; the releases and the history stay root's.
+
 **Back up** (as the service's user, naming the books it serves; each backup needs a new directory)
 
 ```sh
