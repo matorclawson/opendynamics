@@ -51,7 +51,9 @@ export async function stageUpdate(key: KeyObject, running: string, releases: str
   // The signed manifest names these bytes; only then are they unpacked.
   if (createHash("sha256").update(bytes).digest("hex") !== source.sha256) throw new Error(`${source.file} is not what the manifest describes`);
   mkdirSync(releases, { recursive: true });
+  chmodSync(releases, 0o755); // the service reads what another user unpacked, whatever that user's umask
   const work = mkdtempSync(join(releases, ".tree-"));
+  chmodSync(work, 0o755);
   let linked = false;
   try {
     const tar = spawnSync("tar", ["-xzf", "-", "-C", work], { input: bytes });

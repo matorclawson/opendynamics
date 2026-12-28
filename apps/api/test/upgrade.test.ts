@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Books } from "../src/books.ts";
+import { upgrade, type Service } from "../src/upgrade.ts";
+import { buildRelease } from "../../../scripts/build-release.ts";
+
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+
+test("an upgrade switches only to a release that answers, and otherwise puts code and books back", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "od-upgrade-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const out = join(dir, "built"), root = join(dir, "root"), dataDir = join(dir, "data");
+  const built = buildRelease(out, privateKey), tag = `v${built.version}`;
+  const assets = built.files.map((file) => ({ name: file, browser_download_url: `https://github.com/rodriveracom/opendynamics/releases/download/${tag}/${file}` }));
+  const get = (async (u: string) => new Response(u.startsWith("https://api.github.com/")
+    ? JSON.stringify([{ tag_name: tag, draft: false, assets }])
+    : new Uint8Array(readFileSync(join(out, u.split("/").at(-1)!))))) as unknown as typeof fetch;
+  mkdirSync(join(root, "releases", "old"), { recursive: true });
+  writeFileSync(join(root, "releases", "old", "RELEASE.json"), JSON.stringify({ version: "0.0.1", commit: "c".repeat(40), released_at: "2026-01-01T00:00:00Z" }));
+  symlinkSync("releases/old", join(root, "current"));
+  const add = (text: string) => { const books = new Books(dataDir); books.addDocument(Buffer.from(`%PDF-1.4\n% ${text}\n`)); books.close(); };
+  const count = () => { const books = new Books(dataDir); const n = books.documents().length; books.close(); return n; };
+  add("kept");
+
+  const calls: string[] = [];
+  const service = (healthy: (version: string) => boolean, onStart = () => {}): Service => ({
+    stop: () => calls.push("stop"),
+    start: () => { calls.push(`start ${readlinkSync(join(root, "current"))}`); onStart(); },
+    answers: async (r) => healthy(r.version),
+  });
+  const run = (s: Service) => upgrade({ root, dataDir, key: publicKey, service: s, get });
+  const history = () => readFileSync(join(root, "history.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).event);
+
+  // The new release writes to the books and then does not answer.
+  let first = true;
+  await assert.rejects(run(service((v) => v === "0.0.1", () => { if (first) { first = false; add("written by the failed release"); } })), /did not answer.*0\.0\.1 is running again/);
+  assert.equal(readlinkSync(join(root, "current")), "releases/old");
+  assert.equal(count(), 1, "the books are as they were");
+  assert.ok(readdirSync(dataDir).some((f) => f.startsWith("books.sqlite.failed-")), "what it left is kept");
+  assert.deepEqual(calls, ["stop", `start releases/${built.version}`, "stop", "start releases/old"]);
+  assert.deepEqual(history(), ["failed, rolled back"]);
+  assert.equal(statSync(join(root, "releases")).mode & 0o777, 0o755);
+  assert.equal(statSync(join(root, "releases", built.version)).mode & 0o777, 0o755);
+
+  await assert.rejects(run(service(() => false)), /DOES NOT ANSWER/);
+  assert.equal(history().at(-1), "failed, and the old version does not answer");
+
+  const installed = await run(service(() => true, () => add("written by the new release")));
+  assert.equal(installed.version, built.version);
+  assert.equal(readlinkSync(join(root, "current")), `releases/${built.version}`);
+  assert.equal(count(), 2);
+  assert.equal(history().at(-1), "installed");
+  assert.equal(existsSync(join(root, "upgrade.lock")), false);
+
+  writeFileSync(join(root, "upgrade.lock"), "1\n");
+  await assert.rejects(run(service(() => true)), /already running/);
+});
