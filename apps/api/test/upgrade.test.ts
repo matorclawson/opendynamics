@@ -59,7 +59,7 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
   assert.equal(count(), 1, "the books are as they were");
   assert.ok(readdirSync(dataDir).some((f) => f.startsWith("books.sqlite.failed-")), "what it left is kept");
   assert.deepEqual(calls, ["stop", `start releases/${built.version}`, "stop", "start releases/old"]);
-  assert.deepEqual(history(), ["started", "failed, rolled back"]);
+  assert.deepEqual(history(), ["checking for a newer release", "started", "failed, rolled back"]);
   assert.ok(!readdirSync(dataDir).some((f) => f.includes(".restoring-") || f.startsWith(".upgrade-")));
   const [saved] = readdirSync(join(root, "backups"));
   const backupAt = join(root, "backups", saved!);
@@ -119,6 +119,20 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
   assert.equal(readlinkSync(join(root, "current")), `releases/${built.version}`);
   assert.equal(count(), before + 1);
   assert.equal(history().at(-1), "installed");
+  assert.equal(existsSync(join(root, "upgrade.lock")), false);
+
+  // The history stops taking lines once the run is under way: what began stays on record, and nothing is switched.
+  rmSync(join(root, "current"));
+  symlinkSync("releases/old", join(root, "current"));
+  calls.length = 0;
+  const file = join(root, "history.jsonl");
+  await assert.rejects(upgrade({ root, dataDir, key: publicKey, service: service(() => true),
+    locked: () => { renameSync(file, `${file}.kept`); mkdirSync(file); }, get }), /EISDIR/);
+  rmSync(file, { recursive: true });
+  renameSync(`${file}.kept`, file);
+  assert.equal(history().at(-1), "checking for a newer release");
+  assert.equal(readlinkSync(join(root, "current")), "releases/old");
+  assert.deepEqual(calls, []);
   assert.equal(existsSync(join(root, "upgrade.lock")), false);
 
   // What is already at a name this run would use is neither overwritten nor removed.
@@ -234,19 +248,19 @@ test("the updater takes the request once the run is on record, without following
 
   // Whatever stops a run is written once, and the request is taken: a key that is none, then no installed release.
   const lines = () => readFileSync(join(root, "history.jsonl"), "utf8").trim().split("\n");
-  const stopped = (why: RegExp) => {
+  const stopped = (why: RegExp, added = 1) => {
     asOwner(dataDir, () => writeFileSync(request, ""));
     const count = lines().length;
     assert.equal(spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir }, timeout: 20_000 }).status, 1);
     assert.equal(existsSync(request), false);
-    assert.equal(lines().length, count + 1, lines().slice(count).join());
+    assert.equal(lines().length, count + added, lines().slice(count).join());
     assert.match(lines().at(-1)!, why);
   };
   writeFileSync(join(root, "release-public.pem"), "not a key");
   stopped(/not installed/);
   writeFileSync(join(root, "release-public.pem"), publicKey.export({ type: "spki", format: "pem" }));
   rmSync(join(root, "current"));
-  stopped(/not installed.*current/);
+  stopped(/not installed.*current/, 2); // the run had begun
 
   // Another run writing to the history meanwhile does not stand in for this one's line. The key is a pipe, so the run
   // waits at it while the other line is written.

@@ -119,12 +119,18 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
     throw new Error(why);
   }
   try {
-    // From here the lock says a run is under way, so whatever asked for it can be put away.
-    locked?.();
-    const before = readlinkSync(current), from = releaseAt(current);
-    // Downloaded and verified while the old version still serves.
-    const to = await stageUpdate(key, from.version, join(root, "releases"), get).catch((e: Error) => {
-      write({ at: new Date(now()).toISOString(), event: "not installed", from: from.version, why: e.message });
+    // On record before whatever asked for the run is put away: if nothing more can be written, this line still says
+    // that one began and has no end. If it cannot be written, nothing is put away.
+    write({ at: new Date(now()).toISOString(), event: "checking for a newer release" });
+    let running: string | undefined;
+    const { before, from, to } = await (async () => {
+      locked?.();
+      const before = readlinkSync(current), from = releaseAt(current);
+      running = from.version;
+      // Downloaded and verified while the old version still serves.
+      return { before, from, to: await stageUpdate(key, from.version, join(root, "releases"), get) };
+    })().catch((e: Error) => {
+      write({ at: new Date(now()).toISOString(), event: "not installed", ...(running && { from: running }), why: e.message });
       throw e;
     });
     const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
