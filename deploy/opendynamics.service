@@ -1,0 +1,32 @@
+[Unit]
+Description=OpenDynamics
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=opendynamics
+Group=opendynamics
+# /var/lib/opendynamics: the books, the originals and the passkeys.
+StateDirectory=opendynamics
+StateDirectoryMode=0700
+Environment=OPENDYNAMICS_DATA=/var/lib/opendynamics
+Environment=OPENDYNAMICS_PORT=4173
+Environment=OPENDYNAMICS_PREVIEW_PORT=4174
+Environment=OPENDYNAMICS_URL=https://dynamics.zeo.ac
+Environment=OPENDYNAMICS_PREVIEW_URL=https://originals.dynamics.zeo.ac
+ExecStart=/usr/bin/node /opt/opendynamics/current/apps/api/src/main.ts
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

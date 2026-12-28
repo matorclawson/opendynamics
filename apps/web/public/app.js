@@ -10,7 +10,7 @@ import { createReports } from "./pages/reports/page.js";
 import { createSettings } from "./pages/settings/page.js";
 import { createActivity } from "./pages/activity/page.js";
 
-const state = { docs: [], accounts: [], bank: [], advances: [], previewPort: 0 };
+const state = { docs: [], accounts: [], bank: [], advances: [], previewPort: 0, previewOrigin: null };
 let router, loaded = false;
 
 const guard = (fn, { reloadOnError = false } = {}) => async (event) => {
@@ -103,6 +103,7 @@ async function load() {
   try {
     const config = await api("/api/config");
     state.previewPort = config.previewPort;
+    state.previewOrigin = config.previewOrigin;
     shell.who(config);
     state.accounts = (await api("/api/accounts")).filter((a) => a.type === "expense");
     $("form").elements.expenseAccount.replaceChildren(...state.accounts.map((a) => new Option(a.name, a.id)));
