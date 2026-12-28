@@ -283,7 +283,7 @@ test("recovery replaces every passkey and ends every session, and only with a co
   assert.equal((await call("GET", "/api/auth/passkeys", undefined, { authorization: `Bearer ${old}` })).status, 401);
   assert.deepEqual((await call("GET", "/api/auth/passkeys", undefined, { authorization: `Bearer ${done.token}` })).json.map((c: { id: string }) => c.id), [fresh.id]);
   assert.equal((await call("POST", "/api/auth/recover-options", { secret, token })).status, 403, "a token is used once");
-  assert.equal(passkeys.history.at(-1)!.event, "sign-in recovered from the machine");
+  assert.deepEqual([passkeys.history.at(-1)!.event, passkeys.history.at(-1)!.by, passkeys.history.at(-1)!["passkey"]], ["sign-in recovered from the machine", "", fresh.id]);
 });
 
 /** A request whose body is held back until `finish`, so that something else can happen in between. */

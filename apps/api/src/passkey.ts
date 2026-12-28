@@ -200,7 +200,7 @@ export class Passkeys {
     consumeRequest(dirname(this.file), secret, token, this.now());
     this.sessions.clear();
     this.challenges.clear(); // nothing begun before this can be finished
-    this.change({ ...this.read(), credentials: [credential] }, "sign-in recovered from the machine", credential.id, { passkey: credential.id, name: credential.name });
+    this.change({ ...this.read(), credentials: [credential] }, "sign-in recovered from the machine", "", { passkey: credential.id, name: credential.name });
     return this.session(credential.id);
   }
 

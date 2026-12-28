@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,5 +76,10 @@ test("a damaged request file is refused by a reset in the browser and cleared by
   assert.throws(() => openRequest(data, ""), /not a database/);
   Passkeys.reset(data);
   assert.equal(existsSync(join(data, "recovery.sqlite")), false);
+  openRequest(data, "");
+  // A database cut short reports another code (corrupt), and goes too.
+  truncateSync(join(data, "recovery.sqlite"), 4096);
+  assert.throws(() => openRequest(data, ""), (e: { errcode?: number }) => e.errcode === 11);
+  Passkeys.reset(data);
   openRequest(data, "");
 });

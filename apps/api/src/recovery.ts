@@ -80,9 +80,9 @@ export const consumeRequest = (dataDir: string, secret: string, token: string, n
 export function forgetRequests(dataDir: string): void {
   if (!existsSync(fileIn(dataDir))) return;
   try { locked(dataDir, Date.now(), (db) => db.exec("DELETE FROM request")); } catch (e) {
-    // A file that is no database holds nothing to keep, and must not stand in the way of `reset-passkeys`. A lock
-    // that is merely held is another matter.
-    if ((e as { errcode?: number }).errcode !== 26) throw e;
+    // A file that is damaged (SQLITE_CORRUPT) or no database (SQLITE_NOTADB) holds nothing to keep, and must not stand
+    // in the way of `reset-passkeys`. A lock that is merely held, or a disk that fails, is another matter.
+    if (![11, 26].includes(((e as { errcode?: number }).errcode ?? 0) & 0xff)) throw e;
     rmSync(fileIn(dataDir));
   }
 }

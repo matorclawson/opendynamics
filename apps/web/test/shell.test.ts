@@ -10,6 +10,8 @@ import { createApp } from "../../api/src/server.ts";
 import { matchRoute, ROUTES } from "../public/shell/routes.js";
 import { search } from "../public/shell/search.js";
 import { createRouter } from "../public/shell/router.js";
+import { resetCommand } from "../public/shell/signin.js";
+import { readFileSync } from "node:fs";
 
 test("search ranks word starts first and forgives one slip", () => {
   const items = ["Hetzner Online HZ-1001", "Ryanair FR1234", "Trial balance"].map((text) => ({ text }));
@@ -75,4 +77,11 @@ test("refusing to go back past entries this app did not stamp rewrites none of t
     assert.equal(at, 2, `after ${back}`);
     assert.deepEqual(entries, before);
   }
+});
+
+test("the reset page gives the command for where the books are", () => {
+  assert.equal(resetCommand("localhost", "abc").command, "npm start -- auth reset abc");
+  // On a server it is the line the install guide gives, so the two cannot drift.
+  const guide = readFileSync(new URL("../../../deploy/README.md", import.meta.url), "utf8").split("\n");
+  assert.ok(guide.includes(resetCommand("dynamics.zeo.ac", "CODE").command));
 });

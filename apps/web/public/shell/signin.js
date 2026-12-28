@@ -35,6 +35,11 @@ const enroll = async (code, name) => keepSession((await postJson("/api/auth/enro
 const use = async () => keepSession((await postJson("/api/auth/sign-in", await prove())).token);
 export const addPasskey = async (name) => postJson("/api/auth/add", { ...await create(await postJson("/api/auth/add-options", await prove())), name });
 
+// What to type on the machine: a source checkout on this computer, or a server as deploy/README.md installs it.
+export const resetCommand = (hostname, challenge) => (hostname === "localhost"
+  ? { where: "in the OpenDynamics folder on this computer", command: `npm start -- auth reset ${challenge}` }
+  : { where: "on the server (these are the paths of the documented install)", command: `sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/opendynamics /usr/bin/node /opt/opendynamics/current/apps/api/src/main.ts auth reset ${challenge}` });
+
 // Back in with no passkey: a challenge shown here, a token from the machine, then a new passkey.
 function reset(guard) {
   let request;
@@ -42,7 +47,9 @@ function reset(guard) {
   $("reset-start").onclick = guard(async () => {
     request = await postJson("/api/auth/recover-start", {});
     $("reset-minutes").textContent = String(request.minutes);
-    $("reset-command").textContent = `npm start -- auth reset ${request.challenge}`;
+    const { where, command } = resetCommand(location.hostname, request.challenge);
+    $("reset-where").textContent = where;
+    $("reset-command").textContent = command;
     $("reset-start").hidden = true;
     $("reset-form").hidden = false;
   });

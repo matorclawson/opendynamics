@@ -48,7 +48,7 @@
   <p class="hint">For an owner who can run commands on the machine that holds these books. The new passkey replaces all the old ones.</p>
   <button type="button" id="reset-start" class="zeo-btn">Start</button>
   <form id="reset-form" hidden>
-    <p>Within <span id="reset-minutes"></span> minutes, run this on that machine:</p><p><code id="reset-command" class="mono"></code></p>
+    <p>Within <span id="reset-minutes"></span> minutes, run this <span id="reset-where"></span>:</p><p><code id="reset-command" class="mono"></code></p>
     <label>Confirmation token it prints<input name="token" required autocomplete="off" spellcheck="false"></label>
     <label>Name for the new passkey (optional)<input name="name" maxlength="40" autocomplete="off"></label>
     <div class="actions"><button class="zeo-btn primary">Create new passkey</button></div></form>
