@@ -17,6 +17,9 @@ test("ROUTES.md names exactly the pages and redirects of the route table", () =>
   assert.deepEqual(pages.map(([path]) => path), ROUTES.map((r) => r.path));
   const from = pages.flatMap(([to, sources]) => sources!.split(", ").filter(Boolean).map((source) => [source, to!] as const));
   assert.deepEqual(Object.fromEntries(from.filter(([source]) => !source.includes("?"))), REDIRECTS);
+  // An old tab bookmark leads to every settings section, so each section lists its own.
+  for (const { path } of ROUTES.filter((r) => r.path.startsWith("/settings/")))
+    assert.ok(from.some(([source, to]) => source === `/settings?tab=${path.slice("/settings/".length)}` && to === path), `${path} does not list its ?tab= address`);
   for (const [source, to] of from) {
     const url = new URL(source, "http://localhost");
     assert.equal(redirect(url.pathname, url.search), to, source);
