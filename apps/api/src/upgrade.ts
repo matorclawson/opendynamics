@@ -8,7 +8,7 @@ import { chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, m
 import { join, relative } from "node:path";
 import { createHash, type KeyObject } from "node:crypto";
 import { backup, type Manifest } from "./backup.ts";
-import { lockFile, note } from "./install.ts";
+import { lockFile, note, type Run } from "./install.ts";
 import { parseRelease, releaseFile, type Release } from "./release.ts";
 import { stageUpdate } from "./stage.ts";
 
@@ -108,14 +108,14 @@ function putBack(dataDir: string, saved: Buffer, stamp: string, publish: typeof 
   }
 }
 
-export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync, locked }:
-  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync; locked?: () => void }): Promise<Release> {
+export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync, locked, write = (run: Run) => note(root, run) }:
+  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync; locked?: () => void; write?: (run: Run) => void }): Promise<Release> {
   const current = join(root, "current"), lock = join(root, lockFile);
   try { writeFileSync(lock, `${process.pid}\n`, { flag: "wx" }); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     // A run cut off by a restart leaves the lock behind, and from Settings this line is all the owner sees.
     const why = `an upgrade is already running; if none is, remove ${lock}`;
-    note(root, { at: new Date(now()).toISOString(), event: "not installed", why });
+    write({ at: new Date(now()).toISOString(), event: "not installed", why });
     throw new Error(why);
   }
   try {
@@ -124,12 +124,12 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
     const before = readlinkSync(current), from = releaseAt(current);
     // Downloaded and verified while the old version still serves.
     const to = await stageUpdate(key, from.version, join(root, "releases"), get).catch((e: Error) => {
-      note(root, { at: new Date(now()).toISOString(), event: "not installed", from: from.version, why: e.message });
+      write({ at: new Date(now()).toISOString(), event: "not installed", from: from.version, why: e.message });
       throw e;
     });
     const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
     const record = (event: string, detail: Record<string, string> = {}) =>
-      note(root, { at: new Date(now()).toISOString(), event, from: from.version, to: to.version, ...detail });
+      write({ at: new Date(now()).toISOString(), event, from: from.version, to: to.version, ...detail });
     const copy = join(root, "backups", stamp);
     let switched = false, kept: Manifest | undefined;
     // Written before anything stops: a run that is cut off leaves this behind.

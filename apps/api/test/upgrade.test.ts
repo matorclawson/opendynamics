@@ -1,10 +1,11 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { open } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Books } from "../src/books.ts";
 import { verify } from "../src/backup.ts";
@@ -209,7 +210,7 @@ test("the app cannot change the backup its books are restored from", { skip: pro
   assert.equal(count(), 1);
 });
 
-test("the updater takes the request away before anything else, without following it", (t) => {
+test("the updater takes the request once the run is on record, without following it", async (t) => {
   const { root, dataDir } = installation(t);
   const victim = join(root, "of-root"), request = join(dataDir, "upgrade.request");
   writeFileSync(victim, "untouched", { mode: 0o600 });
@@ -246,6 +247,35 @@ test("the updater takes the request away before anything else, without following
   writeFileSync(join(root, "release-public.pem"), publicKey.export({ type: "spki", format: "pem" }));
   rmSync(join(root, "current"));
   stopped(/not installed.*current/);
+
+  // Another run writing to the history meanwhile does not stand in for this one's line. The key is a pipe, so the run
+  // waits at it while the other line is written.
+  const key = join(root, "release-public.pem");
+  symlinkSync("releases/old", join(root, "current"));
+  rmSync(key);
+  assert.equal(spawnSync("mkfifo", [key]).status, 0);
+  asOwner(dataDir, () => writeFileSync(request, ""));
+  const count = lines().length;
+  const held = spawn(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir }, stdio: "ignore", timeout: 20_000 });
+  const ended = new Promise((ok) => held.on("exit", ok));
+  const pipe = await open(key, "w"); // returns once the run is reading
+  appendFileSync(join(root, "history.jsonl"), `${JSON.stringify({ at: "x", event: "another run's" })}\n`);
+  await pipe.writeFile("not a key");
+  await pipe.close();
+  assert.equal(await ended, 1);
+  assert.equal(lines().length, count + 2);
+  assert.match(lines().at(-1)!, /not installed/);
+  rmSync(key);
+
+  // A history that cannot be written keeps the request.
+  renameSync(join(root, "history.jsonl"), join(root, "history.kept"));
+  mkdirSync(join(root, "history.jsonl"));
+  asOwner(dataDir, () => writeFileSync(request, ""));
+  assert.equal(spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir }, timeout: 20_000 }).status, 1);
+  assert.equal(existsSync(request), true);
+  rmSync(join(root, "history.jsonl"), { recursive: true });
+  renameSync(join(root, "history.kept"), join(root, "history.jsonl"));
+  rmSync(request);
 
   asOwner(dataDir, () => { mkdirSync(request); writeFileSync(join(request, "theirs"), "kept"); });
   const again = spawnSync(process.execPath, [cli], { env: { ...process.env, OPENDYNAMICS_INSTALL: root, OPENDYNAMICS_DATA: dataDir }, timeout: 20_000 });

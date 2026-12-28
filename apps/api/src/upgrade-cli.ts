@@ -1,12 +1,12 @@
 // `node upgrade-cli.ts`, run as root on a server installed as deploy/README.md describes: by hand, or by
 // opendynamics-upgrade.path when the app asks.
 import { execFileSync } from "node:child_process";
-import { rmSync, statSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { get } from "node:http";
 import { join } from "node:path";
 import { releaseKey } from "./updates.ts";
 import { asOwner, upgrade } from "./upgrade.ts";
-import { historyFile, note, requestFile } from "./install.ts";
+import { note, requestFile, type Run } from "./install.ts";
 
 const root = process.env["OPENDYNAMICS_INSTALL"] ?? "/opt/opendynamics";
 const dataDir = process.env["OPENDYNAMICS_DATA"] ?? "/var/lib/opendynamics";
@@ -30,10 +30,17 @@ const take = () => {
   taken = true;
 };
 
+// Whether this run has written to the history; other runs write to the same file.
+let recorded = false;
+const write = (entry: Run) => {
+  note(root, entry);
+  recorded = true;
+};
+
 async function run(): Promise<void> {
   const key = releaseKey(join(root, "release-public.pem"));
   if (!key) throw new Error(`no release key at ${join(root, "release-public.pem")}: nothing can be verified`);
-  const installed = await upgrade({ root, dataDir, key, locked: take, service: {
+  const installed = await upgrade({ root, dataDir, key, locked: take, write, service: {
     stop: () => systemctl("stop"),
     start: () => systemctl("start"),
     async answers(release) {
@@ -48,14 +55,18 @@ async function run(): Promise<void> {
   console.log(`Upgraded to ${installed.version}.`);
 }
 
-// A run that ends without having written why is written here, whatever stopped it, before the request goes.
-const written = () => statSync(join(root, historyFile), { throwIfNoEntry: false })?.size ?? 0;
 try {
-  const before = written();
   try { await run(); } catch (e) {
-    if (written() === before) note(root, { at: new Date().toISOString(), event: "not installed", why: (e as Error).message });
+    // Whatever stopped it is in the history before the request goes. If it cannot be written, the request stays: the
+    // app goes on saying it is waiting.
+    if (!recorded) {
+      console.error((e as Error).message);
+      write({ at: new Date().toISOString(), event: "not installed", why: (e as Error).message });
+    }
+    take();
     throw e;
-  } finally { take(); }
+  }
+  take();
 } catch (e) {
   console.error((e as Error).message);
   process.exitCode = 1;
