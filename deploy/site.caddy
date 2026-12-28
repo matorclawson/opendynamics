@@ -1,0 +1,14 @@
+# /etc/opendynamics/site.caddy, imported by /etc/caddy/Caddyfile.
+# Uploaded originals are untrusted, so they are served from a name of their own.
+dynamics.zeo.ac {
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 9MB
+	}
+	reverse_proxy 127.0.0.1:4173
+}
+
+originals.dynamics.zeo.ac {
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 127.0.0.1:4174
+}

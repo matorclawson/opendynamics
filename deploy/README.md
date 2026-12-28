@@ -1,0 +1,70 @@
+# Installing on a server
+
+One owner's books on one Linux server, behind Caddy. These are the operator's steps; nothing here runs by itself.
+
+**Before you start**
+
+- Node 24 or newer at `/usr/bin/node`. A release is source that Node runs, so one archive serves ARM64 and x86-64.
+- DNS for `dynamics.zeo.ac` and `originals.dynamics.zeo.ac` pointing straight at the server, not through a CDN or proxy
+  (in Cloudflare, "DNS only"). To use other names, change both
+  `deploy/opendynamics.service` and `deploy/site.caddy`.
+- Ports 4173 and 4174 free on loopback.
+- A signed release: `MANIFEST.json`, `MANIFEST.json.sig`, the archive and the release public key. No release key exists
+  yet, so there is no signed release to install until one does.
+
+**Verify and unpack** (in the directory holding the release files and `release-public.pem`)
+
+Go on only if both checks print `Signature Verified Successfully`.
+
+```sh
+umask 022
+for f in MANIFEST.json opendynamics-VERSION.tar.gz; do
+  base64 -d "$f.sig" > "$f.sig.bin"
+  openssl pkeyutl -verify -pubin -inkey release-public.pem -rawin -in "$f" -sigfile "$f.sig.bin"
+done
+sudo mkdir -p /opt/opendynamics/releases
+sudo tar -xzf opendynamics-VERSION.tar.gz -C /opt/opendynamics/releases
+sudo install -m 644 release-public.pem /opt/opendynamics/releases/opendynamics-VERSION/
+sudo ln -sfn releases/opendynamics-VERSION /opt/opendynamics/current
+```
+
+**Start** (the same steps after unpacking a newer release; `restart` is what picks it up)
+
+```sh
+id opendynamics >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin opendynamics
+sudo install -m 644 /opt/opendynamics/current/deploy/opendynamics.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable opendynamics
+sudo systemctl restart opendynamics
+curl --retry 10 --retry-connrefused -H 'host: localhost:4173' http://127.0.0.1:4173/health
+sudo journalctl -u opendynamics | grep 'setup code'
+```
+
+Only when `/health` answers, put the app behind Caddy:
+
+```sh
+sudo install -D -m 644 /opt/opendynamics/current/deploy/site.caddy /etc/opendynamics/site.caddy
+grep -qxF 'import /etc/opendynamics/site.caddy' /etc/caddy/Caddyfile || echo 'import /etc/opendynamics/site.caddy' | sudo tee -a /etc/caddy/Caddyfile
+sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+
+Open `https://dynamics.zeo.ac` at once, enter the setup code and create the passkey. A passkey made here signs in at this
+name only.
+
+**Back up** (as the service's user, naming the books it serves; each backup needs a new directory)
+
+```sh
+sudo install -d -m 700 -o opendynamics -g opendynamics /var/backups/opendynamics
+sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/opendynamics /usr/bin/node \
+  /opt/opendynamics/current/apps/api/src/backup-cli.ts backup "/var/backups/opendynamics/$(date +%Y%m%dT%H%M%S)"
+```
+
+A backup on the same disk does not survive the disk: copy it elsewhere.
+
+**Know before exposing it**
+
+- Originals and books are stored unencrypted in `/var/lib/opendynamics`.
+- Sign-in allows 20 requests a minute from one address (one /64 for IPv6). Someone with very many addresses can still
+  disturb it. The address counted is the one that connects to Caddy, so no CDN or other proxy may stand in front of it:
+  behind one, strangers and the owner share a limit and can lock each other out. `trusted_proxies` does not change this.
+- Settings, Updates only checks for a newer release. Upgrading is the steps above again with the new version.

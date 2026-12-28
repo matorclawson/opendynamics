@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Books } from "./books.ts";
-import { createApp, createPreview } from "./server.ts";
+import { createApp, createPreview, type Site } from "./server.ts";
 import { Passkeys } from "./passkey.ts";
 
 const port = Number(process.env["OPENDYNAMICS_PORT"] ?? 4173);
@@ -16,15 +16,26 @@ if (process.argv[2] === "reset-passkeys") {
   console.log("Passkeys removed. Start OpenDynamics again for a new setup code.");
   process.exit(0);
 }
+// Served to the internet by a proxy on this machine: both addresses are named, or neither.
+const origin = (name: string) => {
+  const value = process.env[name];
+  if (value === undefined) return undefined;
+  if (!URL.canParse(value) || new URL(value).origin !== value || !value.startsWith("https://")) throw new Error(`${name} must be an https origin such as https://books.example.com, with nothing after the host`);
+  return value;
+};
+const app = origin("OPENDYNAMICS_URL"), preview = origin("OPENDYNAMICS_PREVIEW_URL");
+if (!app !== !preview) throw new Error("set both OPENDYNAMICS_URL and OPENDYNAMICS_PREVIEW_URL, or neither");
+if (app && app === preview) throw new Error("originals need an address of their own: OPENDYNAMICS_PREVIEW_URL must differ from OPENDYNAMICS_URL");
+const site: Site | undefined = app ? { app, preview: preview! } : undefined;
 const books = new Books(dataDir);
-const passkeys = new Passkeys(dataDir);
+const passkeys = new Passkeys(dataDir, Date.now, site ? new URL(site.app).hostname : undefined);
 // "localhost" is both loopback addresses, and browsers usually try [::1] first. Both are held, so that no other
 // program can answer for the books there; only a machine without IPv6 goes without.
 const listen = (make: () => Server, at: number) => Promise.all(["127.0.0.1", "::1"].map((host) => new Promise<void>((ok, fail) => {
   make().once("error", (e: NodeJS.ErrnoException) => (host === "::1" && ["EADDRNOTAVAIL", "EAFNOSUPPORT"].includes(e.code ?? "") ? ok() : fail(e)))
     .listen(at, host, ok);
 })));
-await listen(() => createPreview(books, () => port, passkeys), previewPort);
-await listen(() => createApp(books, () => previewPort, undefined, undefined, passkeys), port);
-console.log(`OpenDynamics on http://localhost:${port} (data: ${dataDir})`);
+await listen(() => createPreview(books, () => port, passkeys, site), previewPort);
+await listen(() => createApp(books, () => previewPort, undefined, undefined, passkeys, undefined, site), port);
+console.log(`OpenDynamics on ${site?.app ?? `http://localhost:${port}`} (data: ${dataDir})`);
 if (!passkeys.enrolled) console.log(`No passkey yet. Open that address and enter the setup code: ${passkeys.setupCode}`);
