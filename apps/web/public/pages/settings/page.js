@@ -77,14 +77,14 @@ export function createSettings({ state, guard, renamed }) {
       $("passkeys").replaceChildren();
       $("passkey-note").textContent = `The passkeys could not be loaded: ${e.message}`;
       $("passkey-add").hidden = true;
-      $("username-row").hidden = true;
+      // The name does not depend on the list, and can still be changed.
+      $("username-value").textContent = $("who-name").textContent;
       $("passkey-retry").hidden = false;
       return;
     }
     $("security").hidden = false;
     $("passkey-retry").hidden = true;
     $("passkey-add").hidden = false;
-    $("username-row").hidden = false;
     $("passkey-note").textContent = list.length === 1 ? "The only passkey cannot be removed. Add another first, then remove this one." : "";
     $("username-value").textContent = $("who-name").textContent;
     $("passkeys").replaceChildren(...list.map(({ id, name, added, current }) => {
