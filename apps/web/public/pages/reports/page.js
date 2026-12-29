@@ -1,7 +1,45 @@
-// Trial balance and the expense report with its downloads.
-import { $, api, el, grouped, row, say, download } from "../../shell/dom.js";
+// Trial balance with its opening balances, and the expense report with its downloads.
+import { $, api, el, grouped, postJson, row, say, download } from "../../shell/dom.js";
 
-export function createReports({ guard, setQuery }) {
+export function createReports({ guard, setQuery, refresh }) {
+  const fields = $("opening-form").elements;
+  $("opening-add").onclick = () => {
+    $("opening-form").reset();
+    $("opening-form-error").textContent = "";
+    $("opening-dialog").showModal();
+  };
+  $("opening-cancel").onclick = () => $("opening-dialog").close();
+  addEventListener("popstate", () => $("opening-dialog").close());
+  // What went wrong is said inside the dialog: the page's own message line is behind it.
+  $("opening-form").onsubmit = guard(async () => {
+    $("opening-form-error").textContent = "";
+    const balances = Object.fromEntries(["bank", "payables"].map((id) => [id, fields[id].value.trim()]).filter(([, v]) => v));
+    try { await postJson("/api/opening-balances", { date: fields.date.value, currency: fields.currency.value, balances }); }
+    catch (e) { $("opening-form-error").textContent = e.message; return; }
+    $("opening-dialog").close();
+    say("Opening balances entered.");
+    await refresh();
+  });
+  // The difference in equity is computed, so only what was typed is listed.
+  const names = { bank: "Bank", payables: "Owed to suppliers" };
+  function openings(list) {
+    $("openings-empty").hidden = list.length > 0;
+    $("openings").replaceChildren(...list.map(({ entryId, currency, date, balances }) => {
+      const undo = el("button", "Reverse");
+      undo.type = "button";
+      undo.onclick = guard(async () => {
+        if (!confirm(`Reverse the ${currency} opening balances of ${date}? Both entries stay in the ledger, and you can then enter new ones.`)) return;
+        await postJson("/api/opening-balances/reverse", { entryId });
+        say("Opening balances reversed.");
+        await refresh();
+      }, { reloadOnError: true });
+      const typed = Object.entries(balances).filter(([id]) => id !== "opening-equity").map(([id, v]) => `${names[id] ?? id} ${grouped(v)}`);
+      const li = document.createElement("li");
+      li.append(el("span", `${currency} at the end of ${date} · ${typed.join(" · ")}`), undo);
+      return li;
+    }));
+  }
+
   // A plain link could not carry the session, so the file is fetched and then saved.
   for (const [id, name] of [["export", "ledger.csv"], ["pack", "accountant-pack.zip"]]) $(id).onclick = guard(() => download($(id).href, name));
   // Totals and download links belong to one period; nothing stays on screen once that may have changed.
@@ -53,6 +91,7 @@ export function createReports({ guard, setQuery }) {
       const tb = await api("/api/trial-balance");
       $("tb").replaceChildren(...tb.map((r) => row(el("td", r.currency, "mono"), el("td", `${r.code} ${r.name}`), el("td", grouped(r.net), "num"))));
       $("tb-empty").hidden = tb.length > 0;
+      openings(await api("/api/opening-balances"));
       if (shownRange) await report(shownRange);
     },
     /** The address carries the applied period, so reload and Back restore the same report. */

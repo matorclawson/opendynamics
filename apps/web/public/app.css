@@ -74,7 +74,7 @@ label.zeo-btn { flex-direction: row; }
 #payment, #advance-panel:not(:empty) { margin-top: 1rem; }
 .advance { display: inline-flex; flex-wrap: wrap; gap: .4rem; align-items: center; vertical-align: middle; }
 .advance input { width: 12rem; }
-.advances { margin-top: 1.25rem; }
+.advances, .openings { margin-top: 1.25rem; }
 #advances input { width: 10rem; }
 #as-credit { margin-top: 1rem; border-top: 1px solid var(--zeo-border-hair); padding-top: .75rem; }
 #as-credit summary { cursor: pointer; font-weight: 600; }
@@ -163,8 +163,8 @@ dialog::backdrop { background: var(--zeo-scrim); }
 .setting p:empty { display: none; }
 #username-value { overflow-wrap: anywhere; }
 .form-error:empty { display: none; }
-#passkeys { list-style: none; margin: 0; padding: 0; }
-#passkeys li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .35rem 0; }
+#passkeys, #openings { list-style: none; margin: 0; padding: 0; }
+#passkeys li, #openings li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .35rem 0; }
 #security { margin-top: 1rem; }
 #updates + #security { margin-top: 1rem; }
 #updates { margin-top: 1rem; }

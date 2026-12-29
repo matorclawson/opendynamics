@@ -980,6 +980,30 @@ test("while the start page is being fetched, no old list is shown as current", (
   globalThis.fetch = real;
 }));
 
+test("opening balances are entered in a dialog, refused inside it, and reversed after a confirmation", () => withUi(async ({ $, books, confirms }) => {
+  const field = $("opening-form").elements, dialog = $("opening-dialog");
+  $("opening-add").onclick();
+  assert.equal(dialog.open, true);
+  field.date.value = "2025-12-31";
+  await $("opening-form").onsubmit();
+  assert.match($("opening-form-error").textContent, /at least one non-zero balance/);
+  assert.equal(dialog.open, true);
+  field.bank.value = " 1000.00 ";
+  await $("opening-form").onsubmit();
+  assert.equal(dialog.open, false);
+  assert.equal($("openings").children[0]!.children[0]!.textContent, "SGD at the end of 2025-12-31 · Bank 1,000.00");
+  assert.equal($("openings-empty").hidden, true);
+  assert.equal($("tb").children.length, 2);
+  const reverse = () => $("openings").children[0]!.children[1]!.onclick();
+  confirms.answer = false;
+  await reverse();
+  assert.equal(books.openingBalances().length, 1);
+  confirms.answer = true;
+  await reverse();
+  assert.deepEqual(books.openingBalances(), []);
+  assert.equal($("openings-empty").hidden, false);
+}));
+
 test("updates have their own address, and an old tab bookmark arrives there", () => withUi(async ({ $, nav, click }) => {
   click("/settings?tab=updates");
   assert.equal(nav.url(), "/settings/updates");
