@@ -19,7 +19,7 @@ Environment=OPENDYNAMICS_PREVIEW_PORT=4174
 # OPENDYNAMICS_URL and OPENDYNAMICS_PREVIEW_URL: this server's own addresses, written at install. Without the file
 # the service does not start.
 EnvironmentFile=/etc/ac.zeo/opendynamics/env
-ExecStart=/usr/bin/node /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/main.ts
+ExecStart=/usr/bin/node /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/cli.ts server
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=true

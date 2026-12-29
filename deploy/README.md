@@ -27,6 +27,8 @@ sudo install -d -m 700 /var/lib/ac.zeo/opendynamics/backups
 sudo tar -xzf opendynamics-VERSION.tar.gz -C /opt/ac.zeo/apps/ac.zeo.opendynamics/releases
 sudo install -D -m 644 release-public.pem /etc/ac.zeo/opendynamics/release-public.pem
 sudo ln -sfn releases/opendynamics-VERSION /opt/ac.zeo/apps/ac.zeo.opendynamics/current
+sudo install -d -m 755 /opt/ac.zeo/bin
+sudo ln -sfn /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/cli.ts /opt/ac.zeo/bin/opendynamics
 ```
 
 **Start**
@@ -62,7 +64,7 @@ name only.
 **Upgrade**
 
 ```sh
-sudo /usr/bin/node /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/upgrade-cli.ts
+sudo /opt/ac.zeo/bin/opendynamics upgrade
 ```
 
 It takes the newest release signed by the key in `/etc/ac.zeo/opendynamics/release-public.pem`, downloads and verifies it, stops
@@ -72,14 +74,14 @@ not answer `/health`, the old version and the books as they were are put back, a
 
 The app can write anything in its data folder, so whatever the upgrade does there it does as the service's user, never as
 root. The backups, the releases and the history are root's: the app cannot change what its books are restored from. To
-restore one by hand, copy it where the service's user can read it, then use `backup-cli.ts restore` as that user.
+restore one by hand, copy it where the service's user can read it, then use `opendynamics restore` as that user.
 
 **Back up** (as the service's user, naming the books it serves; each backup needs a new directory)
 
 ```sh
 sudo install -d -m 700 -o opendynamics -g opendynamics /var/lib/ac.zeo/opendynamics/manual-backups
-sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/ac.zeo/ac.zeo.opendynamics /usr/bin/node \
-  /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/backup-cli.ts backup "/var/lib/ac.zeo/opendynamics/manual-backups/$(date +%Y%m%dT%H%M%S)"
+sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/ac.zeo/ac.zeo.opendynamics \
+  /opt/ac.zeo/bin/opendynamics backup "/var/lib/ac.zeo/opendynamics/manual-backups/$(date +%Y%m%dT%H%M%S)"
 ```
 
 A backup on the same disk does not survive the disk: copy it elsewhere.
@@ -89,7 +91,7 @@ A backup on the same disk does not survive the disk: copy it elsewhere.
 Open `https://books.example.com/login/reset`, press Start, and confirm the code it shows on the server, as the service's user:
 
 ```sh
-sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/ac.zeo/ac.zeo.opendynamics /usr/bin/node /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/main.ts auth reset CODE
+sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/ac.zeo/ac.zeo.opendynamics /opt/ac.zeo/bin/opendynamics auth reset CODE
 ```
 
 Paste the token it prints back into the page. Never do this for a code you did not start yourself.

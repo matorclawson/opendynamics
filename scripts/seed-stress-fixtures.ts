@@ -9,6 +9,7 @@
 // run is a reset, with the app started on them.
 import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { places } from "../apps/api/src/paths.ts";
 import { join, resolve } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { Books } from "../apps/api/src/books.ts";
@@ -16,7 +17,7 @@ import { Books } from "../apps/api/src/books.ts";
 const demo = process.argv[2] === "--demo-user";
 const dir = demo ? mkdtempSync(join(tmpdir(), "opendynamics-demo-")) : process.argv[2] && resolve(process.argv[2]);
 if (!dir) throw new Error("usage: node scripts/seed-stress-fixtures.ts <new-empty-directory> | --demo-user");
-if (dir === join(homedir(), ".opendynamics") || (existsSync(dir) && readdirSync(dir).length)) throw new Error(`refusing to write into ${dir}: it must be new or empty`);
+if (dir === join(homedir(), ".opendynamics") || dir === places().current || (existsSync(dir) && readdirSync(dir).length)) throw new Error(`refusing to write into ${dir}: it must be new or empty`);
 
 const INVOICES = 1000, SUPPLIERS = 150;
 const CURRENCIES = ["SGD", "EUR", "GBP", "USD", "MXN"] as const;

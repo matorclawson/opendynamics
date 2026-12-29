@@ -37,8 +37,8 @@ export const addPasskey = async (name) => postJson("/api/auth/add", { ...await c
 
 // What to type on the machine: a source checkout on this computer, or a server as deploy/README.md installs it.
 export const resetCommand = (hostname, challenge) => (hostname === "localhost"
-  ? { where: "in the OpenDynamics folder on this computer", command: `npm start -- auth reset ${challenge}` }
-  : { where: "on the server (these are the paths of the documented install)", command: `sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/ac.zeo/ac.zeo.opendynamics /usr/bin/node /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/main.ts auth reset ${challenge}` });
+  ? { where: "in the OpenDynamics folder on this computer", command: `npm run opendynamics -- auth reset ${challenge}` }
+  : { where: "on the server (these are the paths of the documented install)", command: `sudo -u opendynamics env OPENDYNAMICS_DATA=/var/lib/ac.zeo/ac.zeo.opendynamics /opt/ac.zeo/bin/opendynamics auth reset ${challenge}` });
 
 // Back in with no passkey: a challenge shown here, a token from the machine, then a new passkey.
 function reset(guard) {

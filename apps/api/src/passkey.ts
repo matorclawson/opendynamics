@@ -98,7 +98,7 @@ export class Passkeys {
   }
 
   /**
-   * `npm start -- reset-passkeys`, from the machine itself: every passkey goes, what has happened stays. A file that
+   * `opendynamics reset-passkeys`, from the machine itself: every passkey goes, what has happened stays. A file that
    * cannot be read is removed, as there is nothing in it to keep.
    */
   static reset(dataDir: string, now: () => number = Date.now): void {
