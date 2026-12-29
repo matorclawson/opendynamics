@@ -133,16 +133,14 @@
   </section>
   <section id="page-security" class="page" hidden>
     <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link>About</a><a class="zeo-btn" href="/settings/security" data-link aria-current="page">Security</a><a class="zeo-btn" href="/settings/updates" data-link>Updates</a></nav><h1>Security</h1>
-      <form id="username-form"><label>Your name<input name="username" required maxlength="40" autocomplete="nickname"></label>
-      <p class="hint">Shown in the corner of this app. Changing it asks for your passkey.</p>
-      <div class="actions"><button class="zeo-btn">Change name</button></div></form></div>
-    <div id="security" class="card zeo-card" hidden><div class="card-head"><h2>Passkeys</h2><button type="button" id="sign-out" class="zeo-btn">Sign out</button></div>
-      <p class="hint">Any of these signs you in. Adding, renaming or removing one asks for a passkey again.</p>
-      <ul id="passkeys"></ul>
-      <p id="passkey-note" class="hint"></p>
-      <button type="button" id="passkey-retry" class="zeo-btn" hidden>Try again</button>
-      <form id="passkey-new"><label>Name for a new passkey<input name="name" required maxlength="40" placeholder="Phone, security key…" autocomplete="off"></label>
-      <div class="actions"><button class="zeo-btn">Add a passkey</button></div></form></div>
+      </div>
+    <div id="security" class="card zeo-card" hidden><div class="card-head"><h2>Sign-in</h2><button type="button" id="sign-out" class="zeo-btn">Sign out</button></div>
+      <div class="setting"><h3>Passkeys</h3><button type="button" id="passkey-add" class="zeo-btn">Add a passkey</button>
+        <ul id="passkeys"></ul>
+        <p id="passkey-note" class="hint"></p>
+        <button type="button" id="passkey-retry" class="zeo-btn" hidden>Try again</button></div>
+      <div class="setting" id="username-row"><h3>Username</h3><button type="button" id="username-edit" class="zeo-btn">Edit</button>
+        <p id="username-value"></p></div></div>
   </section>
   <section id="page-updates" class="page" hidden>
     <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link>About</a><a class="zeo-btn" href="/settings/security" data-link>Security</a><a class="zeo-btn" href="/settings/updates" data-link aria-current="page">Updates</a></nav><div class="card-head"><h1>Updates</h1><button type="button" id="update-check" class="zeo-btn">Check for updates</button></div>
@@ -159,6 +157,9 @@
 <dialog id="palette" aria-label="Search"><input id="palette-q" type="search" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" placeholder="Search pages, documents and bank rows" aria-label="Search" autocomplete="off"><ul id="palette-list" role="listbox" aria-label="Results"></ul></dialog>
 <dialog id="category-picker" aria-labelledby="picker-title"><p id="picker-title"></p><p id="picker-error" role="alert"></p><div id="picker-options" class="picks"></div></dialog>
 <dialog id="help" aria-labelledby="help-title"><h2 id="help-title">Shortcuts</h2><dl><dt><kbd>⌘K</kbd> <kbd>Ctrl K</kbd> <kbd>/</kbd></dt><dd>Search and jump</dd><dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>Next or previous document</dd><dt><kbd>Esc</kbd></dt><dd>Close, or leave a document for the inbox</dd><dt><kbd>?</kbd></dt><dd>This list</dd></dl><form method="dialog"><button class="zeo-btn">Close</button></form></dialog>
+<dialog id="passkey-new-dialog" aria-labelledby="passkey-add-title"><form id="passkey-new"><h2 id="passkey-add-title">Add a passkey</h2><label>Name<input name="name" required maxlength="40" placeholder="Phone, security key…" autocomplete="off"></label><p id="passkey-new-error" class="form-error" role="alert"></p><div class="actions"><button class="zeo-btn">Add passkey</button><button type="button" class="zeo-btn" id="passkey-new-cancel">Cancel</button></div></form></dialog>
+<dialog id="passkey-rename-dialog" aria-labelledby="passkey-rename-title"><form id="passkey-rename"><h2 id="passkey-rename-title">Rename passkey</h2><label>Name<input name="name" required maxlength="40" autocomplete="off"></label><p id="passkey-rename-error" class="form-error" role="alert"></p><div class="actions"><button class="zeo-btn">Save</button><button type="button" class="zeo-btn" id="passkey-rename-cancel">Cancel</button></div></form></dialog>
+<dialog id="username-form-dialog" aria-labelledby="username-title"><form id="username-form"><h2 id="username-title">Edit username</h2><label>Username<input name="username" required maxlength="40" autocomplete="nickname"></label><p class="hint">Shown in the corner of this app. Saving asks for your passkey.</p><p id="username-form-error" class="form-error" role="alert"></p><div class="actions"><button class="zeo-btn">Save</button><button type="button" class="zeo-btn" id="username-form-cancel">Cancel</button></div></form></dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

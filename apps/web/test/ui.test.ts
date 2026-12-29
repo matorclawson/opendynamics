@@ -189,6 +189,16 @@ test("a failed report does not leave earlier totals or downloads on screen", () 
 }));
 
 const outage = { path: "/api/trial-balance" as string | undefined };
+test("the username can still be edited when the passkeys cannot be listed", () => withUi(async ({ $ }) => {
+  for (let i = 0; i < 100 && $("passkey-retry").hidden !== false; i++) await new Promise((ok) => setTimeout(ok, 10));
+  assert.match($("passkey-note").textContent, /could not be loaded/);
+  assert.equal($("username-row").hidden, false);
+  assert.ok($("who-name").textContent);
+  assert.equal($("username-value").textContent, $("who-name").textContent);
+  $("username-edit").onclick();
+  assert.equal($("username-form").elements.username.value, $("who-name").textContent);
+}, { path: "/api/auth/passkeys" }, { url: "/settings/security" }));
+
 test("a failed load says so and shows no empty books until a retry succeeds", () => withUi(async ({ $ }) => {
   assert.equal($("load-error").hidden, false);
   assert.equal($("books").hidden, true);
