@@ -5,6 +5,10 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Settings → Security shows passkeys and your username as rows. Adding or renaming a passkey and editing the username each open a dialog of their own.
+
 ## [0.1.0-alpha.5] - 2026-12-29
 
 ### Added

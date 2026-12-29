@@ -95,7 +95,7 @@ export function createShell({ records, navigate, isBusy, onDocument, step }) {
   $("shortcuts").onclick = () => $("help").showModal();
 
   addEventListener("keydown", (e) => {
-    if (e.defaultPrevented || $("palette").open || $("help").open || $("category-picker").open) return; // a dialog closes itself on Esc
+    if (e.defaultPrevented || ["palette", "help", "category-picker", "passkey-new-dialog", "passkey-rename-dialog", "username-form-dialog"].some((id) => $(id).open)) return; // a dialog closes itself on Esc
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(e.target?.tagName);
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
     else if (e.key === "Escape") {

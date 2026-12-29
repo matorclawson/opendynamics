@@ -27,6 +27,24 @@ export function createSettings({ state, guard, renamed }) {
     }
   };
   const passkey = async (work) => { try { await work(); } catch (e) { throw plain(e); } };
+  // Each change has a dialog of its own, holding the one thing it changes. What went wrong is said inside it: the
+  // page's own message line is behind the dialog.
+  const forms = ["passkey-new", "passkey-rename", "username-form"];
+  const ask = (id, field, value) => {
+    $(id).elements[field].value = value;
+    $(`${id}-error`).textContent = "";
+    $(`${id}-dialog`).showModal();
+  };
+  const submits = (id, work) => {
+    $(id).onsubmit = guard(async () => {
+      $(`${id}-error`).textContent = "";
+      try { await work($(id).elements); } catch (e) { $(`${id}-error`).textContent = e.message; }
+    });
+    $(`${id}-cancel`).onclick = () => $(`${id}-dialog`).close();
+  };
+  const done = (id, message) => { $(`${id}-dialog`).close(); say(message); };
+  addEventListener("popstate", () => { for (const id of forms) $(`${id}-dialog`).close(); });
+  let renaming;
   // Only on an installed server, where something waits to run the upgrade.
   async function upgrades() {
     if (!state.installable) return;
@@ -58,15 +76,17 @@ export function createSettings({ state, guard, renamed }) {
       $("security").hidden = false;
       $("passkeys").replaceChildren();
       $("passkey-note").textContent = `The passkeys could not be loaded: ${e.message}`;
-      $("passkey-new").hidden = true;
+      $("passkey-add").hidden = true;
+      $("username-row").hidden = true;
       $("passkey-retry").hidden = false;
       return;
     }
     $("security").hidden = false;
     $("passkey-retry").hidden = true;
-    $("passkey-new").hidden = false;
+    $("passkey-add").hidden = false;
+    $("username-row").hidden = false;
     $("passkey-note").textContent = list.length === 1 ? "The only passkey cannot be removed. Add another first, then remove this one." : "";
-    $("username-form").elements.username.value = $("who-name").textContent;
+    $("username-value").textContent = $("who-name").textContent;
     $("passkeys").replaceChildren(...list.map(({ id, name, added, current }) => {
       const remove = el("button", "Remove");
       remove.type = "button";
@@ -80,30 +100,31 @@ export function createSettings({ state, guard, renamed }) {
       });
       const rename = el("button", "Rename");
       rename.type = "button";
-      rename.onclick = guard(async () => {
-        const next = prompt(`New name for “${name}”`, name);
-        if (next === null) return;
-        await passkey(async () => postJson("/api/auth/rename", { passkey: id, name: next, ...await prove() }));
-        say("Passkey renamed.");
-        await open();
-      });
+      rename.onclick = () => { renaming = id; ask("passkey-rename", "name", name); };
       const li = document.createElement("li");
       li.append(el("span", `${name}${current ? " (used for this sign-in)" : ""} · added ${added.slice(0, 10)}`), rename, remove);
       return li;
     }));
   }
-  $("username-form").onsubmit = guard(async () => {
-    const username = $("username-form").elements.username.value.trim();
+  $("username-edit").onclick = () => ask("username-form", "username", $("who-name").textContent);
+  submits("username-form", async (fields) => {
+    const username = fields.username.value.trim();
     await passkey(async () => postJson("/api/auth/username", { username, ...await prove() }));
     renamed(username);
-    say("Name changed.");
+    $("username-value").textContent = username;
+    done("username-form", "Username changed.");
+  });
+  submits("passkey-rename", async (fields) => {
+    const name = fields.name.value;
+    await passkey(async () => postJson("/api/auth/rename", { passkey: renaming, name, ...await prove() }));
+    done("passkey-rename", "Passkey renamed.");
+    await open();
   });
   $("passkey-retry").onclick = guard(open);
-  $("passkey-new").onsubmit = guard(async () => {
-    const field = $("passkey-new").elements.name;
-    await passkey(() => addPasskey(field.value));
-    field.value = "";
-    say("Passkey added.");
+  $("passkey-add").onclick = () => ask("passkey-new", "name", "");
+  submits("passkey-new", async (fields) => {
+    await passkey(() => addPasskey(fields.name.value));
+    done("passkey-new", "Passkey added.");
     await open();
   });
   $("sign-out").onclick = guard(async () => {
