@@ -5,6 +5,10 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Reports → Trial balance has an Opening balances card: enter what the bank held and what you owed suppliers before these books start, per currency, and reverse an entry to correct it.
+
 ### Changed
 
 - Settings → Security shows passkeys and your username as rows. Adding or renaming a passkey and editing the username each open a dialog of their own.

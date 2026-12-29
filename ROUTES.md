@@ -60,8 +60,8 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 | POST | `/api/bank/import` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
 | POST | `/api/bank/category` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
 | POST | `/api/bank/categories` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
-| GET, POST | `/api/opening-balances` | `apps/api/src/books.ts` | nothing in the app |
-| POST | `/api/opening-balances/reverse` | `apps/api/src/books.ts` | nothing in the app |
+| GET, POST | `/api/opening-balances` | `apps/api/src/books.ts` | `apps/web/public/pages/reports/page.js` |
+| POST | `/api/opening-balances/reverse` | `apps/api/src/books.ts` | `apps/web/public/pages/reports/page.js` |
 | GET, POST | `/api/advances` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
 | POST | `/api/advances/:id/(apply\|reverse)` | `apps/api/src/books.ts` | `apps/web/public/pages/inbox/page.js` (apply), `apps/web/public/pages/bank/page.js` (reverse) |
 | POST | `/api/advance-applications/:id/reverse` | `apps/api/src/books.ts` | `apps/web/public/pages/inbox/page.js` |
