@@ -74,7 +74,7 @@ not answer `/health`, the old version and the books as they were are put back, a
 
 The app can write anything in its data folder, so whatever the upgrade does there it does as the service's user, never as
 root. The backups, the releases and the history are root's: the app cannot change what its books are restored from. To
-restore one by hand, copy it where the service's user can read it, then use `opendynamics restore` as that user.
+restore one by hand, copy it where the service's user can read it, then use `/opt/ac.zeo/bin/opendynamics restore` as that user.
 
 **Back up** (as the service's user, naming the books it serves; each backup needs a new directory)
 
