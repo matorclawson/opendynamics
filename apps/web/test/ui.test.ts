@@ -8,6 +8,9 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { Books } from "../../api/src/books.ts";
 import { createApp } from "../../api/src/server.ts";
+import { Passkeys } from "../../api/src/passkey.ts";
+import { authenticator, b64 } from "../../api/test/authenticator.ts";
+import { keepSession } from "../public/shell/dom.js";
 
 class El {
   tagName: string; children: El[] = []; own = ""; value = ""; initial = ""; disabled = false; hidden = false;
@@ -68,17 +71,19 @@ function browser(url: string, popped: (state: unknown) => void) {
   return { location, history, url: () => entries[at]!.url, length: () => entries.length };
 }
 
-async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } = {}, start: { url?: string } = {}) {
+async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } = {}, start: { url?: string; signedIn?: boolean } = {}) {
   // Anything that can fail comes before the listener or inside the try: an open server hangs the run.
   const ids = page(), $ = (id: string) => ids.get(id) ?? assert.fail(`no element #${id}`);
   const dir = mkdtempSync(join(tmpdir(), "odui-"));
   const books = new Books(dir);
-  const server = createApp(books, () => 1);
+  const passkeys = start.signedIn ? new Passkeys(dir) : undefined;
+  const server = createApp(books, () => 1, undefined, undefined, passkeys);
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const realFetch = globalThis.fetch;
   const before: (readonly [string, PropertyDescriptor | undefined])[] = [];
   try {
+    const device = start.signedIn ? await enrol(base, passkeys!) : undefined;
     const confirms = { answer: true, asked: 0 };
     const pending = new Set<Promise<Response>>();
     const listeners: Record<string, ((e: any) => void)[]> = {};
@@ -97,13 +102,14 @@ async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } 
       FormData: class { constructor(form: El) { return form.elements.filter((f: El) => f.name && !f.disabled).map((f: El) => [f.name, f.value]); } },
       location: nav.location,
       confirm: () => { confirms.asked++; return confirms.answer; },
+      ...(device && { navigator: device.navigator }),
     };
     before.push(...Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const));
-    Object.assign(globalThis, stubs);
+    for (const [k, value] of Object.entries(stubs)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true }); // navigator has no setter
     await import(`../public/app.js?${++instance}`);
     const fields = $("form").elements;
     const ui: Ui = {
-      $, books, confirms, nav,
+      $, books, confirms, nav, passkeys: passkeys!, device: device!,
       click(href) { let stopped = false; for (const fn of listeners["click"] ?? []) fn({ button: 0, preventDefault: () => { stopped = true; }, target: { closest: () => ({ getAttribute: () => href }) } }); return stopped; },
       key(key, more = {}) { for (const fn of listeners["keydown"] ?? []) fn({ key, preventDefault() {}, target: new El("body"), ...more }); },
       unload() { let held = false; for (const fn of listeners["beforeunload"] ?? []) fn({ preventDefault: () => { held = true; } }); return held; },
@@ -119,11 +125,45 @@ async function withUi(fn: (ui: Ui) => Promise<void>, failing: { path?: string } 
       await new Promise((ok) => setTimeout(ok, 10));
     }
   } finally {
+    keepSession("");
     for (const [k, d] of before) d ? Object.defineProperty(globalThis, k, d) : delete (globalThis as any)[k];
     server.closeAllConnections(); server.close(); books.close(); rmSync(dir, { recursive: true });
   }
 }
-interface Ui { nav: ReturnType<typeof browser>; click(href: string): boolean; key(k: string, more?: object): void; unload(): boolean; $: (id: string) => El; books: Books; confirms: { answer: boolean; asked: number }; upload(tag: string): Promise<void>; type(v: Record<string, string>): void; save(): Promise<void> }
+interface Ui { nav: ReturnType<typeof browser>; click(href: string): boolean; key(k: string, more?: object): void; unload(): boolean; $: (id: string) => El; books: Books; confirms: { answer: boolean; asked: number }; upload(tag: string): Promise<void>; type(v: Record<string, string>): void; save(): Promise<void>; passkeys: Passkeys; device: Device }
+
+/** The browser's side of WebAuthn, answered by software authenticators. `dismiss` is the person closing the prompt. */
+type Device = Awaited<ReturnType<typeof enrol>>;
+async function enrol(base: string, passkeys: Passkeys) {
+  const origin = base.replace("127.0.0.1", "localhost");
+  const post = async (path: string, body: unknown) => {
+    const res = await fetch(base + path, { method: "POST", headers: { "x-opendynamics": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
+    assert.ok(res.ok, `${path}: ${res.status}`);
+    return res.json() as Promise<any>;
+  };
+  const owner = authenticator(), code = passkeys.setupCode;
+  const { challenge } = await post("/api/auth/enroll-options", { code });
+  keepSession((await post("/api/auth/enroll", { code, name: "Laptop", ...owner.create(challenge, origin) })).token);
+  const bytes = (v: string) => Buffer.from(v, "base64url");
+  const device = {
+    dismiss: false,
+    navigator: { credentials: {
+      async get({ publicKey }: any) {
+        if (device.dismiss) throw Object.assign(new Error("dismissed"), { name: "NotAllowedError" });
+        const a = owner.get(b64(publicKey.challenge), origin);
+        return { rawId: bytes(a.id), response: { clientDataJSON: bytes(a.clientDataJSON), authenticatorData: bytes(a.authenticatorData), signature: bytes(a.signature) } };
+      },
+      async create({ publicKey }: any) {
+        const made = authenticator().create(b64(publicKey.challenge), origin);
+        return { rawId: bytes(made.id), response: { clientDataJSON: bytes(made.clientDataJSON), getAuthenticatorData: () => bytes(made.authenticatorData), getPublicKey: () => bytes(made.publicKey) } };
+      },
+    } },
+  };
+  return device;
+}
+const signedIn = { url: "/settings/security", signedIn: true };
+const until = async (ready: () => boolean) => { for (let i = 0; i < 200 && !ready(); i++) await new Promise((ok) => setTimeout(ok, 5)); assert.ok(ready(), "the page did not get there"); };
+const rows = ($: (id: string) => El) => $("passkeys").children.map((li) => li.children[0]!.textContent);
 
 /** "Paid in advance" on a bank row: name the supplier, record. */
 async function payInAdvance($: (id: string) => El, rowIndex: number, vendor: string) {
@@ -949,3 +989,60 @@ test("updates have their own address, and an old tab bookmark arrives there", ()
   assert.equal($("page-updates").hidden, true);
   assert.equal($("page-settings").hidden, false);
 }));
+
+test("a new username is saved from its dialog; a closed passkey prompt says so inside it", () => withUi(async ({ $, passkeys, device }) => {
+  await until(() => rows($).length === 1);
+  const field = $("username-form").elements.username, dialog = $("username-form-dialog");
+  const before = $("who-name").textContent;
+  $("username-edit").onclick();
+  assert.equal(dialog.open, true);
+  field.value = "  Ada  ";
+  device.dismiss = true;
+  await $("username-form").onsubmit();
+  assert.equal($("username-form-error").textContent, "The passkey prompt was closed. Try again.");
+  assert.equal(dialog.open, true);
+  assert.equal(passkeys.username, undefined);
+  assert.equal($("who-name").textContent, before);
+  $("username-form-cancel").onclick();
+  assert.equal(dialog.open, false);
+  $("username-edit").onclick(); // neither the typed name nor the old complaint comes back
+  assert.equal(field.value, before);
+  assert.equal($("username-form-error").textContent, "");
+  device.dismiss = false;
+  field.value = "  Ada  ";
+  await $("username-form").onsubmit();
+  assert.equal(passkeys.username, "Ada");
+  assert.equal(dialog.open, false);
+  assert.equal($("who-name").textContent, "Ada");
+  assert.equal($("username-value").textContent, "Ada");
+  assert.equal($("msg").textContent, "Username changed.");
+}, {}, signedIn));
+
+test("a passkey is added and renamed from the dialogs", () => withUi(async ({ $ }) => {
+  await until(() => rows($).length === 1);
+  $("passkey-add").onclick();
+  $("passkey-new").elements.name.value = "Phone";
+  await $("passkey-new").onsubmit();
+  assert.equal($("passkey-new-error").textContent, "");
+  assert.equal($("passkey-new-dialog").open, false);
+  assert.equal($("msg").textContent, "Passkey added.");
+  assert.deepEqual(rows($).map((r) => r.split(" · ")[0]), ["Laptop (used for this sign-in)", "Phone"]);
+  $("passkeys").children[1]!.find((e) => e.textContent === "Rename" && e.tagName === "BUTTON")!.onclick();
+  assert.equal($("passkey-rename").elements.name.value, "Phone");
+  $("passkey-rename").elements.name.value = "Security key";
+  await $("passkey-rename").onsubmit();
+  assert.equal($("passkey-rename-error").textContent, "");
+  assert.equal($("passkey-rename-dialog").open, false);
+  assert.equal($("msg").textContent, "Passkey renamed.");
+  assert.deepEqual(rows($).map((r) => r.split(" · ")[0]), ["Laptop (used for this sign-in)", "Security key"]);
+}, {}, signedIn));
+
+test("going back closes a security dialog", () => withUi(async ({ $, nav, click }) => {
+  await until(() => rows($).length === 1);
+  click("/bank");
+  click("/settings/security");
+  await until(() => rows($).length === 1);
+  $("username-edit").onclick();
+  nav.history.go(-1);
+  assert.equal($("username-form-dialog").open, false);
+}, {}, signedIn));
