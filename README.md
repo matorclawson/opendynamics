@@ -13,4 +13,4 @@ Status: early M2. A local expense-invoice intake works end to end (add a PDF or 
 The predecessor Python code is preserved unchanged under `legacy/zeoerp-py/` (MIT-derived; see its docs).
 
 ## Test
-`npm test` (Node >= 24, no dependencies; runs TypeScript via native type stripping).
+`npm test` (Node >= 24, no dependencies; runs TypeScript via native type stripping). Rules and pitfalls for contributors are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
