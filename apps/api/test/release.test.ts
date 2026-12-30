@@ -2,10 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { archiveName, buildManifest, parseManifest, signedBy } from "../src/release.ts";
 import { buildRelease } from "../../../scripts/build-release.ts";
 
@@ -61,4 +62,14 @@ test("a built release verifies, and the installed archive says what it is withou
   });
   const health = (await (await fetch(`http://127.0.0.1:${port}/health`)).json()) as Record<string, string>;
   assert.deepEqual(health, { status: "ok", version: `v${built.version}`, commit: built.commit.slice(0, 12), released_at: built.released_at });
+});
+
+test("the build command works from a path that goes through a symlink", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "od-release-link-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const link = join(dir, "repo"), out = join(dir, "out"), key = join(dir, "key.pem");
+  symlinkSync(fileURLToPath(new URL("../../..", import.meta.url)), link);
+  writeFileSync(key, generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }));
+  execFileSync(process.execPath, [join(link, "scripts/build-release.ts"), out, key]);
+  assert.ok(existsSync(join(out, "SHA256SUMS")));
 });
