@@ -7,7 +7,8 @@ Rules and pitfalls that the code does not show by itself. `npm test` is the gate
 - **No deployment's address in this repository.** No domain is a default in code, configuration or examples. Use
   `example.com`, `localhost` or explicit configuration.
 - **A rollback never discards bookkeeping.** This is a ledger: entries lost by restoring an older database cannot be
-  recreated. The upgrade restores books automatically only when the new version fails its health check. A manual rollback,
+  recreated. The upgrade restores books automatically only when, after switching releases, the new version fails to start
+  or fails its health check. A manual rollback,
   if one is added, must either roll back code that works with the current database or require the owner to confirm a
   backup they exported first. It must never revert the database silently.
 - **One command.** Everything an operator runs is a subcommand of `opendynamics`.
