@@ -13,6 +13,10 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 - Settings → Security shows passkeys and your username as rows. Adding or renaming a passkey and editing the username each open a dialog of their own.
 
+### Fixed
+
+- The release build script writes its files when it is run through a symlinked path, such as a macOS temporary folder. It used to exit successfully having written nothing.
+
 ## [0.1.0-alpha.5] - 2026-12-29
 
 ### Added

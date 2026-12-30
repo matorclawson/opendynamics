@@ -6,8 +6,8 @@
 // in apps/api/package.json at COMMIT (default HEAD), and released_at is that commit's time.
 import { execFileSync } from "node:child_process";
 import { createHash, createPrivateKey, sign, type KeyObject } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { archiveName, buildManifest, manifestName, releaseFile } from "../apps/api/src/release.ts";
 
@@ -33,7 +33,7 @@ export function buildRelease(out: string, key: KeyObject, commit = "HEAD", repo 
   return { ...release, files: files.map(([file]) => file) };
 }
 
-if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
   const [out, keyFile, commit] = process.argv.slice(2);
   if (!out || !keyFile) throw new Error("Usage: node scripts/build-release.ts OUT_DIR KEY.pem [COMMIT]");
   const built = buildRelease(out, createPrivateKey(readFileSync(keyFile)), commit);
