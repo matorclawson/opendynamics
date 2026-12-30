@@ -58,6 +58,8 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 | GET | `/api/bank` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
 | GET | `/api/bank/payable` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
 | POST | `/api/bank/import` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
+| POST | `/api/bank/opening-payment` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
+| POST | `/api/bank/opening-payment/:id/reverse` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
 | POST | `/api/bank/category` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
 | POST | `/api/bank/categories` | `apps/api/src/books.ts` | `apps/web/public/pages/bank/page.js` |
 | GET, POST | `/api/opening-balances` | `apps/api/src/books.ts` | `apps/web/public/pages/reports/page.js` |

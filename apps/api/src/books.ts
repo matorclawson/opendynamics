@@ -473,6 +473,92 @@ export class Books {
     });
   }
 
+  /** Record a whole bank outflow as paying part or all of the amount owed in the opening balances. */
+  payOpening(input: { bankId: string; currency: string; revision: bigint }): { paymentId: string } {
+    return this.refusals(() => {
+      const t = this.latestBank().find((x) => x.upstream_id === input.bankId && x.currency === input.currency);
+      if (!t || BigInt(t.revision) !== input.revision) throw new UserError("that bank row changed or is missing; reload and choose again", 409);
+      if (!this.paysOpening(t)) throw new UserError("that bank row cannot pay the opening amount owed; reload and choose again", 409);
+      return { paymentId: this.postPair("payables", "bank", -t.amount, t.currency, t.booked_date!, "opening amount paid", (entry) =>
+        this.run("INSERT INTO opening_payment VALUES (?,?,'revolut-csv',?,?,?,?,?,?)",
+          this.company, entry, t.upstream_id, t.currency, t.revision, -t.amount, this.reviewer, new Date().toISOString())) };
+    });
+  }
+
+  reverseOpeningPayment(paymentId: string, date: string): { entryId: string } {
+    this.dated(date);
+    return this.refusals(() => {
+      const p = this.one<{ currency: string; date: string }>(
+        `SELECT p.currency, e.accounting_date AS date FROM active_opening_payment p JOIN journal_entry e ON e.company_id = p.company_id AND e.id = p.entry_id
+         WHERE p.company_id = ? AND p.entry_id = ?`, this.company, paymentId);
+      if (!p) throw new UserError("no such active payment", 404);
+      if (date < p.date) throw new UserError("reversal cannot be dated before the payment");
+      return { entryId: this.mirror(paymentId, p.currency, date, "opening payment reversal") };
+    });
+  }
+
+  /** What could still be paid against the opening amount owed by a payment dated `date`: the least left on that day or any later one. */
+  private openingOwed(currency: string, date: string): bigint {
+    const owed = this.one<{ n: bigint }>(
+      `SELECT COALESCE(sum(l.credit - l.debit), 0) AS n FROM opening_balance o
+       JOIN journal_line l ON l.company_id = o.company_id AND l.entry_id = o.entry_id AND l.account_id = 'payables'
+       WHERE o.company_id = ? AND o.currency = ? AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = o.company_id AND r.reverses_id = o.entry_id)`,
+      this.company, currency)!.n;
+    const moves = this.all<{ date: string; net: bigint }>(
+      `SELECT e.accounting_date AS date, sum(l.debit - l.credit) AS net FROM opening_payment p
+       JOIN journal_entry e ON e.company_id = p.company_id AND (e.id = p.entry_id OR e.reverses_id = p.entry_id)
+       JOIN journal_line l ON l.company_id = e.company_id AND l.entry_id = e.id AND l.account_id = 'payables'
+       WHERE p.company_id = ? AND p.currency = ? GROUP BY e.accounting_date ORDER BY e.accounting_date`, this.company, currency);
+    let paid = 0n, most = 0n;
+    for (const m of moves) {
+      paid += m.net;
+      if (m.date <= date) most = paid;
+      else if (paid > most) most = paid;
+    }
+    return owed - most;
+  }
+
+  private paysOpening(t: ReturnType<Books["latestBank"]>[number]): boolean {
+    if (t.state !== "COMPLETED" || t.fee !== 0n || t.amount >= 0n || this.rowUse(t.upstream_id, t.currency) !== null) return false;
+    if (t.booked_date! < this.rowFreeFrom(t.upstream_id, t.currency)) return false;
+    const opened = this.one<{ d: string }>(
+      `SELECT e.accounting_date AS d FROM opening_balance o JOIN journal_entry e ON e.company_id = o.company_id AND e.id = o.entry_id
+       WHERE o.company_id = ? AND o.currency = ? AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = o.company_id AND r.reverses_id = o.entry_id)`,
+      this.company, t.currency);
+    return opened !== undefined && t.booked_date! > opened.d && -t.amount <= this.openingOwed(t.currency, t.booked_date!);
+  }
+
+  private openingPaymentOfRow(upstreamId: string, currency: string) {
+    return this.one<{ entry_id: string; date: string }>(
+      `SELECT p.entry_id, e.accounting_date AS date FROM active_opening_payment p JOIN journal_entry e ON e.company_id = p.company_id AND e.id = p.entry_id
+       WHERE p.company_id = ? AND p.provider = 'revolut-csv' AND p.upstream_id = ? AND p.currency = ?`, this.company, upstreamId, currency);
+  }
+
+  /** What a bank row is recorded as, if anything. */
+  private rowUse(upstreamId: string, currency: string): "advance" | "payment" | "opening payment" | null {
+    if (this.advanceOfRow(upstreamId, currency)) return "advance";
+    if (this.activeMatchOfRow(upstreamId, currency)) return "payment";
+    return this.openingPaymentOfRow(upstreamId, currency) ? "opening payment" : null;
+  }
+
+  /** The earliest day the row may be used again: the latest date any earlier use of it was undone. */
+  private rowFreeFrom(upstreamId: string, currency: string): string {
+    const opening = this.one<{ d: string | null }>(
+      `SELECT max(u.accounting_date) AS d FROM opening_payment p JOIN journal_entry u ON u.company_id = p.company_id AND u.reverses_id = p.entry_id
+       WHERE p.company_id = ? AND p.upstream_id = ? AND p.currency = ?`, this.company, upstreamId, currency)!.d ?? "";
+    return [opening, this.lastAdvanceUndo(upstreamId, currency), this.lastUndo("m.upstream_id = ? AND m.currency = ?", upstreamId, currency)].sort().at(-1)!;
+  }
+
+  /** Opening-amount payments in effect at the end of a day. */
+  private openingPaymentsAsOf(asOf: string) {
+    return this.all<{ upstream_id: string; currency: string; revision: bigint; date: string }>(
+      `SELECT p.upstream_id, p.currency, p.revision, e.accounting_date AS date FROM opening_payment p
+       JOIN journal_entry e ON e.company_id = p.company_id AND e.id = p.entry_id
+       WHERE p.company_id = ? AND e.accounting_date <= ? AND NOT EXISTS (SELECT 1 FROM journal_entry u
+         WHERE u.company_id = p.company_id AND u.reverses_id = p.entry_id AND u.accounting_date <= ?)`,
+      this.company, asOf, asOf);
+  }
+
   /** The active (not undone) payment of a document, if any. */
   private payment(documentId: string) {
     return this.one<{ entry_id: string; upstream_id: string; currency: string; revision: bigint; date: string }>(
@@ -545,8 +631,8 @@ export class Books {
     const floor = this.paymentFloor(documentId);
     return (bank ?? this.latestBank())
       .filter((t) => t.state === "COMPLETED" && t.fee === 0n && due > 0n && t.amount === -due && t.booked_date! >= floor && t.currency === v.currency &&
-        t.booked_date! >= from && t.booked_date! <= to && !this.activeMatchOfRow(t.upstream_id, t.currency) && !this.advanceOfRow(t.upstream_id, t.currency) && t.booked_date! >= this.lastAdvanceUndo(t.upstream_id, t.currency) &&
-        t.booked_date! >= invoiceUndone && t.booked_date! >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency))
+        t.booked_date! >= from && t.booked_date! <= to && this.rowUse(t.upstream_id, t.currency) === null &&
+        t.booked_date! >= invoiceUndone && t.booked_date! >= this.rowFreeFrom(t.upstream_id, t.currency))
       .map((t) => ({ id: t.upstream_id, currency: t.currency, revision: Number(t.revision), date: t.booked_date!,
         amount: formatAmount(t.amount), description: t.description, namesVendor: businessKey(t.description).includes(v.vendor_key) }));
   }
@@ -681,13 +767,13 @@ export class Books {
     // The category last confirmed for the same bank wording is the suggestion for the next one.
     for (const t of rows) if (t.category && !byText.has(businessKey(t.description))) byText.set(businessKey(t.description), t.category);
     return rows.map((t) => {
-      const usedAs = this.advanceOfRow(t.upstream_id, t.currency) ? "advance" : this.activeMatchOfRow(t.upstream_id, t.currency) ? "payment" : null;
+      const usedAs = this.rowUse(t.upstream_id, t.currency);
       const canRecordAdvance = usedAs === null && t.state === "COMPLETED" && t.amount < 0n && t.fee === 0n
         && t.booked_date !== null
-        && t.booked_date >= this.lastAdvanceUndo(t.upstream_id, t.currency)
-        && t.booked_date >= this.lastUndo("m.upstream_id = ? AND m.currency = ?", t.upstream_id, t.currency);
+        && t.booked_date >= this.rowFreeFrom(t.upstream_id, t.currency);
+      const paid = this.openingPaymentOfRow(t.upstream_id, t.currency);
       return {
-        usedAs, canRecordAdvance,
+        usedAs, canRecordAdvance, paysOpening: this.paysOpening(t), openingPayment: paid ? { id: paid.entry_id, date: paid.date } : null,
         id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
         fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? byText.get(businessKey(t.description)) ?? suggestCategory(t.description),
         revision: Number(t.revision), changed: !t.category && t.previous !== null,
@@ -788,6 +874,7 @@ export class Books {
       // always the latest imported; there is no history of them by date.
       const matched = this.matchesAsOf(to), open = this.invoicesAsOf(to), bank = this.latestBank();
       const paid = new Set(matched.map((m) => m.document_id));
+      const openingPaid = this.openingPaymentsAsOf(to);
       // Invoices owing nothing at the period end (credit notes, applied advances) need no payment.
       const cleared = new Set(this.all<{ document_id: string }>(
         `SELECT i.document_id FROM invoice_entry i
@@ -814,7 +901,7 @@ export class Books {
       const docs = this.all<{ id: string; sha256: string; media_type: string }>(
         "SELECT id, sha256, media_type FROM document WHERE company_id = ? ORDER BY sha256", this.company);
       const files: Entry[] = [
-        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion. Opening balances are included only if entered.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nReconciliation is only the one-to-one payment matches you confirmed; no fees, FX, partial payments or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices (those cleared by credit notes or advances are left out; unused supplier advances are listed; amounts credited after payment are on account 1200) and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
+        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion. Opening balances are included only if entered.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nReconciliation is only the one-to-one payment matches you confirmed; plus payments against the opening amount owed; no fees, FX, partial payments of an invoice or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices (those cleared by credit notes or advances are left out; unused supplier advances are listed; amounts credited after payment are on account 1200) and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
         { name: "ledger.csv", data: Buffer.from(this.ledgerCsv(from, to)) },
         { name: "trial-balance.csv", data: csv("currency,account_code,account_name,net_debit_as_of_end", [...balance.values()]
           .sort((a, b) => (a.currency + a.code < b.currency + b.code ? -1 : 1)).map((v) => [v.currency, v.code, v.name, formatAmount(v.net)]), 3) },
@@ -836,11 +923,17 @@ export class Books {
           ...bank.flatMap((t) => {
             const m = matchOf.get(rowKey(t.upstream_id, t.currency));
             const advanced = advances.some((a) => a.upstream_id === t.upstream_id && a.currency === t.currency);
-            return !m && !advanced && inPeriod(t.booked_date) ? [["bank_unreconciled", t.upstream_id, describe(t)]] : [];
+            const opening = openingPaid.some((p) => p.upstream_id === t.upstream_id && p.currency === t.currency);
+            return !m && !advanced && !opening && inPeriod(t.booked_date) ? [["bank_unreconciled", t.upstream_id, describe(t)]] : [];
           }),
           ...matched.flatMap((m) => {
             const t = rows.get(rowKey(m.upstream_id, m.currency))!;
             return m.revision !== t.revision && (inPeriod(t.booked_date) || inPeriod(m.date))
+              ? [["bank_changed_after_match", t.upstream_id, describe(t)]] : [];
+          }),
+          ...openingPaid.flatMap((p) => {
+            const t = rows.get(rowKey(p.upstream_id, p.currency))!;
+            return p.revision !== t.revision && (inPeriod(t.booked_date) || inPeriod(p.date))
               ? [["bank_changed_after_match", t.upstream_id, describe(t)]] : [];
           }),
           ...advances.flatMap((a) => {
