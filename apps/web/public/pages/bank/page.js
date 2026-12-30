@@ -120,13 +120,14 @@ export function createBank({ state, guard, refresh }) {
   }
 
   function openingUndo(t) {
-    const { id, date: paid } = t.openingPayment;
+    // The recorded amount: a later import can change what the row says.
+    const { id, amount, date: paid } = t.openingPayment;
     const date = Object.assign(document.createElement("input"), { type: "date", value: paid, min: paid });
     date.setAttribute("aria-label", `Reversal date for the payment ${t.description}`);
     const undo = el("button", "Reverse");
     undo.type = "button";
     undo.onclick = guard(async () => {
-      if (!confirm(`Undo the payment of ${t.currency} ${t.amount} against the opening amount owed, dated ${date.value}?`)) return;
+      if (!confirm(`Undo the payment of ${t.currency} ${amount} against the opening amount owed, dated ${date.value}?`)) return;
       await postJson(`/api/bank/opening-payment/${id}/reverse`, { date: date.value });
       say("Payment reversed.");
       await refresh();

@@ -100,3 +100,14 @@ test("the database refuses on its own when the app's check is skipped", () => {
   pay("late");
   done();
 });
+
+test("undo names the amount that was recorded, not what a later import says", () => {
+  const { books, pay, row, net, done } = temp([["a", "2026-01-10", "-30.00"]]);
+  const id = pay("a");
+  books.importRevolut(csv([["a", "2026-01-10", "-50.00"]]));
+  assert.equal(row("a").amount, "-50.00");
+  assert.equal(row("a").openingPayment!.amount, "30.00");
+  books.reverseOpeningPayment(id, "2026-01-10");
+  assert.equal(net()["2000"], "-100.00");
+  done();
+});

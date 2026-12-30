@@ -519,18 +519,18 @@ export class Books {
   }
 
   private paysOpening(t: ReturnType<Books["latestBank"]>[number]): boolean {
-    if (t.state !== "COMPLETED" || t.fee !== 0n || t.amount >= 0n || this.rowUse(t.upstream_id, t.currency) !== null) return false;
-    if (t.booked_date! < this.rowFreeFrom(t.upstream_id, t.currency)) return false;
+    if (t.state !== "COMPLETED" || t.fee !== 0n || t.amount >= 0n) return false;
     const opened = this.one<{ d: string }>(
       `SELECT e.accounting_date AS d FROM opening_balance o JOIN journal_entry e ON e.company_id = o.company_id AND e.id = o.entry_id
        WHERE o.company_id = ? AND o.currency = ? AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = o.company_id AND r.reverses_id = o.entry_id)`,
       this.company, t.currency);
-    return opened !== undefined && t.booked_date! > opened.d && -t.amount <= this.openingOwed(t.currency, t.booked_date!);
+    return opened !== undefined && t.booked_date! > opened.d && this.rowUse(t.upstream_id, t.currency) === null &&
+      t.booked_date! >= this.rowFreeFrom(t.upstream_id, t.currency) && -t.amount <= this.openingOwed(t.currency, t.booked_date!);
   }
 
   private openingPaymentOfRow(upstreamId: string, currency: string) {
-    return this.one<{ entry_id: string; date: string }>(
-      `SELECT p.entry_id, e.accounting_date AS date FROM active_opening_payment p JOIN journal_entry e ON e.company_id = p.company_id AND e.id = p.entry_id
+    return this.one<{ entry_id: string; amount: bigint; date: string }>(
+      `SELECT p.entry_id, p.amount, e.accounting_date AS date FROM active_opening_payment p JOIN journal_entry e ON e.company_id = p.company_id AND e.id = p.entry_id
        WHERE p.company_id = ? AND p.provider = 'revolut-csv' AND p.upstream_id = ? AND p.currency = ?`, this.company, upstreamId, currency);
   }
 
@@ -771,9 +771,9 @@ export class Books {
       const canRecordAdvance = usedAs === null && t.state === "COMPLETED" && t.amount < 0n && t.fee === 0n
         && t.booked_date !== null
         && t.booked_date >= this.rowFreeFrom(t.upstream_id, t.currency);
-      const paid = this.openingPaymentOfRow(t.upstream_id, t.currency);
+      const paid = usedAs === "opening payment" ? this.openingPaymentOfRow(t.upstream_id, t.currency) : undefined;
       return {
-        usedAs, canRecordAdvance, paysOpening: this.paysOpening(t), openingPayment: paid ? { id: paid.entry_id, date: paid.date } : null,
+        usedAs, canRecordAdvance, paysOpening: this.paysOpening(t), openingPayment: paid ? { id: paid.entry_id, amount: formatAmount(paid.amount), date: paid.date } : null,
         id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
         fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? byText.get(businessKey(t.description)) ?? suggestCategory(t.description),
         revision: Number(t.revision), changed: !t.category && t.previous !== null,
