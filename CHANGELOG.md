@@ -5,6 +5,8 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0-alpha.6] - 2026-12-30
+
 ### Added
 
 - Reports → Trial balance has an Opening balances card: enter what the bank held and what you owed suppliers before these books start, per currency, and reverse an entry to correct it.
