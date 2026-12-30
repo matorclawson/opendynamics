@@ -9,6 +9,7 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 - A bank payment of money you already owed when the books started can be recorded: on the Bank page press “Pays opening amount owed” on its row. Several payments can pay it down, never beyond it, and each can be undone. Opening balances with payments against them are reversed only after those are undone.
 - The accountant pack includes a balance sheet, `balance-sheet.csv`: assets, liabilities and equity per currency as of the end of the period.
+- The accountant pack includes a general ledger, `general-ledger.csv`: for each account, the balance brought forward and every line in the period with a running balance.
 
 ## [0.1.0-alpha.6] - 2026-12-30
 

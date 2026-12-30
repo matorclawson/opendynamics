@@ -69,6 +69,11 @@ test("pack holds period ledger, cumulative balance, linked originals, exceptions
     '"EUR","equity","3000","Opening balance equity","92.50"',
     '"EUR","equity","","Result to date","-20.00"',
     '"EUR","total_liabilities_and_equity","","","100.00"', ""].join("\r\n"));
+  // General ledger: brought forward, then each line with a running balance ending at the trial balance.
+  const general = unzip(books.accountantPack("2026-01-01", "2026-12-31")).get("general-ledger.csv")!.toString().split("\r\n");
+  assert.deepEqual(general.filter((l) => l.startsWith('"EUR","2000"')).map((l) => l.replace(/,"[0-9a-f-]{36}",/, ",ID,").replace(/"\d+",ID/, "SEQ,ID")), [
+    '"EUR","2000","Accounts payable","2026-01-01","","Brought forward","","","-17.50"',
+    '"EUR","2000","Accounts payable","2026-02-01",SEQ,ID,"0.00","10.00","-27.50"']);
   // reversal-only period: the net is a negative number, not text
   const old = books.documents().find((d) => d.review?.number === "1")!;
   books.reverse(old.id, "2027-01-05");

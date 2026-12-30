@@ -864,7 +864,8 @@ export class Books {
         Buffer.from([header, ...rows.map((r) => r.map((v, i) => (i === amountColumn ? `"${v}"` : cell(v))).join(","))].join("\r\n") + "\r\n");
       const report = this.expenseReport(from, to);
       const balance = new Map<string, { currency: string; code: string; name: string; type: string; net: bigint }>();
-      for (const r of this.ledgerRows("0001-01-01", to)) {
+      const history = this.ledgerRows("0001-01-01", to);
+      for (const r of history) {
         const key = JSON.stringify([r.currency, r.code]);
         const v = balance.get(key) ?? { currency: r.currency, code: r.code, name: r.name, type: r.type, net: 0n };
         v.net += r.debit - r.credit;
@@ -886,6 +887,16 @@ export class Books {
           [currency, "equity", "", "Result to date", formatAmount(result)],
           [currency, "total_liabilities_and_equity", "", "", formatAmount(result - sum(liabilities) - sum(equity))],
         ];
+      });
+      const general = accounts.flatMap((a) => {
+        const lines = history.filter((r) => r.currency === a.currency && r.code === a.code);
+        let net = lines.reduce((n, r) => (r.date < from ? n + r.debit - r.credit : n), 0n);
+        const head = [a.currency, a.code, a.name];
+        return [[...head, from, "", "Brought forward", "", "", formatAmount(net)],
+          ...lines.filter((r) => r.date >= from).map((r) => {
+            net += r.debit - r.credit;
+            return [...head, r.date, String(r.seq), r.entry, formatAmount(r.debit), formatAmount(r.credit), formatAmount(net)];
+          })];
       });
       // Reconciliation is reported as of the period end, like the trial balance. Bank row versions are
       // always the latest imported; there is no history of them by date.
@@ -918,10 +929,11 @@ export class Books {
       const docs = this.all<{ id: string; sha256: string; media_type: string }>(
         "SELECT id, sha256, media_type FROM document WHERE company_id = ? ORDER BY sha256", this.company);
       const files: Entry[] = [
-        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion. Opening balances are included only if entered.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nbalance-sheet.csv is per currency as of the period end, from ledger entries only: its bank figure is not a statement balance. No year has been closed, so Result to date covers every entry so far.\r\nReconciliation is only the one-to-one payment matches you confirmed; plus payments against the opening amount owed; no fees, FX, partial payments of an invoice or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices (those cleared by credit notes or advances are left out; unused supplier advances are listed; amounts credited after payment are on account 1200) and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
+        { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion. Opening balances are included only if entered.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nbalance-sheet.csv is per currency as of the period end, from ledger entries only: its bank figure is not a statement balance. No year has been closed, so Result to date covers every entry so far.\r\ngeneral-ledger.csv lists each account's balance brought forward to the period start and every line in the period, with a running balance (debits positive).\r\nReconciliation is only the one-to-one payment matches you confirmed; plus payments against the opening amount owed; no fees, FX, partial payments of an invoice or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices (those cleared by credit notes or advances are left out; unused supplier advances are listed; amounts credited after payment are on account 1200) and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
         { name: "ledger.csv", data: Buffer.from(this.ledgerCsv(from, to)) },
         { name: "trial-balance.csv", data: csv("currency,account_code,account_name,net_debit_as_of_end", accounts.map((v) => [v.currency, v.code, v.name, formatAmount(v.net)]), 3) },
         { name: "balance-sheet.csv", data: csv("currency,section,account_code,account_name,amount_as_of_end", sheet, 4) },
+        { name: "general-ledger.csv", data: csv("currency,account_code,account_name,date,seq,entry,debit,credit,net_debit_balance", general, 8) },
         { name: "expense-report.csv", data: csv("source,currency,category,total", [
           ...report.ledger.map((r) => ["ledger", r.currency, r.account, r.total]),
           ...report.bankOutflows.map((r) => ["bank_outflow", r.currency, r.account, r.total])], 3) },
