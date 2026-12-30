@@ -53,6 +53,22 @@ test("pack holds period ledger, cumulative balance, linked originals, exceptions
   const other = unzip(books.accountantPack("2027-01-01", "2027-12-31"));
   assert.doesNotMatch(other.get("unresolved.csv")!.toString(), /"bank_unreconciled","z"/);
   assert.match(files.get("trial-balance.csv")!.toString(), /"EUR","2000","Accounts payable","-20.00"/);
+  // Balance sheet: cumulative to the period end, both sides equal.
+  assert.equal(files.get("balance-sheet.csv")!.toString(), [
+    "currency,section,account_code,account_name,amount_as_of_end",
+    '"EUR","total_assets","","","0.00"',
+    '"EUR","liability","2000","Accounts payable","20.00"',
+    '"EUR","equity","","Result to date","-20.00"',
+    '"EUR","total_liabilities_and_equity","","","0.00"', ""].join("\r\n"));
+  books.setOpeningBalances({ date: "2025-11-30", currency: "EUR", balances: { bank: "100.00", payables: "7.50" } });
+  assert.equal(unzip(books.accountantPack("2026-01-01", "2026-12-31")).get("balance-sheet.csv")!.toString(), [
+    "currency,section,account_code,account_name,amount_as_of_end",
+    '"EUR","asset","1000","Bank","100.00"',
+    '"EUR","total_assets","","","100.00"',
+    '"EUR","liability","2000","Accounts payable","27.50"',
+    '"EUR","equity","3000","Opening balance equity","92.50"',
+    '"EUR","equity","","Result to date","-20.00"',
+    '"EUR","total_liabilities_and_equity","","","100.00"', ""].join("\r\n"));
   // reversal-only period: the net is a negative number, not text
   const old = books.documents().find((d) => d.review?.number === "1")!;
   books.reverse(old.id, "2027-01-05");
