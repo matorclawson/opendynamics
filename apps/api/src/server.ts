@@ -336,6 +336,19 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           if (!await approve({ documentId: o["bankId"], reviewVersion: o["revision"] })) throw new UserError("payment not approved", 403);
           return reply(201, books.recordAdvance({ bankId: o["bankId"], currency: o["currency"], revision: o["revision"], vendor: o["vendor"] }));
         }
+        if (path === "/api/bank/opening-payment") {
+          const o = await json(req, ["bankId", "currency", "revision"]);
+          if (typeof o["bankId"] !== "string" || typeof o["currency"] !== "string" || typeof o["revision"] !== "bigint")
+            throw new UserError("bankId and currency must be strings and revision an integer");
+          if (!await approve({ documentId: o["bankId"], reviewVersion: o["revision"] })) throw new UserError("payment not approved", 403);
+          return reply(201, books.payOpening({ bankId: o["bankId"], currency: o["currency"], revision: o["revision"] }));
+        }
+        const openingPayment = /^\/api\/bank\/opening-payment\/([0-9a-f-]{36})\/reverse$/.exec(path);
+        if (openingPayment) {
+          const { date } = await json(req, ["date"]);
+          if (typeof date !== "string") throw new UserError("date must be a string");
+          return reply(201, books.reverseOpeningPayment(openingPayment[1]!, date));
+        }
         const advance = /^\/api\/advances\/([0-9a-f-]{36})\/(apply|reverse)$/.exec(path);
         if (advance) {
           if (advance[2] === "apply") {

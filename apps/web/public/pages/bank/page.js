@@ -106,6 +106,38 @@ export function createBank({ state, guard, refresh }) {
     return [box];
   }
 
+  // The amount owed when the books started has no invoices behind it, so it is paid from the bank row alone.
+  function openingButton(t) {
+    const b = el("button", "Pays opening amount owed", "pays");
+    b.type = "button";
+    b.onclick = guard(async () => {
+      if (!confirm(`Record this bank row as paying the amount owed in the opening balances?\n${t.date} ${t.currency} ${t.amount} ${t.description}`)) return;
+      await postJson("/api/bank/opening-payment", { bankId: t.id, currency: t.currency, revision: t.revision });
+      say("Payment recorded.");
+      await refresh();
+    }, { reloadOnError: true });
+    return b;
+  }
+
+  function openingUndo(t) {
+    // The recorded amount: a later import can change what the row says.
+    const { id, amount, date: paid } = t.openingPayment;
+    const date = Object.assign(document.createElement("input"), { type: "date", value: paid, min: paid });
+    date.setAttribute("aria-label", `Reversal date for the payment ${t.description}`);
+    const undo = el("button", "Reverse");
+    undo.type = "button";
+    undo.onclick = guard(async () => {
+      if (!confirm(`Undo the payment of ${t.currency} ${amount} against the opening amount owed, dated ${date.value}?`)) return;
+      await postJson(`/api/bank/opening-payment/${id}/reverse`, { date: date.value });
+      say("Payment reversed.");
+      await refresh();
+    });
+    const fold = el("details", "", "undo"), controls = el("div", "", "actions");
+    controls.append(date, undo);
+    fold.append(el("summary", "Undo"), controls);
+    return fold;
+  }
+
   function advanceControls(t, key) {
     const box = el("span", "", "advance");
     const show = () => {
@@ -240,6 +272,8 @@ export function createBank({ state, guard, refresh }) {
     if (t.changed) td.append(el("small", "changed: confirm again"));
     if (t.usedAs) td.append(el("span", t.usedAs, "zeo-stamp ok"));
     td.append(...paysControls(t));
+    if (t.paysOpening) td.append(openingButton(t));
+    if (t.openingPayment) td.append(openingUndo(t));
     if (t.canRecordAdvance) td.append(advanceControls(t, key));
     return td;
   }
