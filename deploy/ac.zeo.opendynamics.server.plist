@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>ac.zeo.opendynamics.server</string>
+<key>UserName</key><string>_zs-opendynamics</string>
+<key>ProgramArguments</key><array><string>/opt/ac.zeo/apps/ac.zeo.opendynamics/current/opendynamics</string><string>server</string></array>
+<key>EnvironmentVariables</key><dict>
+<key>OPENDYNAMICS_DATA</key><string>/private/var/db/ac.zeo/opendynamics</string>
+<key>OPENDYNAMICS_LOGS</key><string>/Library/Logs/ac.zeo/opendynamics</string>
+</dict>
+<key>Umask</key><integer>63</integer>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+</dict></plist>

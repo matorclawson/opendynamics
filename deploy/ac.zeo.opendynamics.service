@@ -4,22 +4,27 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=opendynamics
-Group=opendynamics
+User=ac-zeo-opendynamics
+Group=ac-zeo-opendynamics
 # /var/lib/ac.zeo/ac.zeo.opendynamics: the books, the originals and the passkeys.
 StateDirectory=ac.zeo/ac.zeo.opendynamics
 StateDirectoryMode=0700
+RuntimeDirectory=ac.zeo.opendynamics
+RuntimeDirectoryMode=0700
 Environment=OPENDYNAMICS_DATA=/var/lib/ac.zeo/ac.zeo.opendynamics
 # Lets Settings, Updates ask ac.zeo.opendynamics-upgrade.path for an upgrade.
 Environment=OPENDYNAMICS_INSTALL=/opt/ac.zeo/apps/ac.zeo.opendynamics
 Environment=OPENDYNAMICS_LOGS=/var/log/ac.zeo/opendynamics
-Environment=OPENDYNAMICS_RELEASE_KEY=/etc/ac.zeo/opendynamics/release-public.pem
+Environment=OPENDYNAMICS_RELEASE_KEY=/etc/ac.zeo/trust/release-trust.pub
 Environment=OPENDYNAMICS_PORT=4173
 Environment=OPENDYNAMICS_PREVIEW_PORT=4174
 # OPENDYNAMICS_URL and OPENDYNAMICS_PREVIEW_URL: this server's own addresses, written at install. Without the file
 # the service does not start.
-EnvironmentFile=/etc/ac.zeo/opendynamics/env
-ExecStart=/usr/bin/node /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/cli.ts server
+EnvironmentFile=-/etc/ac.zeo/opendynamics/env
+EnvironmentFile=-/etc/ac.zeo/apps/ac.zeo.opendynamics/env
+LogsDirectory=ac.zeo/opendynamics
+LogsDirectoryMode=0750
+ExecStart=/opt/ac.zeo/apps/ac.zeo.opendynamics/current/opendynamics server
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=true

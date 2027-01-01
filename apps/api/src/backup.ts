@@ -2,7 +2,7 @@
 // refers to, with a SHA-256 manifest written last. Unencrypted, like the source. A manifest detects
 // damage, not deliberate rewriting of both the files and the manifest.
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase, migrate, APPLICATION_ID } from "../../../packages/store/src/index.ts";
@@ -11,7 +11,7 @@ const DB = "books.sqlite", MANIFEST = "manifest.json";
 const hashFile = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex");
 const sync = (p: string) => { const fd = openSync(p, "r"); try { fsyncSync(fd); } finally { closeSync(fd); } };
 
-export interface Manifest { database: string; originals: string[] }
+export interface Manifest { database: string; originals: string[]; operations?:string }
 
 function emptyDirectory(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -25,7 +25,7 @@ function filling<T>(dir: string, write: () => T): T {
   emptyDirectory(dir);
   try { return write(); }
   catch (e) {
-    for (const name of [MANIFEST, DB, "objects"]) rmSync(join(dir, name), { recursive: true, force: true });
+    for (const name of [MANIFEST, DB, "operations.sqlite","operations.required","objects"]) rmSync(join(dir, name), { recursive: true, force: true });
     throw e;
   }
 }
@@ -43,22 +43,52 @@ function originalsIn(database: string): string[] {
   finally { db.close(); }
 }
 
-/** Safe while the app is running: rows are snapshotted first, and originals are written before rows and never removed. */
+/** Managed books require a maintenance window. Keep the data fences for external writers. */
 export function backup(dataDir: string, destination: string): Manifest {
   const source = join(dataDir, DB);
   if (!existsSync(source)) throw new Error(`no books at ${source}`);
+  const leasePath=join(dataDir,"server-lease.sqlite");
+  const file=lstatSync(leasePath,{throwIfNoEntry:false});
+  if(file&&(!file.isFile()||file.nlink!==1))throw Error("unsafe service lease");
+  let lease=file?openDatabase(leasePath):undefined;
+  try{
+    try{lease?.exec("PRAGMA busy_timeout=0; BEGIN EXCLUSIVE")}
+    catch{throw Error("backup requires a stopped server and an available service lease")}
+    return snapshotPair(dataDir,source,destination,()=>{lease?.close();lease=undefined});
+  }finally{lease?.close()}
+}
+function snapshotPair(dataDir:string,source:string,destination:string,release:()=>void):Manifest{
   return filling(destination, () => {
     const snapshot = join(destination, DB);
+    const fence=openDatabase(source);
     const db = openDatabase(source);
+    let copied:string|undefined;
     try {
+      fence.exec("PRAGMA busy_timeout=5000; BEGIN; SELECT count(*) FROM sqlite_schema");
+      const op=join(dataDir,"operations.sqlite");
+      const f=lstatSync(op,{throwIfNoEntry:false});
+      if(!f&&existsSync(join(dataDir,"operations.required")))throw Error("missing receipt database");
+      if(f){
+        if(!f.isFile()||f.nlink!==1)throw Error("unsafe receipt database");
+        fence.prepare("ATTACH DATABASE ? AS ops").run(op);
+        fence.exec("SELECT count(*) FROM ops.sqlite_schema");
+        for(const name of ["main","ops"])if(fence.prepare("PRAGMA "+name+".journal_mode").get()?.journal_mode!=="delete")throw Error("backup requires rollback journaling");
+      }
       db.exec("PRAGMA busy_timeout = 5000"); // wait out a posting in progress
       db.prepare("VACUUM INTO ?").run(snapshot);
-    } finally { db.close(); }
+      if(f){
+        const aux=openDatabase(op),target=join(destination,"operations.sqlite");
+        try{aux.prepare("VACUUM INTO ?").run(target)}finally{aux.close()}
+        chmodSync(target,0o600);sync(target);copied=target;
+      }
+    } finally { db.close();fence.close(); }
+    release();
+    const operations=copied?hashFile(copied):undefined;
     chmodSync(snapshot, 0o600);
     sync(snapshot);
     const originals = originalsIn(snapshot);
     for (const sha of originals) copyVerified(join(dataDir, "objects", sha), join(destination, "objects", sha), sha);
-    const manifest: Manifest = { database: hashFile(snapshot), originals };
+    const manifest: Manifest = { database: hashFile(snapshot), originals,operations };
     writeFileSync(join(destination, MANIFEST), JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600, flush: true });
     sync(join(destination, "objects"));
     sync(destination);
@@ -72,6 +102,8 @@ export function verify(directory: string): Manifest {
   if (!existsSync(join(directory, MANIFEST))) throw new Error("no manifest: the backup is incomplete or not a backup");
   const manifest = JSON.parse(readFileSync(join(directory, MANIFEST), "utf8")) as Manifest | null;
   if (typeof manifest?.database !== "string" || !Array.isArray(manifest.originals)) throw new Error("manifest is malformed");
+  const op=join(directory,"operations.sqlite");
+  if(manifest.operations!==undefined?hashFile(op)!==manifest.operations:existsSync(op))throw new Error("agent receipt digest mismatch");
   if (hashFile(join(directory, DB)) !== manifest.database) throw new Error("database does not match the manifest");
   const scratch = mkdtempSync(join(tmpdir(), "od-verify-"));
   try {
@@ -100,6 +132,10 @@ export function restore(directory: string, dataDir: string): Manifest {
   const manifest = verify(directory);
   return filling(dataDir, () => {
     for (const sha of manifest.originals) copyVerified(join(directory, "objects", sha), join(dataDir, "objects", sha), sha);
+    if(manifest.operations){
+      copyVerified(join(directory,"operations.sqlite"),join(dataDir,"operations.sqlite"),manifest.operations);
+      writeFileSync(join(dataDir,"operations.required"),"v1\n",{flag:"wx",mode:0o600,flush:true});
+    }
     copyVerified(join(directory, DB), join(dataDir, DB), manifest.database);
     sync(join(dataDir, "objects"));
     sync(dataDir);

@@ -82,6 +82,7 @@ function keep(dataDir: string, copy: string, stamp: string): Manifest {
       seal(join("objects", sha), sha);
     }
     seal("books.sqlite", manifest.database);
+    if(manifest.operations)seal("operations.sqlite",manifest.operations);
     writeFileSync(join(copy, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600, flush: true });
     for (const folder of [join(copy, "objects"), copy, join(copy, "..")]) flush(folder);
     return manifest;
@@ -93,8 +94,8 @@ function keep(dataDir: string, copy: string, stamp: string): Manifest {
  * names SQLite reads together. The replacement is made and checked aside and takes the place by one rename, so the
  * database is never half written. Originals are never removed.
  */
-function putBack(dataDir: string, saved: Buffer, stamp: string, publish: typeof renameSync): void {
-  const books = join(dataDir, "books.sqlite"), failed = `${books}.failed-${stamp}`, next = `${books}.restoring-${stamp}`;
+function putBack(dataDir: string, saved: Buffer, stamp: string, publish: typeof renameSync, name="books.sqlite"): void {
+  const books = join(dataDir, name), failed = `${books}.failed-${stamp}`, next = `${books}.restoring-${stamp}`;
   for (const suffix of ["", "-wal", "-journal"]) if (existsSync(books + suffix)) copyFileSync(books + suffix, failed + suffix, constants.COPYFILE_EXCL);
   // Opened before the `try`: a name already taken is someone else's file, and is left as it is.
   const made = openSync(next, "wx", 0o600);
@@ -109,8 +110,8 @@ function putBack(dataDir: string, saved: Buffer, stamp: string, publish: typeof 
   }
 }
 
-export async function upgrade({ root, dataDir, key, service, get = fetch, now = Date.now, publish = renameSync, locked, logs = root, backups = join(root, "backups"), write = (run: Run) => note(logs, run) }:
-  { root: string; dataDir: string; key: KeyObject; service: Service; get?: typeof fetch; now?: () => number; publish?: typeof renameSync; locked?: () => void; write?: (run: Run) => void; logs?: string; backups?: string }): Promise<Release> {
+export async function upgrade({ root, dataDir, key, service, stage=stageUpdate, get = fetch, now = Date.now, publish = renameSync, locked, logs = root, backups = join(root, "backups"), write = (run: Run) => note(logs, run) }:
+  { root: string; dataDir: string; key: KeyObject; service: Service; stage?:typeof stageUpdate; get?: typeof fetch; now?: () => number; publish?: typeof renameSync; locked?: () => void; write?: (run: Run) => void; logs?: string; backups?: string }): Promise<Release> {
   const current = join(root, "current"), lock = join(root, lockFile);
   try { writeFileSync(lock, `${process.pid}\n`, { flag: "wx" }); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
@@ -129,7 +130,7 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
       const before = readlinkSync(current), from = releaseAt(current);
       running = from.version;
       // Downloaded and verified while the old version still serves.
-      return { before, from, to: await stageUpdate(key, from.version, join(root, "releases"), get) };
+      return { before, from, to: await stage(key, from.version, join(root, "releases"), get) };
     })().catch((e: Error) => {
       write({ at: new Date(now()).toISOString(), event: "not installed", ...(running && { from: running }), why: e.message });
       throw e;
@@ -165,7 +166,13 @@ export async function upgrade({ root, dataDir, key, service, get = fetch, now = 
             // Read as root, from where only root writes.
             const saved = readFileSync(join(copy, "books.sqlite"));
             if (sha256(saved) !== kept!.database) throw new Error("the backup does not match what was saved");
-            asOwner(dataDir, () => putBack(dataDir, saved, stamp, publish));
+            const ops=kept!.operations?readFileSync(join(copy,"operations.sqlite")):undefined;
+            if(ops&&sha256(ops)!==kept!.operations)throw new Error("receipt backup mismatch");
+            asOwner(dataDir, () => {
+              if(ops)putBack(dataDir,ops,stamp,publish,"operations.sqlite");
+              else if(existsSync(join(dataDir,"operations.sqlite")))throw new Error("unexpected receipts after upgrade, inspect before restoring");
+              putBack(dataDir, saved, stamp, publish);
+            });
           });
       }
       // Books that could not be put back are not served: the service stays stopped for the operator.

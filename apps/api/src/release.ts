@@ -7,7 +7,7 @@ import { verify, type KeyObject } from "node:crypto";
 import { parseStrictJson } from "../../../packages/ledger/src/strict-json.ts";
 
 export const manifestSchema = "zeo.release-manifest/v1";
-export const product = "opendynamics";
+export const product = "ac.zeo.opendynamics";
 export const manifestName = "MANIFEST.json";
 /** The file a released archive carries in place of a git checkout. */
 export const releaseFile = "RELEASE.json";
@@ -26,7 +26,7 @@ export const signedBy = (key: KeyObject, bytes: Buffer, signature: string) =>
   verify(null, bytes, key, Buffer.from(signature.trim(), "base64"));
 
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
-const COMMIT = /^[a-f0-9]{40}$/;
+const COMMIT = /^([a-f0-9]{12}|[a-f0-9]{40})$/;
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
 
 function members(value: unknown, names: string[], what: string): Record<string, unknown> {
@@ -59,6 +59,7 @@ export function parseManifest(text: string): Manifest {
   if (m["schema"] !== manifestSchema) throw new Error("Unknown manifest version");
   if (m["product"] !== product) throw new Error("The manifest is for another product");
   const { version } = release(m);
+  if(String(m.commit).length!==40)throw new Error("expected full source commit");
   const source = members(members(m["artifacts"], ["source"], "artifacts")["source"], ["file", "sha256", "sig_file"], "source");
   const name = archiveName(version);
   if (source["file"] !== name || source["sig_file"] !== `${name}.sig`) throw new Error(`source does not name ${name} and its signature`);

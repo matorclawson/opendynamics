@@ -1,0 +1,42 @@
+[
+  [
+    "UPDATE account SET name='x'",
+    "account is immutable"
+  ],
+  [
+    "DELETE FROM expense_review",
+    "expense evidence is immutable"
+  ],
+  [
+    "DELETE FROM document",
+    "document is immutable"
+  ],
+  [
+    "INSERT INTO journal_line VALUES('dreamhuggers','e',1,'software',1,0);INSERT INTO journal_entry VALUES('dreamhuggers','e',1,'EUR','2026-01-01','x',NULL);",
+    "journal needs at least two lines"
+  ],
+  [
+    "INSERT INTO journal_line VALUES('dreamhuggers','e',1,'software',1,0);INSERT INTO journal_line VALUES('dreamhuggers','e',3,'payables',0,1);INSERT INTO journal_entry VALUES('dreamhuggers','e',1,'EUR','2026-01-01','x',NULL);",
+    "journal line numbers must be contiguous from 1"
+  ],
+  [
+    "INSERT INTO journal_line VALUES('dreamhuggers','e',1,'software',1,0);INSERT INTO journal_line VALUES('dreamhuggers','e',2,'payables',0,2);INSERT INTO journal_entry VALUES('dreamhuggers','e',1,'EUR','2026-01-01','x',NULL);",
+    "journal is not balanced"
+  ],
+  [
+    "INSERT INTO journal_line VALUES('dreamhuggers','e',1,'software',1,0);INSERT INTO journal_line VALUES('dreamhuggers','e',2,'payables',0,1);INSERT INTO journal_entry VALUES('dreamhuggers','e',3,'EUR','2026-01-01','x',NULL);",
+    "sequence must be next in company"
+  ],
+  [
+    "INSERT INTO journal_line VALUES('dreamhuggers','e',1,'software',1,0);INSERT INTO journal_line VALUES('dreamhuggers','e',1,'software',1,0);",
+    "journal line already exists"
+  ],
+  [
+    "INSERT INTO journal_line VALUES('dreamhuggers','e',1,'software',1,0);INSERT INTO journal_line VALUES('dreamhuggers','e',2,'payables',0,1);INSERT INTO journal_entry VALUES('dreamhuggers','e',1,'EUR','2026-01-01','x',NULL);DELETE FROM journal_entry",
+    "journal is immutable"
+  ],
+  [
+    "INSERT INTO journal_line VALUES('dreamhuggers','e',1,'software',1,0);INSERT INTO journal_line VALUES('dreamhuggers','e',2,'payables',0,1);INSERT INTO journal_entry VALUES('dreamhuggers','e',1,'EUR','2026-01-01','x',NULL);INSERT INTO journal_line VALUES('dreamhuggers','e',3,'payables',0,1);",
+    "journal entry already posted"
+  ]
+]

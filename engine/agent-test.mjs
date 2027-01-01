@@ -1,0 +1,161 @@
+import {authenticator} from "../apps/api/test/authenticator.ts";
+import {spawn,spawnSync} from "node:child_process";
+import {once} from "node:events";
+import {mkdtempSync,readFileSync,existsSync,writeFileSync,rmSync,statSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join,resolve} from "node:path";
+import assert from "node:assert/strict";
+import {setTimeout as delay} from "node:timers/promises";
+import {DatabaseSync} from "node:sqlite";
+const bin=resolve(process.env.CARGO_TARGET_DIR??"target","debug/opendynamics");
+const root=mkdtempSync(join(tmpdir(),"od-agent-")),p=join(root,"agent.json"),data=join(root,"books");
+const port=20000+Math.floor(Math.random()*12000),server="http://127.0.0.1:"+port,origin="http://localhost:"+port;
+const env={...process.env,OPENDYNAMICS_DATA:data,OPENDYNAMICS_PORT:String(port),OPENDYNAMICS_PREVIEW_PORT:String(port+1)};
+const {build}=await import("../scripts/platform-release.ts");
+const {platforms}=await import("../apps/api/src/platform.ts");
+const {generateKeyPairSync}=await import("node:crypto");
+const {mkdirSync}=await import("node:fs");
+const keys=generateKeyPairSync("ed25519");
+env.OPENDYNAMICS_RELEASE_KEY=join(root,"trust");env.OPENDYNAMICS_BUNDLE=join(root,"bundle");
+writeFileSync(env.OPENDYNAMICS_RELEASE_KEY,keys.publicKey.export({type:"spki",format:"pem"}));
+for(const name of platforms){mkdirSync(join(root,name));writeFileSync(join(root,name,"opendynamics"),name)}
+build(root,env.OPENDYNAMICS_BUNDLE,"1.2.3","a".repeat(12),"2026-12-30T00:00:00Z",keys.privateKey);
+let host=spawn(bin,["server"],{env,detached:true,stdio:["ignore","pipe","inherit"]});
+let log="",token;
+host.stdout.on("data",b=>log+=b);
+async function wait(predicate){for(let i=0;i<200;i++){if(predicate())return;await delay(50)}throw new Error("timeout")}
+async function post(path,o,status=200){
+ const r=await fetch(origin+"/api/"+path,{method:"POST",headers:{"content-type":"application/json","x-opendynamics":"1",origin,...(token?{authorization:"Bearer "+token}:{})},body:JSON.stringify(o)});
+ const v=await r.json();assert.equal(r.status,status,v.error);return v;
+}
+const a=authenticator();
+async function pair(profile,role){
+ const cli=spawn(bin,["pair","--server",server,"--id",role,"--role",role,"--profile",profile]);
+ let output="";cli.stderr.on("data",b=>output+=b);
+ const end=once(cli,"exit");
+ await wait(()=>existsSync(profile+".request")||cli.exitCode!==null);
+ assert.equal(cli.exitCode,null,output);
+ const {request_code,pubkey_fingerprint,host_fingerprint}=JSON.parse(readFileSync(profile+".request"));
+ const {view,options}=await post("devices/inspect",{request_code});
+ assert.equal(view.pubkey_fingerprint,pubkey_fingerprint);assert.equal(view.host_fingerprint,host_fingerprint);
+ const {code_2}=await post("devices/approve",{request_code,...a.get(options.challenge,origin)});
+ cli.stdin.end(code_2+"\n");
+ assert.equal((await end)[0],0,output);
+ assert(!output.includes(code_2)&&!output.includes(request_code));
+ for(const file of [profile,profile+".key"])assert.equal(statSync(file).mode&511,384);
+ return pubkey_fingerprint;
+}
+function call(args,code=0,input="",profile=p){
+ const x=spawnSync(bin,[...args,"--profile",profile,"--json"],{input,encoding:"utf8",env});
+ assert.equal(x.status,code,args.join(" ")+" "+x.stderr);
+ return JSON.parse(code?x.stderr:x.stdout);
+}
+try{
+ await wait(()=>log.includes("setup code:"));
+ const code=log.match(/setup code: (\S+)/)[1];
+ const options=await post("auth/enroll-options",{code});
+ token=(await post("auth/enroll",{code,...a.create(options.challenge,origin),name:"test"})).token;
+ await post("oidc/options",{invite:"fixture"},503);
+ const verified=await post("updates/check",{});assert.equal(verified.verified,true);
+ await post("updates/options",{manifest:verified.manifest_sha256},403);
+ const options2=await post("auth/offline-options",{});
+ const {codes}=await post("auth/offline-create",a.get(options2.challenge,origin));
+ assert.equal(codes.length,8);
+ const {challenge,secret}=await post("auth/recover-start",{});
+ const one={challenge,secret,code:codes[0]};
+ const confirm=await post("auth/offline-redeem",one);
+ assert.equal(confirm.token.length,32);await post("auth/offline-redeem",one,403);
+ const fp=await pair(p,"bookkeeper");
+ const reader=join(root,"reader.json");await pair(reader,"reader");
+ const oldPid=host.pid;
+ const second=spawnSync(bin,["server"],{env:{...env,OPENDYNAMICS_PORT:String(port+10),OPENDYNAMICS_PREVIEW_PORT:String(port+11)},timeout:3000,encoding:"utf8"});
+ assert.match(second.stderr,/another server holds/);
+ assert.equal(statSync(join(data,"host_identity.ed25519")).mode&511,384);
+ const pre=call(["status"]);
+ const died=once(host,"exit");process.kill(oldPid,"SIGKILL");await died;
+ log="";host=spawn(bin,["server"],{env,detached:true,stdio:["ignore","pipe","inherit"]});
+ host.stdout.on("data",b=>log+=b);
+ await wait(()=>log.includes("OpenDynamics on"));
+ assert.equal(call(["status"]).key_id,pre.key_id);
+ const opts=await post("auth/sign-in-options",{});
+ token=(await post("auth/sign-in",a.get(opts.challenge,origin))).token;
+ const v=call(["status"]).book_version;
+ const f=join(root,"invoice.pdf");writeFileSync(f,"%PDF-1.4\nsynthetic");
+ const upload=["docs","upload",f,"--expected-version",v,"--vendor","Vendor","--invoice-no","one","--date","2026-01-01","--amount","12.34","--currency","GBP","--expense-account","office"];
+ call(upload,3,"",reader);
+ const up=call(upload);
+ assert.deepEqual(call(upload),up);
+ assert.equal(call(["docs","verify",up.result.id]).verified,true);
+ assert.equal(call(["docs","list","--limit","1"]).items.length,1);
+ call([...upload,"--request-id","stale"],4);
+ const body=JSON.stringify({document_id:up.result.id,review_version:1,amount_minor:1234,currency:"GBP"});
+ const scope=call(["docs","show",up.result.id]).entity_version;
+ const args=["entries","post","--expected-version",scope,"--stdin-json"];
+ const intake=join(root,"intake.json");await pair(intake,"intake");
+ const f2=join(root,"second.pdf");writeFileSync(f2,"%PDF-1.4\nsecond");
+ const up2=call(upload.map(x=>x===v?pre.upload_version:x===f?f2:x==="one"?"two":x),0,"",intake);
+ const secondArgs=args.map(x=>x===scope?call(["docs","show",up2.result.id]).entity_version:x);
+ const body2=body.replace(up.result.id,up2.result.id);
+ call(secondArgs,3,body2,intake);
+ const postAsync=async(argv,input)=>{
+   const child=spawn(bin,[...argv,"--profile",p,"--json"],{env});
+   let out="",errors="";child.stdout.on("data",b=>out+=b);child.stderr.on("data",b=>errors+=b);
+   const exit=once(child,"close");child.stdin.end(input);
+   assert.equal((await exit)[0],0,errors);return JSON.parse(out);
+ };
+ call(args.map(x=>x===scope?up.book_version:x),4,body);
+ call(["logout"],0,"",intake);
+ for(const v of ["-0","9007199254740993",'"9223372036854775808"','"01234"'])call(args,2,body.replace("1234",v));
+ call(args,2,body.replace("1234","1234.0"));call(args,2,body.replace("1234",'1234,"amount_minor":1234'));
+ const [posted]=await Promise.all([postAsync(args,body),postAsync(secondArgs,body2.replace("1234",'"1234"'))]);
+ assert.deepEqual(call(args,0,body),posted);
+ call([...args,"--request-id","other"],4,body);
+ assert.equal(call(["entries","show",posted.result.entryId]).lines.length,2);
+ for(const r of ["ledger","trial-balance","balance-sheet","general-ledger","expenses","unresolved"])assert(Array.isArray(call(["reports",r]).items));
+ const out=join(root,"pack.zip");call(["reports","pack","--from","2026-01-01","--to","2026-12-31","--out",out]);
+ const local=spawnSync(bin,["pack",data,"2026-01-01","2026-12-31"],{env});
+ assert.equal(local.status,0,local.stderr.toString());assert(local.stdout.equals(readFileSync(out)));
+ const file=join(root,"bank.csv");writeFileSync(file,"ID,Date completed (UTC),State,Description,Amount,Fee,Payment currency\np,2026-01-03,COMPLETED,Vendor,-12.34,0,GBP\n");
+ const matchScope=call(["docs","show",up.result.id]).entity_version;
+ assert.equal(pre.bank_stream_version,call(["status"]).bank_stream_version);
+ const importArgs=["bank","import",file,"--expected-version",pre.bank_stream_version];
+ const bank=call(importArgs);assert.deepEqual(call(importArgs),bank);
+ call([...importArgs,"--request-id","stale-bank"],4);
+ const imported=call(["status"]).bank_stream_version;
+ assert.notEqual(imported,pre.bank_stream_version);
+ const match=call(["bank","match","p","--revision","1","--document",up.result.id,"--expected-version",matchScope]);
+ const matched=call(["status"]).bank_stream_version;
+ assert.notEqual(matched,imported);
+ call(["entries","reverse",match.result.entryId,"--date","2026-01-04","--reason","wrong payment","--expected-version",call(["entries","show",match.result.entryId]).entity_version]);
+ assert(![imported,matched].includes(call(["status"]).bank_stream_version));
+ const ledger=new DatabaseSync(join(data,"books.sqlite"),{readOnly:true});
+ assert.equal(ledger.prepare("SELECT reviewer FROM expense_review WHERE document_id=?").get(up.result.id).reviewer,"device:bookkeeper");ledger.close();
+ const db=new DatabaseSync(join(data,"operations.sqlite"),{readOnly:true});
+ assert.equal(db.prepare("SELECT count(*) n FROM receipt WHERE actor='bookkeeper'").get().n,6);db.close();
+ call(["devices","list"],3);
+ const admin=join(root,"admin.json");
+ await pair(admin,"admin");
+ const list=call(["devices","list"],0,"",admin);
+ assert.equal(list.items.length,4);
+ call(["devices","revoke",fp,"--expected-version","stale"],4,"",admin);
+ call(["devices","revoke",fp,"--expected-version",list.device_version],0,"",admin);
+ call(["status"],3);
+ await post("devices/revoke",{key_id:list.items.find(d=>d.role==="admin").pubkey_fingerprint});
+ call(["status"],3,"",admin);
+ const snapshot=join(root,"snapshot"),back=join(root,"restored");
+ call(["logout"],0,"",reader);assert(!existsSync(reader+".key"));
+ for(const [cmd,args] of [[bin,["backup",snapshot]],[process.execPath,["../apps/api/src/cli.ts","backup",snapshot]]]){
+   const refused=spawnSync(cmd,args,{env,encoding:"utf8"});
+   assert.match(refused.stderr,/stopped server/);assert(!existsSync(snapshot));
+ }
+ const stopped=once(host,"exit");host.kill();await stopped;
+ await (await import("./chunk-test.mjs")).chunkTest({data,bin,p,port,out,env});
+ mkdirSync(back,{mode:0o700});
+ for(const args of [["backup",snapshot],["verify",snapshot],["restore",snapshot,back]]){
+ const x=spawnSync(bin,args,{env,encoding:"utf8"});assert.equal(x.status,0,x.stderr);
+ }
+ assert(existsSync(join(back,"operations.sqlite")));assert(!existsSync(join(back,"devices.sqlite")));assert(!existsSync(join(back,"host_identity.ed25519")));assert(existsSync(join(back,"operations.required")));
+ writeFileSync(join(snapshot,"operations.sqlite"),"bad");
+ assert.notEqual(spawnSync(bin,["verify",snapshot],{env}).status,0);
+ console.log("PASS bank-scoped replay and drift, maintenance lease, kill/restart, exclusivity, four roles, disjoint scoped posts, scoped writes, retry, stale conflict, strict money, reports, pack equality, bank match, reversal, audit, revoke, logout");
+}finally{try{process.kill(-host.pid,"SIGTERM")}catch{}rmSync(root,{recursive:true,force:true})}

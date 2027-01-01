@@ -22,7 +22,9 @@ export function parseStrictJson(text: string, limits: StrictJsonLimits = {}): un
     while (i < text.length && text[i] !== '"') { if (text[i] === "\\") i++; i++; }
     if (i >= text.length) err("unterminated string");
     i++;
-    return JSON.parse(text.slice(start, i)) as string;
+    const decoded=JSON.parse(text.slice(start,i)) as string;
+    if(!decoded.isWellFormed())return err("unpaired surrogate");
+    return decoded;
   };
   const value = (): unknown => {
     ws();
@@ -68,6 +70,7 @@ export function parseStrictJson(text: string, limits: StrictJsonLimits = {}): un
     const m = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(text.slice(i));
     if (!m) return err("unexpected token");
     i += m[0].length;
+    if (m[0] === "-0") return err("negative zero");
     if (/^-?\d+$/.test(m[0])) return BigInt(m[0]);
     if (/^-?[\d.eE+-]+$/.test(m[0])) throw new RangeError(`non-integer number ${m[0]} rejected at intake`);
     return JSON.parse(m[0]);

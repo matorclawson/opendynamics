@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
@@ -168,7 +170,7 @@ test("an upgrade switches only to a release that answers, and otherwise puts cod
   assert.equal(history().at(-1), "not installed");
 });
 
-test("root works among the books as their owner, and is root again afterwards", () => {
+test("root works among the books as their owner, and is root again afterwards", (t) => {
   const calls: unknown[][] = [];
   const self = {
     getuid: () => 0, geteuid: () => 0, getegid: () => 0, getgroups: () => [0, 4],
@@ -183,6 +185,13 @@ test("root works among the books as their owner, and is root again afterwards", 
     assert.throws(() => asOwner(dir, () => { calls.push(["work"]); throw new Error("work failed"); }, self), /work failed/);
     assert.deepEqual(calls, [["groups", [gid]], ["gid", gid], ["uid", uid], ["work"], ["uid", 0], ["gid", 0], ["groups", [0, 4]]]);
     calls.length = 0;
+    // A user namespace can map / to a non-root UID. Keep testing the refusal there too.
+    if (statSync("/").uid !== 0) {
+      const original = fs.statSync;
+      const mock = t.mock.method(fs, "statSync", (path: string) => path === "/" ? { uid: 0, gid: 0 } : original(path));
+      syncBuiltinESMExports();
+      t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+    }
     assert.throws(() => asOwner("/", () => calls.push(["work"]), self), /belongs to root/);
     assert.deepEqual(calls, []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -200,7 +209,7 @@ test("a link planted among the books gets the app nothing of root's", { skip: pr
   await assert.rejects(upgrade({ root, dataDir, key: publicKey, service, get, now: () => at }), /failed/);
   assert.equal(readFileSync(victim, "utf8"), "only root's");
   assert.deepEqual([lstatSync(victim).uid, lstatSync(victim).mode & 0o777], [0, 0o600]);
-  assert.equal(statSync(join(root, "history.jsonl")).mode & 0o777, 0o644);
+  assert.equal(statSync(join(root, "history.jsonl")).mode & 0o777, 0o640);
 });
 
 test("the app cannot change the backup its books are restored from", { skip: process.getuid?.() !== 0 && "needs root" }, async (t) => {
@@ -304,7 +313,7 @@ test("on a server the history and the backups are in folders of their own, and t
   await upgrade({ root, dataDir, key: publicKey, service, get, logs, backups });
   assert.equal(installedAt(root, dataDir, logs).state().runs[0]!.event, "installed");
   assert.equal(verify(join(backups, readdirSync(backups)[0]!)).originals.length, 1);
-  assert.deepEqual([logs, join(logs, "history.jsonl")].map((p) => statSync(p).mode & 0o777), [0o755, 0o644]);
+  assert.deepEqual([logs, join(logs, "history.jsonl")].map((p) => statSync(p).mode & 0o777), [0o750, 0o640]);
   assert.equal(existsSync(join(root, "backups")) || existsSync(join(root, "history.jsonl")), false);
 
   chmodSync(logs, 0o700);

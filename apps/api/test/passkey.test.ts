@@ -349,3 +349,14 @@ test("a recovery that cannot be written leaves the old passkey and nothing to re
   assert.equal((await s.call("POST", "/api/auth/recover-options", { secret: failed.secret, token: failed.token })).status, 403);
   assert.equal((await s.call("POST", "/api/auth/sign-in", key.get(await signInChallenge(s), s.origin))).status, 200);
 });
+
+test("public challenges cannot displace a pending session-bound confirmation",async t=>{
+ const s=await start(t);
+ const {key,token}=await enrolled(s);
+ const req={headers:as(token)} as import("node:http").IncomingMessage;
+ const {challenge}=s.passkeys.boundOptions("pair-seat",req);
+ for(let i=0;i<1010;i++)s.passkeys.signInOptions("caller-"+i);
+ const proof=key.get(challenge,s.origin);
+ assert.doesNotThrow(()=>s.passkeys.confirm(s.origin,proof,"pair-seat",req));
+ assert.throws(()=>s.passkeys.confirm(s.origin,proof,"pair-seat",req));
+});

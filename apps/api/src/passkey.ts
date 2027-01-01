@@ -8,13 +8,13 @@ import { mkdirSync, readFileSync, rmSync, renameSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { UserError } from "./books.ts";
-import { checkRequest, consumeRequest, forgetRequests, openRequest } from "./recovery.ts";
+import { confirmRequest, checkRequest, consumeRequest, forgetRequests, openRequest } from "./recovery.ts";
 
 const CHALLENGE_MS = 5 * 60_000;
 const SESSION_MS = 12 * 60 * 60_000;
 const CODE_TRIES = 10;
 // Challenges waiting for an answer, in all and for one caller from outside.
-const OPEN = 1000, OPEN_EACH = 5;
+const OPEN = 1000, OPEN_EACH = 5, PROTECTED = 64;
 // Authenticator data flags.
 const PRESENT = 0x01, VERIFIED = 0x04, ATTESTED = 0x40;
 
@@ -22,7 +22,7 @@ type Credential = { id: string; publicKey: string; counter: number; added: strin
 /** A change to who can sign in or what they are called, naming the passkey that allowed it. */
 export type Change = { at: string; event: string; by: string; [detail: string]: string };
 // Kept with the passkeys, so a change and its record are written as one or not at all.
-type Store = { userId: string; credentials: Credential[]; username?: string; history?: Change[] };
+type Store = { offline?:string[]; userId: string; credentials: Credential[]; username?: string; history?: Change[] };
 const KEPT = 500;
 type Ceremony = "webauthn.create" | "webauthn.get";
 // A challenge to create is issued either against the setup code or against a signature just made.
@@ -54,7 +54,8 @@ export class Passkeys {
   // By caller, so that a stranger's wrong guesses do not lock the owner out. Local use is the one caller "".
   private readonly wrongCodes = new Map<string, number>();
   private readonly file: string;
-  private readonly challenges = new Map<string, { purpose: Purpose; until: number; who: string; by: string }>();
+  private readonly challenges = new Map<string, { purpose: Purpose; until: number; who: string; by: string; protected: boolean }>();
+  private readonly refs = new Map<string,string>();
   private readonly sessions = new Map<string, { credential: string; until: number; ref: string }>();
   private readonly viewSecret = randomBytes(32);
   private readonly now: () => number;
@@ -105,7 +106,7 @@ export class Passkeys {
     forgetRequests(dataDir);
     let passkeys: Passkeys, store: Store;
     try { passkeys = new Passkeys(dataDir, now); store = passkeys.read(); } catch { rmSync(join(dataDir, "passkeys.json"), { force: true }); return; }
-    passkeys.change({ ...store, credentials: [] }, "passkeys removed from the machine", "");
+    passkeys.change({ ...store, offline:[], credentials: [] }, "passkeys removed from the machine", "");
   }
 
   /** The name the owner chose to be shown, if any. */
@@ -117,14 +118,15 @@ export class Passkeys {
     return this.read().credentials.length > 0;
   }
 
-  private challenge(purpose: Purpose, who = "", by = ""): string {
+  private challenge(purpose: Purpose, who = "", by = "", protectedSlot = purpose !== "sign-in" || !!by): string {
     for (const [c, v] of this.challenges) if (v.until < this.now()) this.challenges.delete(c);
-    // A caller from outside only ever pushes out their own.
-    const own = who ? [...this.challenges].filter(([, v]) => v.who === who) : [];
+    // Public sign-in requests cannot evict protected challenges.
+    const pool = [...this.challenges].filter(([,v])=>v.protected===protectedSlot);
+    const own = who ? pool.filter(([, v]) => v.who === who) : [];
     if (own.length >= OPEN_EACH) this.challenges.delete(own[0]![0]);
-    if (this.challenges.size >= OPEN) this.challenges.delete(this.challenges.keys().next().value!);
+    else if(pool.length >= (protectedSlot ? PROTECTED : OPEN))this.challenges.delete(pool[0]![0]);
     const c = random();
-    this.challenges.set(c, { purpose, until: this.now() + CHALLENGE_MS, who, by });
+    this.challenges.set(c, { purpose, until: this.now() + CHALLENGE_MS, who, by, protected:protectedSlot });
     return c;
   }
 
@@ -143,8 +145,8 @@ export class Passkeys {
     return { challenge: this.challenge("first", who), rpId: this.rpId, userId: this.read().userId };
   }
 
-  signInOptions(who = "") {
-    return { challenge: this.challenge("sign-in", who), rpId: this.rpId, credentials: this.read().credentials.map((c) => c.id) };
+  signInOptions(who = "",authenticated=false) {
+    return { challenge: this.challenge("sign-in", who,"",authenticated), rpId: this.rpId, credentials: this.read().credentials.map((c) => c.id) };
   }
 
   /** What both ceremonies must show: our challenge, used once, on our origin, by a user the authenticator verified. */
@@ -176,11 +178,28 @@ export class Passkeys {
   enroll(code: string, origin: string, response: Response & { publicKey: string }, name: string, who = ""): string {
     this.checkCode(code, who);
     const { credential } = this.created("first", origin, response, named(name.trim() || "First passkey"));
-    this.change({ ...this.read(), credentials: [credential] }, "passkey added", credential.id, { passkey: credential.id, name: credential.name });
+    this.change({ ...this.read(), offline:[], credentials: [credential] }, "passkey added", credential.id, { passkey: credential.id, name: credential.name });
     return this.session(credential.id);
   }
 
   // Recovery: see recovery.ts. There is nothing to recover before the first passkey, which the setup code makes.
+  makeOffline(req:IncomingMessage,origin:string,proof:Assertion){
+    if(this.identityBinding())refuse("OpenPassword is enabled");
+    const by=this.confirm(origin,proof,"offline-codes",req);
+    const codes=Array.from({length:8},()=>"od1."+random(24));
+    this.change({...this.read(),offline:codes.map(c=>sha256(c).toString("hex"))},"offline codes replaced",by);
+    return {codes};
+  }
+  redeemOffline(code:string,challenge:string,secret:string){
+    const store=this.read();
+    const candidate=sha256(code);
+    const remaining=(store.offline??[]).filter(x=>!timingSafeEqual(candidate,Buffer.from(x,"hex")));
+    if(!this.enrolled||this.identityBinding()||remaining.length===(store.offline??[]).length)refuse("invalid offline code");
+    const token=confirmRequest(dirname(this.file),challenge,this.now()).token;
+    checkRequest(dirname(this.file),secret,token,this.now());
+    this.change({...store,offline:remaining},"offline code spent","");
+    return {token};
+  }
   recoveryStart(who = "") {
     if (!this.enrolled) refuse("no passkey is enrolled yet: use the setup code");
     return openRequest(dirname(this.file), who, this.now());
@@ -198,15 +217,16 @@ export class Passkeys {
     // Spent and everyone signed out before the new passkey is written: a failure or a crash from here on leaves the old
     // passkeys and nothing to replay.
     consumeRequest(dirname(this.file), secret, token, this.now());
-    this.sessions.clear();
+    this.sessions.clear();this.refs.clear();
     this.challenges.clear(); // nothing begun before this can be finished
-    this.change({ ...this.read(), credentials: [credential] }, "sign-in recovered from the machine", "", { passkey: credential.id, name: credential.name });
+    this.change({ ...this.read(), offline:[], credentials: [credential] }, "sign-in recovered from the machine", "", { passkey: credential.id, name: credential.name });
     return this.session(credential.id);
   }
 
   /** The signature of an enrolled passkey, made now. Returns that passkey's id. */
-  private assert(origin: string, response: Assertion): string {
-    const { clientData, data, counter } = this.ceremony("sign-in", origin, response);
+  private assert(origin: string, response: Assertion, binding=""): string {
+    const { clientData, data, counter, by } = this.ceremony("sign-in", origin, response);
+    if(!timingSafeEqual(sha256(by),sha256(binding)))refuse("incorrect challenge purpose");
     const store = this.read();
     const credential = store.credentials.find((c) => c.id === response.id) ?? refuse("that passkey is not enrolled for these books");
     if (!verify("sha256", Buffer.concat([data, sha256(clientData)]), publicKey(credential.publicKey), bytes(response.signature)))
@@ -279,16 +299,34 @@ export class Passkeys {
    * browser sends those to every program listening on localhost, whatever its port.
    */
   private session(credential: string): string {
-    for (const [token, s] of this.sessions) if (s.until <= this.now()) this.sessions.delete(token);
+    for (const [token, s] of this.sessions) if (s.until <= this.now()) this.dropSession(token);
     const token = random();
-    this.sessions.set(token, { credential, until: this.now() + SESSION_MS, ref: random(9) });
+    const key=sha256(token).toString("hex"),ref=random(16);
+    this.sessions.set(key,{credential,until:this.now()+SESSION_MS,ref});
+    this.refs.set(ref,key);
     return token;
   }
 
   // A session ends with the passkey that opened it: removing it, or a reset, signs it out.
+  identityBinding:()=>string=()=>"";
+  invalidate(){this.sessions.clear();this.refs.clear();this.challenges.clear()}
+  federated(binding:string){
+    if(!binding||binding!==this.identityBinding())refuse("invalid identity");
+    return this.session("oidc:"+binding);
+  }
   private live(token: string) {
-    const s = this.sessions.get(token);
-    return s && s.until > this.now() && this.read().credentials.some((c) => c.id === s.credential) ? s : undefined;
+    return token?this.liveDigest(sha256(token).toString("hex")):undefined;
+  }
+  private dropSession(key:string){
+    const session=this.sessions.get(key);
+    if(session)this.refs.delete(session.ref);
+    this.sessions.delete(key);
+  }
+  private liveDigest(key:string){
+    const s=this.sessions.get(key);
+    if(!s||s.until<=this.now())return;
+    const binding=this.identityBinding();
+    return (binding?s.credential==="oidc:"+binding:this.read().credentials.some((c)=>c.id===s.credential))?s:undefined;
   }
 
   private token(req: IncomingMessage): string {
@@ -299,8 +337,21 @@ export class Passkeys {
     return this.live(this.token(req)) !== undefined;
   }
 
+  sessionCheck(req:IncomingMessage) {
+    const token=this.token(req);
+    return ()=>Boolean(this.live(token));
+  }
+  boundOptions(context:string,req:IncomingMessage){
+    const by=sha256(JSON.stringify([context,this.token(req)])).toString("hex");
+    return {challenge:this.challenge("sign-in","",by),rpId:this.rpId,credentials:this.read().credentials.map(c=>c.id)};
+  }
+  confirm(origin:string,proof:Assertion,context:string,req:IncomingMessage){
+    if(!this.signedIn(req))refuse("sign in first");
+    return this.assert(origin,proof,sha256(JSON.stringify([context,this.token(req)])).toString("hex"));
+  }
+
   signOut(req: IncomingMessage): void {
-    this.sessions.delete(this.token(req));
+    this.dropSession(sha256(this.token(req)).toString("hex"));
   }
 
   private viewMac(ref: string, path: string): string {
@@ -317,8 +368,9 @@ export class Passkeys {
   }
 
   mayView(key: string, path: string): boolean {
+    if(key.split(".").length!==2)return false;
     const [ref = "", mac = ""] = key.split(".");
-    const token = [...this.sessions].find(([, s]) => s.ref === ref)?.[0];
-    return token !== undefined && this.live(token) !== undefined && timingSafeEqual(sha256(mac), sha256(this.viewMac(ref, path)));
+    const token = this.refs.get(ref);
+    return token !== undefined && this.liveDigest(token) !== undefined && timingSafeEqual(sha256(mac), sha256(this.viewMac(ref, path)));
   }
 }

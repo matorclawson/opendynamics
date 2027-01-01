@@ -36,3 +36,12 @@ test("limits must be positive safe integers", () => {
     assert.throws(() => parseStrictJson("1", { maxDepth: bad }), RangeError);
   }
 });
+
+import {readFileSync} from "node:fs";
+test("shared Rust and TypeScript intake vectors",()=>{
+ const vectors=JSON.parse(readFileSync(new URL("strict-vectors.json",import.meta.url),"utf8"));
+ for(const [input,valid] of vectors){
+   const parse=()=>parseStrictJson(input,{maxDepth:4,maxBytes:65536});
+   if(valid)assert.doesNotThrow(parse,input);else assert.throws(parse,undefined,input);
+ }
+});

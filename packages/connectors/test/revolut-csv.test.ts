@@ -23,3 +23,8 @@ test("anything unexpected fails the whole file", () => {
   assert.throws(() => readRevolutCsv(Buffer.from([0xff, 0xfe])), TypeError);
   assert.equal(readRevolutCsv(csv(good, "x,2026-03-01,COMPLETED,d,1.00,0,EUR")).length, 2, "two legs of one exchange");
 });
+
+test("absence, explicit zero and a nonzero fee remain distinct",()=>{
+ const values=readRevolutCsv(csv(...["","0.00","0.15"].map((v,i)=>i+",2026-01-01,COMPLETED,Vendor,-200.15,"+v+",GBP")));
+ assert.deepEqual(values.map(v=>v.fee),[null,0n,15n]);
+});

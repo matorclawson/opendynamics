@@ -149,6 +149,18 @@ test("books in use are not moved, and books on the move are not opened", (t) => 
   after.release();
 });
 
+test("automatic legacy discovery cannot open a writable server", async t=>{
+  const h=home(t);
+  booksIn(h.legacy);
+  const before=readdirSync(h.legacy);
+  const book=readFileSync(join(h.legacy,"books.sqlite"));
+  const result=await run(["server"],{HOME:h.dir});
+  assert.equal(result.code,1);
+  assert.match(result.out,/read-only.*migrate-paths/);
+  assert.deepEqual(before,readdirSync(h.legacy));
+  assert.deepEqual(book,readFileSync(join(h.legacy,"books.sqlite")));
+});
+
 test("a server on any port keeps migrate-paths from its books", async (t) => {
   const h = home(t);
   booksIn(h.legacy);
@@ -159,7 +171,7 @@ test("a server on any port keeps migrate-paths from its books", async (t) => {
     await new Promise((r) => s.close(r));
     return String(port);
   };
-  const server = spawn(process.execPath, ["--expose-gc", "--import", `data:text/javascript,setInterval(gc, 20)`, cli, "server"], { env: { HOME: h.dir, OPENDYNAMICS_PORT: await free(), OPENDYNAMICS_PREVIEW_PORT: await free() } });
+  const server = spawn(process.execPath, ["--expose-gc", "--import", `data:text/javascript,setInterval(gc, 20)`, cli, "server"], { env: { HOME: h.dir, OPENDYNAMICS_DATA:h.legacy, OPENDYNAMICS_PORT: await free(), OPENDYNAMICS_PREVIEW_PORT: await free() } });
   t.after(() => server.kill());
   await new Promise<void>((ok, fail) => {
     server.stdout.on("data", (c) => { if (String(c).includes("OpenDynamics on")) ok(); });

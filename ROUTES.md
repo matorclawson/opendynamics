@@ -10,6 +10,9 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 
 | Canonical Path | Redirects From | Frontend View File | Backend Handler / API File |
 | --- | --- | --- | --- |
+| `/login/callback` |  | `apps/web/public/shell/signin.js` | `apps/api/src/oidc.ts` |
+| `/devices` |  | `apps/web/public/shell/devices.js` | `apps/api/src/devices.ts` |
+| `/devices/add` |  | `apps/web/public/shell/devices.js` | `apps/api/src/devices.ts` |
 | `/login/reset` |  | `apps/web/public/shell/signin.js` | `apps/api/src/recovery.ts` |
 | `/activity` | `/`, `/login` | `apps/web/public/pages/activity/page.js` | `apps/api/src/activity.ts` |
 | `/inbox` |  | `apps/web/public/pages/inbox/page.js` | `apps/api/src/books.ts` |
@@ -26,6 +29,21 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 
 | Method | Address | Handler | Called from |
 | --- | --- | --- | --- |
+| GET | `/api/devices` | `apps/api/src/devices.ts` | CLI or owner |
+| POST | `/api/devices/pair/start` | `apps/api/src/devices.ts` | CLI or owner |
+| POST | `/api/devices/pair/finish` | `apps/api/src/devices.ts` | CLI or owner |
+| POST | `/api/devices/approve` | `apps/api/src/devices.ts` | CLI or owner |
+| POST | `/api/devices/inspect` | `apps/api/src/devices.ts` | CLI or owner |
+| POST | `/api/devices/revoke` | `apps/api/src/devices.ts` | CLI or owner |
+| POST | `/api/agent` | `apps/api/src/devices.ts` | CLI or owner |
+| POST | `/api/oidc/start` | `apps/api/src/oidc.ts` | Browser |
+| POST | `/api/oidc/exchange` | `apps/api/src/oidc.ts` | Browser |
+| POST | `/api/oidc/options` | `apps/api/src/oidc.ts` | Browser |
+| POST | `/api/oidc/claim` | `apps/api/src/oidc.ts` | Browser |
+| POST | `/api/oidc/finalize` | `apps/api/src/oidc.ts` | Browser |
+| POST | `/api/auth/offline-options` | `apps/api/src/passkey.ts` | Browser |
+| POST | `/api/auth/offline-create` | `apps/api/src/passkey.ts` | Browser |
+| POST | `/api/auth/offline-redeem` | `apps/api/src/passkey.ts` | Browser |
 | GET | `/health` | `apps/api/src/server.ts` | monitoring |
 | GET | `/activity` (not asking for HTML) | `apps/api/src/activity.ts` | `apps/web/public/pages/activity/page.js` |
 | GET | `/api/auth` | `apps/api/src/server.ts` | `apps/web/public/shell/signin.js` |
@@ -45,6 +63,7 @@ Each is served as `apps/web/public/index.html` by `apps/api/src/server.ts`. Redi
 | POST | `/api/auth/remove` | `apps/api/src/passkey.ts` | `apps/web/public/pages/settings/page.js` |
 | POST | `/api/updates/check` | `apps/api/src/updates.ts` | `apps/web/public/pages/settings/page.js` |
 | GET | `/api/updates/history` | `apps/api/src/install.ts` | `apps/web/public/pages/settings/page.js` |
+| POST | `/api/updates/options` | `apps/api/src/server.ts` | Browser |
 | POST | `/api/updates/install` | `apps/api/src/install.ts` | `apps/web/public/pages/settings/page.js` |
 | GET | `/api/config` | `apps/api/src/server.ts` | `apps/web/public/app.js` |
 | GET | `/api/accounts` | `apps/api/src/books.ts` | `apps/web/public/app.js` |

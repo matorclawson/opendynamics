@@ -1,0 +1,551 @@
+{
+  "schema": "ac.zeo.opendynamics.commands/v1",
+  "product": "ac.zeo.opendynamics",
+  "binary": "opendynamics",
+  "roles": [
+    "reader",
+    "intake",
+    "bookkeeper",
+    "admin"
+  ],
+  "exits": [
+    "ok",
+    "host failure",
+    "usage",
+    "authentication",
+    "conflict",
+    "transport",
+    "integrity"
+  ],
+  "boolean": [
+    "check",
+    "dry-run",
+    "stdin-json",
+    "unmatched",
+    "json"
+  ],
+  "version": "Use docs show.entity_version for post and match (plus bank revision), entries show.entity_version for reverse, status.upload_version for content-addressed uploads and status.bank_stream_version for bank import and status.book_version for strict whole-book fencing. Use devices list.device_version for revoke. On entries post, also provide {document_id,review_version,amount_minor,currency} on stdin. Both fields accept canonical positive decimal strings through signed i64 max, or bare integers through 9007199254740991. Preserve identical input bytes on retry.",
+  "commands": [
+    {
+      "name": "server",
+      "role": "host",
+      "args": [],
+      "required": [],
+      "flags": [],
+      "aliases": []
+    },
+    {
+      "name": "reset-passkeys",
+      "role": "host",
+      "args": [],
+      "required": [],
+      "flags": [],
+      "aliases": []
+    },
+    {
+      "name": "auth reset",
+      "role": "host",
+      "args": [
+        "code"
+      ],
+      "required": [],
+      "flags": [],
+      "aliases": []
+    },
+    {
+      "name": "upgrade",
+      "role": "host",
+      "args": [],
+      "required": [],
+      "flags": [
+        "check",
+        "dry-run",
+        "bundle"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "migrate-paths",
+      "role": "host",
+      "args": [],
+      "required": [],
+      "flags": [
+        "dry-run"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "backup",
+      "role": "host",
+      "args": [
+        "directory"
+      ],
+      "required": [],
+      "flags": [],
+      "aliases": []
+    },
+    {
+      "name": "verify",
+      "role": "host",
+      "args": [
+        "directory"
+      ],
+      "required": [],
+      "flags": [],
+      "aliases": []
+    },
+    {
+      "name": "check",
+      "role": "host",
+      "args": [
+        "directory"
+      ],
+      "required": [],
+      "flags": [],
+      "aliases": []
+    },
+    {
+      "name": "migrate-copy",
+      "role": "host",
+      "args": [
+        "file"
+      ],
+      "required": [],
+      "flags": [],
+      "aliases": []
+    },
+    {
+      "name": "restore",
+      "role": "host",
+      "args": [
+        "backup",
+        "destination"
+      ],
+      "required": [],
+      "flags": [],
+      "aliases": []
+    },
+    {
+      "name": "pack",
+      "role": "host",
+      "args": [
+        "directory",
+        "from",
+        "to"
+      ],
+      "required": [],
+      "flags": [],
+      "aliases": []
+    },
+    {
+      "name": "preview settlements",
+      "role": "host",
+      "args": [
+        "directory"
+      ],
+      "required": [
+        "stdin-json"
+      ],
+      "flags": [
+        "stdin-json"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "preview fx",
+      "role": "host",
+      "args": [],
+      "required": [
+        "stdin-json"
+      ],
+      "flags": [
+        "stdin-json"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "preview fees",
+      "role": "host",
+      "args": [],
+      "required": [
+        "stdin-json"
+      ],
+      "flags": [
+        "stdin-json"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "discover",
+      "role": "public",
+      "args": [],
+      "required": [],
+      "flags": [
+        "json"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "pair",
+      "role": "public",
+      "args": [],
+      "required": [
+        "server",
+        "id",
+        "role"
+      ],
+      "flags": [
+        "server",
+        "id",
+        "role",
+        "ca",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "whoami",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "status",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "logout",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "devices list",
+      "role": "admin",
+      "args": [],
+      "required": [],
+      "flags": [
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "devices revoke",
+      "role": "admin",
+      "args": [
+        "fingerprint"
+      ],
+      "required": [
+        "expected-version"
+      ],
+      "flags": [
+        "expected-version",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "docs upload",
+      "role": "intake",
+      "args": [
+        "file"
+      ],
+      "required": [
+        "expected-version"
+      ],
+      "flags": [
+        "expected-version",
+        "request-id",
+        "vendor",
+        "invoice-no",
+        "date",
+        "currency",
+        "amount",
+        "expense-account",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "docs list",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "cursor",
+        "limit",
+        "status",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "docs show",
+      "role": "reader",
+      "args": [
+        "id"
+      ],
+      "required": [],
+      "flags": [
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "docs verify",
+      "role": "reader",
+      "args": [
+        "id"
+      ],
+      "required": [],
+      "flags": [
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "entries show",
+      "role": "reader",
+      "args": [
+        "id"
+      ],
+      "required": [],
+      "flags": [
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "entries list",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "cursor",
+        "limit",
+        "from",
+        "to",
+        "account",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "entries post",
+      "role": "bookkeeper",
+      "args": [],
+      "required": [
+        "expected-version",
+        "stdin-json"
+      ],
+      "flags": [
+        "expected-version",
+        "stdin-json",
+        "request-id",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "entries reverse",
+      "role": "bookkeeper",
+      "args": [
+        "id"
+      ],
+      "required": [
+        "expected-version",
+        "date",
+        "reason"
+      ],
+      "flags": [
+        "expected-version",
+        "date",
+        "reason",
+        "request-id",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "bank import",
+      "role": "intake",
+      "args": [
+        "file"
+      ],
+      "required": [
+        "expected-version"
+      ],
+      "flags": [
+        "expected-version",
+        "request-id",
+        "account",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "bank list",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "cursor",
+        "limit",
+        "unmatched",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "bank match",
+      "role": "bookkeeper",
+      "args": [
+        "id"
+      ],
+      "required": [
+        "expected-version",
+        "document",
+        "revision"
+      ],
+      "flags": [
+        "expected-version",
+        "document",
+        "revision",
+        "request-id",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "reports ledger",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "format",
+        "from",
+        "to",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "reports trial-balance",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "format",
+        "as-of",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "reports balance-sheet",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "format",
+        "as-of",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "reports general-ledger",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "format",
+        "from",
+        "to",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "reports expenses",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "format",
+        "from",
+        "to",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "reports unresolved",
+      "role": "reader",
+      "args": [],
+      "required": [],
+      "flags": [
+        "format",
+        "from",
+        "to",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    },
+    {
+      "name": "reports pack",
+      "role": "reader",
+      "args": [],
+      "required": [
+        "from",
+        "to",
+        "out"
+      ],
+      "flags": [
+        "from",
+        "to",
+        "out",
+        "json",
+        "profile"
+      ],
+      "aliases": []
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+import {writeFileSync} from 'node:fs';
+const commands=[];
+function add(name,role,args=[],required=[],flags=[]){
+ const client=role!=="host";
+ commands.push({name,role,args,required,flags:[...new Set([...required,...flags,...(client?["json"]:[]),...(client&&name!=="discover"?["profile"]:[])])],aliases:[]});
+}
+for(const name of ["server","reset-passkeys"]) add(name,"host");
+add("auth reset","host",["code"]);
+add("upgrade","host",[],[],["check","dry-run","bundle"]);
+add("migrate-paths","host",[],[],["dry-run"]);
+for(const name of ["backup","verify","check","migrate-copy"])add(name,"host",[name==="migrate-copy"?"file":"directory"]);
+add("restore","host",["backup","destination"]);
+add("pack","host",["directory","from","to"]);
+add("preview settlements","host",["directory"],["stdin-json"]);
+for(const name of ["preview fx","preview fees"])add(name,"host",[],["stdin-json"]);
+add("discover","public");
+add("pair","public",[],["server","id","role"],["ca"]);
+for(const name of ["whoami","status","logout"])add(name,"reader");
+const page=["cursor","limit"],period=["from","to"],write=["expected-version"],retry=["request-id"];
+add("devices list","admin");
+add("devices revoke","admin",["fingerprint"],write);
+add("docs upload","intake",["file"],write,[...retry,"vendor","invoice-no","date","currency","amount","expense-account"]);
+add("docs list","reader",[],[],[...page,"status"]);
+for(const name of ["docs show","docs verify","entries show"])add(name,"reader",["id"]);
+add("entries list","reader",[],[],[...page,...period,"account"]);
+add("entries post","bookkeeper",[],[...write,"stdin-json"],retry);
+add("entries reverse","bookkeeper",["id"],[...write,"date","reason"],retry);
+add("bank import","intake",["file"],write,[...retry,"account"]);
+add("bank list","reader",[],[],[...page,"unmatched"]);
+add("bank match","bookkeeper",["id"],[...write,"document","revision"],retry);
+for(const name of ["ledger","trial-balance","balance-sheet","general-ledger","expenses","unresolved"])add("reports "+name,"reader",[],[],["format",...(["trial-balance","balance-sheet"].includes(name)?["as-of"]:period)]);
+add("reports pack","reader",[],["from","to","out"]);
+const spec={schema:"ac.zeo.opendynamics.commands/v1",product:"ac.zeo.opendynamics",binary:"opendynamics",roles:["reader","intake","bookkeeper","admin"],exits:["ok","host failure","usage","authentication","conflict","transport","integrity"],boolean:["check","dry-run","stdin-json","unmatched","json"],version:"Use docs show.entity_version for post and match (plus bank revision), entries show.entity_version for reverse, status.upload_version for content-addressed uploads and status.bank_stream_version for bank import and status.book_version for strict whole-book fencing. Use devices list.device_version for revoke. On entries post, also provide {document_id,review_version,amount_minor,currency} on stdin. Both fields accept canonical positive decimal strings through signed i64 max, or bare integers through 9007199254740991. Preserve identical input bytes on retry.",commands};
+const result=JSON.stringify(spec,null,2)+"\n";
+if(process.argv.includes("--stdout"))process.stdout.write(result);
+else writeFileSync(new URL("../docs/commands.json",import.meta.url),result);

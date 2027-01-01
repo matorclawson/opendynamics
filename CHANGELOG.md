@@ -5,6 +5,58 @@ format. Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Native cutover review
+
+- Compile all browser modules from strict TypeScript. Add isolated Rust loopback and passkey contract checks.
+- Pin version reads to one snapshot and index bearer sessions and document references.
+- Require one pack v2 signature. Coordinate host and client rollout. Non-pack responses retain their existing protocol.
+- Stream complete settlement review v4 as NDJSON. This changes the preview output contract. Reject ambiguous large posting integers.
+- Preserve unknown fees for PENDING and REVERTED rows and reject other missing fees. Cache verified fee evidence and batch bank history reads.
+- Separate socket handling from export staging and the SQLite writer in the native fixture. Batch durable nonce claims, lock credentials and recover unfinished resets at startup.
+- Defer server imports on the source CLI refusal and reset paths. Add the native route checklist, crash tests and Linux isolation harness.
+- Validate accounting responses in the browser and preserve large revision counters.
+- Exercise persistent credential counters, recovery, signed posting, CSV import, receipt replay and pack export in a disposable Rust fixture. Keep the compatibility server as default.
+- Rehearse watermark triggers and receipt consolidation on synthetic databases only.
+
+### Changed
+
+- Release backup locks after paired snapshots and cache unchanged book and bank versions.
+- Distinguish recurring settlement candidates by date and reject competing edges in review v2.
+- Isolate protected challenges, check strict JSON across runtimes and bound concurrent native exports.
+- Sign pack length independently of HTTP framing. Upgrade the host before the CLI.
+
+
+### Bank, export and transport changes
+
+- Add a bank-specific import precondition, a read-only settlement review sourced from SQLite, and a resumable batch transaction experiment.
+- Stream ledger CSVs into the ZIP using two ordered cursors and remove per-account file descriptors.
+- Require a stopped managed service for backup. Distinguish unsigned gateway failures, bind response metadata to the request payload and authenticate the expected pack digest before writing.
+
+
+### Agent reliability
+
+- Persist and pin the host signing identity, verify signed CLI responses, and compare host and device fingerprints at pairing. Revoke and re-pair profiles from the earlier preview.
+- Replace the server wrapper with the compatibility process under the same PID, verify embedded assets and exclude simultaneous launches for one book.
+- Add scoped document and entry preconditions, upload tokens, per-transaction durability checks, paired snapshot fences and required-receipt markers.
+- Stage accountant CSV rows on disk. Add offline FX allocation and deterministic fee previews and an isolated monthly projection test.
+
+
+### Added
+
+- One OpenDynamics Rust entrypoint for host and remote agent commands, machine-readable discovery, device pairing, roles, signed requests, revocation and versioned bookkeeping receipts.
+- Owner device screens, offline recovery codes and a fixture-only OpenPassword integration with live SSO disabled.
+- ZEO platform manifests, signed bundle dry runs, web update checks, recovery history, Linux and macOS service templates and a gated Nonlinear handoff.
+- Regression checks for deployment naming, enrollment, updates, accounting and isolated batching, settlement and retrieval experiments.
+
+### Changed
+
+- Rust exports stage originals on disk. Backups and failed-upgrade recovery include the agent receipt database. Legacy-only books need migration before writable startup.
+
+
+- Accountant exports now reuse one ledger query and one bank snapshot. Navigation and search now compile from TypeScript.
+- Added an offline Rust compatibility build for checking copies of books, backups and accountant exports, with tests for posting, replay and recovery. Node remains the installed engine.
+- Corrected the signed installation instructions and made ownership tests portable to user namespaces.
+
 ### Added
 
 - A bank payment of money you already owed when the books started can be recorded: on the Bank page press “Pays opening amount owed” on its row. Several payments can pay it down, never beyond it, and each can be undone. Opening balances with payments against them are reversed only after those are undone.

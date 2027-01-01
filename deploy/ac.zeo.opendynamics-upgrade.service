@@ -1,14 +1,19 @@
-# Started by ac.zeo.opendynamics-upgrade.path. It runs as root and takes nothing from the request but that there is one.
 [Unit]
-Description=OpenDynamics upgrade
+Description=Verify owner request and hand it to Nonlinear
 After=network-online.target
-Wants=network-online.target
+StartLimitBurst=2
+StartLimitIntervalSec=300
 
 [Service]
 Type=oneshot
-# systemd's default for oneshot, stated: a run cut off after stopping the app would not put it back.
-TimeoutStartSec=infinity
-ExecStart=/usr/bin/node /opt/ac.zeo/apps/ac.zeo.opendynamics/current/apps/api/src/cli.ts upgrade
-PrivateTmp=true
-ProtectHome=true
+User=ac-zeo-opendynamics
+Group=ac-zeo-opendynamics
+Environment=OPENDYNAMICS_INSTALL=/opt/ac.zeo/apps/ac.zeo.opendynamics
+Environment=OPENDYNAMICS_DATA=/var/lib/ac.zeo/ac.zeo.opendynamics
+Environment=OPENDYNAMICS_LOGS=/var/log/ac.zeo/opendynamics
+Environment=HOME=/var/lib/ac.zeo/ac.zeo.opendynamics
+ExecStart=/opt/ac.zeo/apps/ac.zeo.opendynamics/current/opendynamics upgrade
 NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ac.zeo/ac.zeo.opendynamics /var/log/ac.zeo/opendynamics
+UMask=0077

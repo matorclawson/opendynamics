@@ -1,5 +1,10 @@
+import {hostReady} from "./host-policy.ts";
+import type {IdentityProvider} from "./oidc.ts";
+import {streamPack} from "./stream.ts";
+import { Devices,digest,exact } from "./devices.ts";
+const pairLimit=limiter();
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, lstatSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { userInfo } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -21,7 +26,7 @@ const WEB = fileURLToPath(new URL("../../web/public/", import.meta.url));
 const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", woff2: "font/woff2" };
 const STATIC = new Map([
   "app.js", "app.css", "zeo-tokens.css", "zeo-components.css", "fonts.css",
-  "shell/dom.js", "shell/router.js", "shell/routes.js", "shell/search.js", "shell/shell.js", "shell/signin.js",
+  "shell/devices.js", "shell/dom.js", "shell/router.js", "shell/routes.js", "shell/search.js", "shell/shell.js", "shell/signin.js",
   "pages/inbox/page.js", "pages/settings/page.js", "pages/activity/page.js", "pages/bank/page.js", "pages/reports/page.js",
   ...["instrumentsans", "spacegrotesk", "splinesansmono"].flatMap((f) => [`fonts/${f}-latin.woff2`, `fonts/${f}-latin-ext.woff2`]),
 ].map((f) => [`/${f}`, f]));
@@ -50,6 +55,13 @@ async function json(req: IncomingMessage, keys: readonly string[]): Promise<Reco
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new UserError("body must be an object");
   const o = v as Record<string, unknown>;
   if (Object.keys(o).sort().join() !== [...keys].sort().join()) throw new UserError(`expected fields: ${keys.join(", ")}`);
+  const counter=(record:Record<string,unknown>,field:string)=>{
+    const n=record[field];
+    if(typeof n==="string"&&/^[1-9][0-9]{0,18}$/.test(n)&&BigInt(n)<=9223372036854775807n)record[field]=BigInt(n);
+    else if(typeof n==="bigint"&&(n>9007199254740991n||n<0n))throw new UserError("unsafe numeric counter");
+  };
+  for(const field of ["revision","reviewVersion"])if(Object.hasOwn(o,field))counter(o,field);
+  if(Array.isArray(o.rows))for(const row of o.rows)if(row&&typeof row==="object")counter(row,"revision");
   return o;
 }
 
@@ -59,13 +71,13 @@ const installed = existsSync(root + releaseFile) ? parseRelease(readFileSync(roo
 // The commit of this code; empty when it is neither.
 const build = (() => {
   if (installed) return installed.commit.slice(0, 12);
-  if (!existsSync(root + ".git")) return "";
+  if (!existsSync(root + ".git")) return process.env.OD_BUILD??"";
   try { return execFileSync("git", ["-C", root, "rev-parse", "--short=12", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
 })();
 // The release's own time, or the release tag's when a checkout is that release; null for anything not released.
 const releasedAt = (() => {
   if (installed) return installed.released_at;
-  if (!existsSync(root + ".git")) return null;
+  if (!existsSync(root + ".git")) return process.env.OD_TIME||null;
   try {
     const at = execFileSync("git", ["-C", root, "tag", "--points-at", "HEAD", "--list", `v${version}`, "--format=%(creatordate:iso-strict)"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     return at ? new Date(at).toISOString() : null;
@@ -83,7 +95,7 @@ export type Site = { app: string; preview: string };
 const hostAllowed = (req: IncomingMessage, path: string, origin?: string) => {
   const host = req.headers.host ?? "";
   if (origin && host === new URL(origin).host) return true;
-  return (!origin || path === "/health") && [`127.0.0.1:${req.socket.localPort}`, `localhost:${req.socket.localPort}`].includes(host);
+  return (!origin || path === "/health") && [`127.0.0.1:${req.socket.localPort}`, `localhost:${req.socket.localPort}`, `[::1]:${req.socket.localPort}`].includes(host);
 };
 
 function send(res: ServerResponse, status: number, type: string, data: string | Buffer, csp = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"): void {
@@ -135,12 +147,17 @@ const mayTry = limiter();
  */
 export function createApp(books: Books, previewPort: () => number, gate: ApprovalGate = localConfirm, runner?: ExtractionRunner, passkeys?: Passkeys,
   updates = () => checkForUpdate(releaseKey(process.env["OPENDYNAMICS_RELEASE_KEY"] ?? root + "release-public.pem"), version),
-  site?: Site, installed?: Installation): Server {
+  site?: Site, installed?: Installation, devices?: Devices, identity?:IdentityProvider): Server {
   // What a stranger can ask: limited by caller when served to the internet.
   const open = ["/api/auth/enroll-options", "/api/auth/enroll", "/api/auth/sign-in-options", "/api/auth/sign-in",
-    "/api/auth/recover-start", "/api/auth/recover-options", "/api/auth/recover"];
+    "/api/auth/offline-redeem", "/api/auth/recover-start", "/api/auth/recover-options", "/api/auth/recover"];
   return createServer(async (req, res) => {
-    const reply = (status: number, v: unknown) => send(res, status, "application/json", JSON.stringify(v));
+    let attest:((hash:string,status:number,size?:number)=>void)|undefined;
+    const reply = (status: number, v: unknown) => {
+      const bytes=JSON.stringify(v);
+      attest?.(digest(bytes),status);
+      return send(res,status,"application/json",bytes);
+    };
     try {
       // Refuse DNS-rebinding and cross-site requests.
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -171,10 +188,11 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
             `default-src 'self'; img-src 'self' ${from}; frame-src ${from}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
         }
         if (path === "/health") return reply(200, health());
-        if (path === "/api/auth") return reply(200, { enrolled: !passkeys || passkeys.enrolled, signedIn });
+        if (path === "/api/auth") return reply(200, { enrolled: !passkeys || passkeys.enrolled, signedIn,...(identity?{oidc:identity.active()}:{}) });
         if (!signedIn) throw new UserError("sign in first", 401);
+        if(devices&&passkeys&&path === "/api/devices")return reply(200,devices.list());
         if (passkeys && path === "/api/auth/passkeys") return reply(200, passkeys.list(req));
-        if (path === "/api/config") return reply(200, { previewPort: previewPort(), previewOrigin: site?.preview ?? null, version, build, releasedAt, installable: Boolean(passkeys && installed), user: passkeys?.username ?? userName() });
+        if (path === "/api/config") return reply(200, { previewPort: previewPort(), previewOrigin: site?.preview ?? null, version, build, releasedAt, installable: Boolean(passkeys && installed && (!devices||hostReady())), updateHistory:!!installed, activePath:process.env.OD_EXECUTABLE??"source", user: passkeys?.username ?? userName() });
         const j = /^\/api\/documents\/([0-9a-f-]{36})\/journal$/.exec(path);
         if (j) return reply(200, books.documentJournal(j[1]!));
         if (path === "/api/updates/history" && installed) return reply(200, installed.state());
@@ -190,6 +208,7 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (c) return reply(200, books.paymentCandidates(c[1]!));
         if (path === "/api/reports/expenses") return reply(200, books.expenseReport(...range()));
         if (path === "/api/reports/pack.zip") {
+          if(process.env.OD_EXECUTABLE){const x=books.packRequest(...range());return await streamPack(res,x.dir,x.from,x.to)}
           const pack = books.accountantPack(...range());
           res.setHeader("content-disposition", 'attachment; filename="accountant-pack.zip"');
           return send(res, 200, "application/zip", pack);
@@ -204,6 +223,85 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
         if (req.headers["x-opendynamics"] !== "1" || (origin !== undefined && origin !== (site?.app ?? `http://${req.headers.host}`)))
           throw new UserError("cross-site request refused", 403);
         const who = site ? caller(req) : "";
+        const deviceOrigin=site?.app??`http://${req.headers.host}`;
+        const ownerOrigin=site?.app??`http://localhost:${appPort}`;
+        if(passkeys&&identity&&path.startsWith("/api/oidc/")){
+          if(!identity.available())throw new UserError("Live SSO is gated pending interoperability review",503);
+          const input=async(keys:string[])=>{
+            const o=await json(req,keys);exact(o,keys);
+            if(!Object.values(o).every(v=>typeof v==="string"))throw new UserError("invalid identity fields");
+            return o as Record<string,string>;
+          };
+          if(path === "/api/oidc/start"&&identity.active()){
+            if(!mayTry(who))throw new UserError("try later",429);
+            await input([]);return reply(200,await identity.begin());
+          }
+          if(path === "/api/oidc/exchange"&&identity.active()){
+            const x=await input(["state","secret","code"]);
+            return reply(200,{token:passkeys.federated(await identity.finish(x.state,x.secret,x.code))});
+          }
+          if(!signedIn)throw new UserError("sign in first",401);
+          const valid=passkeys.sessionCheck(req);
+          if(path === "/api/oidc/options"){
+            const x=await input(["invite"]);
+            return reply(200,passkeys.boundOptions("oidc:"+digest(x.invite),req));
+          }
+          if(path === "/api/oidc/claim"){
+            const {invite,...proof}=await input(["invite","id","signature","clientDataJSON","authenticatorData"]);
+            passkeys.confirm(ownerOrigin,proof as any,"oidc:"+digest(invite),req);
+            return reply(200,await identity.claim(invite,valid));
+          }
+          if(path === "/api/oidc/finalize"){
+            const x=await input(["counter"]);if(!valid())throw new UserError("sign in first",401);
+            const result=await identity.finalize(x.counter);passkeys.invalidate();return reply(200,result);
+          }
+        }
+        if(identity?.active()&&open.includes(path))throw new UserError("OpenPassword sign-in required",403);
+        if(devices&&passkeys){
+          const fields=async(keys:string[])=>{
+            const o=await json(req,keys);
+            exact(o,keys);
+            if(!Object.values(o).every(v=>typeof v==="string"))throw new UserError("expected strings");
+            return o as Record<string,string>;
+          };
+          if(path === "/api/devices/pair/start"||path === "/api/devices/pair/finish"){
+            if(!passkeys.enrolled||!pairLimit(site?who:req.socket.remoteAddress??"local"))throw new UserError("pairing unavailable",429);
+            if(path === "/api/devices/pair/start")return reply(200,devices.start(await fields(["device_id","role","pubkey_b64","client_version"]),deviceOrigin));
+            return reply(200,devices.finish(await fields(["enrollment_id","code_2","sig"]),deviceOrigin));
+          }
+          if(path === "/api/agent"){
+            const meta=req.headers["x-od-command"],sig=req.headers["x-od-proof"];
+            if(!passkeys.enrolled||typeof meta!=="string"||typeof sig!=="string"||req.url!==path)throw new UserError("signed request required",401);
+            attest=(hash,status,size)=>{
+              if(size===undefined)res.setHeader("x-od-response",devices.response(meta,status,hash));
+              if(size!==undefined){
+                res.setHeader("x-od-response-bytes",String(size));
+                res.setHeader("x-od-response","v2."+devices.response(meta,status,hash,size));
+              }
+            };
+            const result=devices.execute(books,deviceOrigin,meta,sig,await body(req,8388608),health());
+            if(result?.streamPack===true)return await streamPack(res,result.dir,result.from,result.to,attest);
+            if(Buffer.isBuffer(result)){attest(digest(result),200,result.length);res.setHeader("x-content-sha256",digest(result));return send(res,200,"application/zip",result)}
+            if(typeof result==="string"){attest(digest(result),200);return send(res,200,"text/csv; charset=utf-8",result)}
+            return reply(200,result);
+          }
+          if(path.startsWith("/api/devices/")){
+            if(!signedIn)throw new UserError("sign in first",401);
+            stillAllowed.set(req,()=>{if(!passkeys.signedIn(req))throw new UserError("sign in first",401)});
+            if(path === "/api/devices/revoke")return reply(200,devices.revoke((await fields(["key_id"])).key_id));
+            const cliOrigin=site?.app??`http://127.0.0.1:${appPort}`;
+            if(path === "/api/devices/inspect"){
+              const input=await fields(["request_code"]);
+              const view=devices.inspect(input.request_code,cliOrigin);
+              return reply(200,{view,options:passkeys.boundOptions(JSON.stringify(view),req)});
+            }
+            if(path === "/api/devices/approve"){
+              const {request_code,...proof}=await fields(["request_code","id","clientDataJSON","authenticatorData","signature"]);
+              return reply(200,devices.approve(request_code,cliOrigin,passkeys,req,proof,ownerOrigin));
+            }
+          }
+        }
+
         if (site && open.includes(path) && !mayTry(who)) throw new UserError("too many sign-in attempts: wait a minute and try again", 429);
         if (passkeys && path.startsWith("/api/auth/")) {
           const at = site?.app ?? `http://localhost:${appPort}`;
@@ -212,6 +310,10 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
             if (!keys.every((k) => typeof o[k] === "string")) throw new UserError(`${keys.join(", ")} must be strings`);
             return o as Record<string, string>;
           };
+          if(path === "/api/auth/offline-redeem"){
+            const x=await strings(["code","challenge","secret"]);
+            return reply(200,passkeys.redeemOffline(x.code,x.challenge,x.secret));
+          }
           const signIn = (token: string) => reply(200, { token });
           const response = ["id", "clientDataJSON", "authenticatorData"] as const;
           if (path === "/api/auth/enroll-options") return reply(200, passkeys.enrollOptions((await strings(["code"]))["code"]!, who));
@@ -226,9 +328,9 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           }
           if (path === "/api/auth/recover") {
             const o = await strings(["secret", "token", "publicKey", "name", ...response]);
-            return signIn(passkeys.recover(o["secret"]!, o["token"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }, o["name"]!));
+            const recovered=passkeys.recover(o["secret"]!, o["token"]!, at, o as { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string }, o["name"]!); devices?.revokeAll(); return signIn(recovered);
           }
-          if (path === "/api/auth/sign-in-options") { await strings([]); return reply(200, passkeys.signInOptions(who)); }
+          if (path === "/api/auth/sign-in-options") { await strings([]); return reply(200, passkeys.signInOptions(who,signedIn&&passkeys.signedIn(req))); }
           if (path === "/api/auth/sign-in") {
             const o = await strings(["signature", ...response]);
             return signIn(passkeys.signIn(at, o as { id: string; clientDataJSON: string; authenticatorData: string; signature: string }));
@@ -252,6 +354,8 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
           };
           const proof = ["id", "clientDataJSON", "authenticatorData", "signature"] as const;
           type Proof = { id: string; clientDataJSON: string; authenticatorData: string; signature: string };
+          if(path === "/api/auth/offline-options"){await strings([]);return reply(200,passkeys.boundOptions("offline-codes",req))}
+          if(path === "/api/auth/offline-create")return reply(200,passkeys.makeOffline(req,at,await strings(proof) as Proof));
           if (path === "/api/auth/sign-out") { await strings([]); passkeys.signOut(req); return reply(200, {}); }
           if (path === "/api/auth/add-options") return reply(200, passkeys.addOptions(at, await strings(proof) as Proof));
           if (path === "/api/auth/add") {
@@ -276,13 +380,29 @@ export function createApp(books: Books, previewPort: () => number, gate: Approva
             return reply(200, {});
           }
         }
+        if(path === "/api/updates/options"&&passkeys&&installed&&devices){
+          if(!hostReady())throw new UserError("activation blocked until Nonlinear approves the host profile",403);
+          const {manifest}=await json(req,["manifest"]);
+          const checked:any=await updates();still();
+          if(!checked.verified||checked.state!=="newer"||checked.manifest_sha256!==manifest)throw new UserError("release changed, check again",409);
+          return reply(200,passkeys.boundOptions("upgrade:"+manifest,req));
+        }
         if (path === "/api/updates/install" && passkeys && installed) {
-          const o = await json(req, ["id", "clientDataJSON", "authenticatorData", "signature"]);
+          const o = await json(req, ["id", "clientDataJSON", "authenticatorData", "signature",...(devices?["manifest"]:[])]);
           if (!Object.values(o).every((v) => typeof v === "string")) throw new UserError("the passkey response must be strings");
+          if(devices&&!hostReady())throw new UserError("activation blocked until Nonlinear approves the host profile",403);
           const { waiting, running } = installed.busy();
           if (waiting || running) throw new UserError("an upgrade is already asked for or running", 409);
-          passkeys.approveUpgrade(site?.app ?? `http://localhost:${appPort}`, o as { id: string; clientDataJSON: string; authenticatorData: string; signature: string });
-          installed.ask();
+          if(devices){
+            const {manifest,...proof}=o;
+            passkeys.confirm(ownerOrigin,proof as any,"upgrade:"+manifest,req);
+            const checked:any=await updates();still();
+            if(!hostReady()||!checked.verified||checked.state!=="newer"||checked.manifest_sha256!==manifest)throw new UserError("release changed, check again",409);
+            installed.ask(checked);
+          }else{
+            passkeys.approveUpgrade(ownerOrigin,o as any);
+            installed.ask();
+          }
           return reply(202, {});
         }
         // Only when the owner asks: the books make no call of their own.

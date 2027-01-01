@@ -12,13 +12,13 @@ const SHOWN = 50;
 
 export type Run = { at: string; event: string; from?: string; to?: string; why?: string; backup?: string; trouble?: string };
 
-/** The updater's side. Root writes the history, and the app may read it. */
+/** The updater's side. Only the product and the controller may record outcomes. */
 export function note(logs: string, run: Run): void {
   // A folder that is already there keeps the mode its owner gave it.
-  if (mkdirSync(logs, { recursive: true })) chmodSync(logs, 0o755);
+  if (mkdirSync(logs, { recursive: true })) chmodSync(logs, 0o750);
   const file = join(logs, historyFile);
   appendFileSync(file, `${JSON.stringify(run)}\n`);
-  chmodSync(file, 0o644);
+  chmodSync(file, 0o640);
 }
 
 /** Newest first. A line cut off by a crash is left out. */
@@ -35,10 +35,10 @@ function runs(logs: string): Run[] {
 export function installation(root: string, dataDir: string, logs = root) {
   const request = join(dataDir, requestFile);
   // Waiting for the updater to take it up, or the updater at work: it holds its lock from then until it is done.
-  const busy = () => ({ waiting: existsSync(request), running: existsSync(join(root, lockFile)) });
+  const busy = () => ({ waiting: existsSync(request)||existsSync(join(dataDir,"nonlinear.request")), running: existsSync(join(root, lockFile)) });
   return {
     busy,
-    ask: (): void => writeFileSync(request, `${new Date().toISOString()}\n`, { mode: 0o600 }),
+    ask: (verified?:object): void => writeFileSync(request, JSON.stringify({at:new Date().toISOString(),verified})+"\n", { mode: 0o600,flag:"wx",flush:true }),
     state: () => ({ ...busy(), runs: runs(logs) }),
   };
 }

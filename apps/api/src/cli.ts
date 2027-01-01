@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // The one command: `opendynamics <command>`. Each command is a module that reads its arguments when imported.
 import { request } from "node:http";
-import { migratePaths } from "./paths.ts";
+import { migratePaths,places } from "./paths.ts";
 
 const usage = `usage: opendynamics <command>
   server                              serve the books
-  upgrade                             install the newest verified release (on a server, as root)
+  upgrade --check | --dry-run --bundle DIR   verify a signed platform release
   migrate-paths                       move ~/.opendynamics under ac.zeo
   auth reset <code>                   confirm a sign-in reset started in a browser
   reset-passkeys                      remove every passkey
@@ -25,9 +25,10 @@ const bare = rest.length === 0;
 if (command === "server" && bare) {
   process.argv.splice(2, 1);
   await import("./main.ts");
-} else if (command === "upgrade" && bare) await import("./upgrade-cli.ts");
+} else if (command === "upgrade") await import("./platform-cli.ts");
 else if ((command === "reset-passkeys" && bare) || (command === "auth" && rest[0] === "reset" && rest.length === 2)) await import("./main.ts");
 else if (command === "backup" || command === "verify" || command === "restore") await import("./backup-cli.ts");
+else if(command==="migrate-paths"&&rest.length===1&&rest[0]==="--dry-run") console.log(JSON.stringify({...places(),override:process.env.OPENDYNAMICS_DATA??null,changed:false}));
 else if (command === "migrate-paths" && bare) {
   try {
     const port = Number(process.env["OPENDYNAMICS_PORT"] ?? 4173);

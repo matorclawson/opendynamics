@@ -11,10 +11,10 @@ import { note, requestFile, type Run } from "./install.ts";
 const root = process.env["OPENDYNAMICS_INSTALL"] ?? "/opt/ac.zeo/apps/ac.zeo.opendynamics";
 const dataDir = process.env["OPENDYNAMICS_DATA"] ?? "/var/lib/ac.zeo/ac.zeo.opendynamics";
 const logs = process.env["OPENDYNAMICS_LOGS"] ?? "/var/log/ac.zeo/opendynamics";
-const backups = process.env["OPENDYNAMICS_BACKUPS"] ?? "/var/lib/ac.zeo/opendynamics/backups";
+const backups = process.env["OPENDYNAMICS_BACKUPS"] ?? "/var/lib/ac.zeo/ac.zeo.opendynamics/backups";
 // The app has to read the history, whatever umask this was started under. What must be private is given its own mode.
 process.umask(0o022);
-const keyFile = process.env["OPENDYNAMICS_RELEASE_KEY"] ?? "/etc/ac.zeo/opendynamics/release-public.pem";
+const keyFile = process.env["OPENDYNAMICS_RELEASE_KEY"] ?? "/etc/ac.zeo/trust/release-trust.pub";
 const port = Number(process.env["OPENDYNAMICS_PORT"] ?? 4173);
 const systemctl = (verb: string) => void execFileSync("systemctl", [verb, "ac.zeo.opendynamics"], { stdio: "inherit" });
 // The name on this machine, which the app answers for /health even when it is served publicly.

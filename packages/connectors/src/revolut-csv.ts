@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 
 export interface BankLeg {
   upstreamId: string; currency: string; state: string; bookedDate: string | null;
-  amount: bigint; fee: bigint; description: string; contentSha256: string;
+  amount: bigint; fee: bigint | null; description: string; contentSha256: string;
 }
 
 const REQUIRED = ["ID", "Date completed (UTC)", "State", "Description", "Amount", "Fee", "Payment currency"] as const;
@@ -74,7 +74,7 @@ export function readRevolutCsv(bytes: Uint8Array): BankLeg[] {
     return {
       upstreamId, currency, state, bookedDate: date,
       amount: signedMinor(get("Amount"), `${at}: amount`),
-      fee: get("Fee") === "" ? 0n : signedMinor(get("Fee"), `${at}: fee`),
+      fee: get("Fee") === "" ? null : signedMinor(get("Fee"), `${at}: fee`),
       description: get("Description").slice(0, 500),
       contentSha256: createHash("sha256").update(content).digest("hex"),
     };

@@ -49,7 +49,7 @@
   <button type="button" id="reset-start" class="zeo-btn">Start</button>
   <form id="reset-form" hidden>
     <p>Within <span id="reset-minutes"></span> minutes, run this <span id="reset-where"></span>:</p><p><code id="reset-command" class="mono"></code></p>
-    <label>Confirmation token it prints<input name="token" required autocomplete="off" spellcheck="false"></label>
+    <label>Confirmation token or offline recovery code<input type="password" name="token" required autocomplete="off" spellcheck="false"></label>
     <label>Name for the new passkey (optional)<input name="name" maxlength="40" autocomplete="off"></label>
     <div class="actions"><button class="zeo-btn primary">Create new passkey</button></div></form>
   <p><a href="/activity">Back to sign in</a></p>
@@ -134,9 +134,27 @@
   <section id="page-settings" class="page" hidden>
     <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link aria-current="page">About</a><a class="zeo-btn" href="/settings/security" data-link>Security</a><a class="zeo-btn" href="/settings/updates" data-link>Updates</a></nav><h1>About</h1><dl><dt>Product</dt><dd>OpenDynamics</dd><dt>Version</dt><dd id="version" class="mono"></dd><dt>Build</dt><dd id="build" class="mono"></dd><dt>Licence</dt><dd>AGPL-3.0-only. Fonts: SIL Open Font License.</dd></dl></div>
   </section>
+  <section id="page-devices" class="page" hidden>
+    <div class="card zeo-card"><div class="card-head"><h1>Devices</h1><a class="zeo-btn" href="/devices/add" data-link>Add device</a></div><p>Revoking a device blocks future requests immediately.</p></div>
+    <div id="devices-list"></div>
+  </section>
+  <section id="page-pair" class="page" hidden><div class="card zeo-card">
+    <h1>Pair an agent</h1><p>Start pairing from your own CLI. Compare the server, role and entire key fingerprint before approving.</p>
+    <form id="device-form"><label>Request code <input id="device-code" autocomplete="off" required></label><button class="zeo-btn">Inspect request</button></form>
+    <pre id="device-preview"></pre><button id="device-approve" class="zeo-btn" hidden>Approve with passkey</button>
+    <p id="device-secret" role="status"></p><a href="/devices" data-link>Back to devices</a>
+  </div></section>
   <section id="page-security" class="page" hidden>
-    <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link>About</a><a class="zeo-btn" href="/settings/security" data-link aria-current="page">Security</a><a class="zeo-btn" href="/settings/updates" data-link>Updates</a></nav><h1>Security</h1>
+    <div class="card zeo-card"><nav class="tabs" aria-label="Settings"><a class="zeo-btn" href="/settings/about" data-link>About</a><a class="zeo-btn" href="/settings/security" data-link aria-current="page">Security</a><a class="zeo-btn" href="/settings/updates" data-link>Updates</a></nav><h1>Security</h1><a href="/devices" data-link>Manage agent devices</a>
       </div>
+    <div class="card zeo-card"><h2>OpenPassword</h2>
+      <p>OpenPassword sign-in is disabled pending interoperability testing.</p><form id="oidc-form" hidden><label>Application invite <input type="password" id="oidc-invite" autocomplete="off" required></label><button class="zeo-btn">Connect OpenPassword</button></form>
+      <p id="oidc-counter" role="status"></p><button id="oidc-finalize" class="zeo-btn" hidden>Finish after approval</button>
+    </div>
+    <div class="card zeo-card"><h2>Offline recovery</h2><p>Store these privately. Generating a set invalidates all previous codes. A successful reset invalidates the entire set.</p>
+      <button id="offline-generate" class="zeo-btn">Generate recovery codes</button>
+      <dialog id="offline-dialog"><h2>Save these one-time codes</h2><pre id="offline-list"></pre><button class="zeo-btn" id="offline-close">Done</button></dialog>
+    </div>
     <div id="security" class="card zeo-card" hidden><div class="card-head"><h2>Sign-in</h2><button type="button" id="sign-out" class="zeo-btn">Sign out</button></div>
       <div class="setting"><h3>Passkeys</h3><button type="button" id="passkey-add" class="zeo-btn">Add a passkey</button>
         <ul id="passkeys"></ul>

@@ -1,14 +1,16 @@
 // Application service over the store. All invariants that matter are enforced by the database;
 // this layer validates input, keeps originals, and orders the writes.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { lstatSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import { openDatabase, migrate } from "../../../packages/store/src/index.ts";
+import { openDatabase, schemaFingerprint, migrate } from "../../../packages/store/src/index.ts";
 import { businessKey, formatAmount, parseAmount } from "./money.ts";
 import { readRevolutCsv } from "../../../packages/connectors/src/revolut-csv.ts";
 import { suggestCategory } from "./categorize.ts";
 import { zip, type Entry } from "./zip.ts";
+
+const wireCounter=(value:bigint)=>value<=BigInt(Number.MAX_SAFE_INTEGER)?Number(value):value.toString();
 
 export class UserError extends Error {
   readonly status: number;
@@ -44,11 +46,13 @@ export class Books {
   private readonly objects: string;
   private readonly dataDir: string;
   readonly company: string;
-  private readonly reviewer: string;
+  private readonly owner: string;
+  private agentActor?:string;
+  private get reviewer(){return this.agentActor??this.owner}
 
   constructor(dataDir: string, opts: { company?: string; reviewer?: string } = {}) {
     this.company = opts.company ?? "dreamhuggers";
-    this.reviewer = opts.reviewer ?? "local-owner";
+    this.owner = opts.reviewer ?? "local-owner";
     this.dataDir = dataDir;
     this.objects = join(dataDir, "objects");
     mkdirSync(this.objects, { recursive: true, mode: 0o700 });
@@ -70,9 +74,180 @@ export class Books {
   private one<T>(sql: string, ...args: SQLInputValue[]): T | undefined { return this.stmt(sql).get(...args) as T | undefined; }
   private all<T>(sql: string, ...args: SQLInputValue[]): T[] { return this.stmt(sql).all(...args) as T[]; }
   private tx<T>(fn: () => T): T {
+    if(this.agentTransaction)return fn();
     this.db.exec("BEGIN IMMEDIATE");
     try { const out = fn(); this.db.exec("COMMIT"); return out; }
     catch (e) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw e; }
+  }
+
+  packRequest(from:string,to:string){
+    this.checkPeriod(from,to);
+    if(this.company!=="dreamhuggers")throw new UserError("unsupported export company");
+    return {streamPack:true,dir:this.dataDir,from,to};
+  }
+  fingerprint(){return schemaFingerprint(this.db)}
+  agentVersion(){
+    const {epoch,watermark}=this.position();
+    return epoch+"."+watermark;
+  }
+  private agentTransaction=false;
+  private attached=false;
+  private attachedFile?:{dev:number,ino:number};
+
+  // Include historical links and their reversals to detect an ABA transition.
+  entityVersion(kind:"document"|"entry",id:string){
+    const c=this.company;
+    const history=kind==="entry"
+      ? this.all("SELECT id,reverses_id FROM journal_entry WHERE company_id=? AND (id=? OR reverses_id=?) ORDER BY id",c,id,id)
+      : [
+        this.one("SELECT sha256 FROM document WHERE company_id=? AND id=?",c,id),
+        this.one("SELECT max(version) AS v FROM expense_review WHERE company_id=? AND document_id=?",c,id),
+        this.all(`WITH related(e) AS (
+          SELECT entry_id FROM expense_link WHERE company_id=? AND document_id=?
+          UNION SELECT entry_id FROM bank_match WHERE company_id=? AND document_id=?
+          UNION SELECT entry_id FROM credit_note WHERE company_id=? AND (invoice_document_id=? OR document_id=?)
+          UNION SELECT entry_id FROM advance_application WHERE company_id=? AND invoice_document_id=?
+        ) SELECT e,r.id FROM related LEFT JOIN journal_entry r ON r.company_id=? AND r.reverses_id=e ORDER BY e,r.id`,c,id,c,id,c,id,id,c,id,c)
+      ];
+    const epoch=this.epoch();
+    return kind+"."+createHash("sha256").update(JSON.stringify([epoch,c,kind,id,history],(_,v)=>typeof v==="bigint"?v.toString():v)).digest("hex");
+  }
+  // One Revolut source and one bank account exist today. Count append-only
+  // events, including reversals, so match -> undo cannot restore an old token.
+  private cachedBank?:{stamp:string,value:string};
+  private cachedWatermark?:{stamp:string,value:number};
+  // Compare on this connection only. Never cache a transaction's provisional state.
+  private snapshot<T>(read:(stamp?:string)=>T,stamp=true):T{
+    // An enclosing transaction (especially the writer) always recomputes.
+    if(this.db.isTransaction)return read();
+    this.db.exec("BEGIN DEFERRED");
+    try{
+      this.one("SELECT rootpage FROM main.sqlite_schema LIMIT 1");
+      const value=read(stamp?this.stamp():undefined);
+      this.db.exec("COMMIT");
+      return value;
+    }catch(e){
+      if(this.db.isTransaction)this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  agentStatus(){
+    return this.snapshot(stamp=>({
+      book_version:this.readPositionToken(stamp),bank_stream_version:this.readBank(stamp),
+      upload_version:this.uploadVersion(),book_fingerprint:this.fingerprint()
+    }));
+  }
+  private readPositionToken(stamp?:string){
+    const {epoch,watermark}=this.readPosition(stamp);
+    return epoch+"."+watermark;
+  }
+  private stamp(){
+    const external=this.one<{data_version:bigint}>("PRAGMA main.data_version")!.data_version;
+    const local=this.one<{n:bigint}>("SELECT total_changes() AS n")!.n;
+    return [this.epoch(),external,local].join("/");
+  }
+  bankVersion(){return this.snapshot(stamp=>this.readBank(stamp))}
+  private readBank(stamp?:string){
+    if(stamp&&this.cachedBank?.stamp===stamp)return this.cachedBank.value;
+    const counters=this.stmt(`WITH uses AS (
+      SELECT entry_id FROM bank_match WHERE company_id=:company
+      UNION ALL SELECT entry_id FROM advance WHERE company_id=:company
+      UNION ALL SELECT entry_id FROM opening_payment WHERE company_id=:company
+    ) SELECT
+      (SELECT count(*) FROM bank_import WHERE company_id=:company) AS imports,
+      (SELECT count(*) FROM bank_transaction WHERE company_id=:company) AS legs,
+      (SELECT count(*) FROM bank_category WHERE company_id=:company) AS categories,
+      (SELECT count(*) FROM uses) AS links,
+      (SELECT count(*) FROM uses u JOIN journal_entry r ON r.company_id=:company AND r.reverses_id=u.entry_id) AS undos`).get({":company":this.company});
+    const state=JSON.stringify([this.epoch(),this.company,"revolut-csv","1000",counters],(_,v)=>typeof v==="bigint"?v.toString():v);
+    const value="bank."+createHash("sha256").update(state).digest("hex");
+    if(stamp)this.cachedBank={stamp,value};
+    return value;
+  }
+  uploadVersion(){return "upload."+this.epoch()}
+  private epoch(){
+    const file=join(this.dataDir,"activity-epoch");
+    try{writeFileSync(file,randomUUID(),{flag:"wx",mode:0o600,flush:true})}catch(e){if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e}
+    return readFileSync(file,"utf8");
+  }
+  agentWrite(device:string,key:string,command:string,expected:string,request:string,hash:string,work:()=>unknown,reason="",scope?:()=>string){
+    if(!/^[a-zA-Z0-9._-]{1,128}$/.test(request))throw new UserError("invalid request id");
+    if(!this.attached){
+      if(this.one<{journal_mode:string}>("PRAGMA journal_mode")?.journal_mode!=="delete")throw new UserError("agent writes require rollback journaling",503);
+      const path=join(this.dataDir,"operations.sqlite");
+      const file=lstatSync(path,{throwIfNoEntry:false});
+      const marker=join(this.dataDir,"operations.required");
+      if(!file&&lstatSync(marker,{throwIfNoEntry:false}))throw new UserError("missing receipt database",503);
+      if(file&&(!file.isFile()||file.nlink!==1))throw new UserError("unsafe operations database",503);
+      this.run("ATTACH DATABASE ? AS operations",path);
+      if(this.one<{journal_mode:string}>("PRAGMA operations.journal_mode")?.journal_mode!=="delete"){
+        this.db.exec("DETACH DATABASE operations");
+        throw new UserError("agent receipts require rollback journaling",503);
+      }
+      this.db.exec("PRAGMA main.synchronous=FULL");
+      this.db.exec(`PRAGMA operations.synchronous=FULL;
+      CREATE TABLE IF NOT EXISTS operations.receipt(actor TEXT,device_key TEXT,request TEXT,action TEXT,hash TEXT,reason TEXT,reply TEXT,at TEXT,PRIMARY KEY(device_key,request)) STRICT;
+      CREATE TABLE IF NOT EXISTS operations.outbox(seq INTEGER PRIMARY KEY,device_key TEXT,request TEXT,hash TEXT) STRICT;`);
+      this.attachedFile=lstatSync(path);
+      if(!lstatSync(marker,{throwIfNoEntry:false})){
+        writeFileSync(marker,"v1\n",{flag:"wx",mode:0o600,flush:true});
+        const fd=openSync(this.dataDir,"r");try{fsyncSync(fd)}finally{closeSync(fd)}
+      }
+      this.attached=true;
+    }
+    return this.tx(()=>{
+      const live=lstatSync(join(this.dataDir,"operations.sqlite"),{throwIfNoEntry:false});
+      if(!live||live.dev!==this.attachedFile?.dev||live.ino!==this.attachedFile?.ino||live.nlink!==1)throw new UserError("receipt database replaced",503);
+      for(const db of ["main","operations"]){
+        if(this.one<{journal_mode:string}>("PRAGMA "+db+".journal_mode")?.journal_mode!=="delete"||
+          this.one<{synchronous:bigint}>("PRAGMA "+db+".synchronous")?.synchronous!==2n)
+          throw new UserError("unsafe agent durability mode",503);
+      }
+      const old=this.one<{hash:string;reply:string}>("SELECT hash,reply FROM operations.receipt WHERE device_key=? AND request=?",key,request);
+      if(old){if(old.hash!==hash)throw new UserError("request id reused with different content",409);return JSON.parse(old.reply)}
+      const observed=scope&&/^(document|entry|upload|bank)\./.test(expected)?scope():this.agentVersion();
+      if(observed!==expected)throw new UserError("book or entity version changed; reload before retrying",409);
+      this.agentTransaction=true;this.agentActor="device:"+device;
+      try{
+        const result=work();
+        const reply={device_id:device,request_id:request,command,book_version:this.agentVersion(),result};
+        this.run("INSERT INTO operations.receipt VALUES(?,?,?,?,?,?,?,?)",device,key,request,command,hash,reason,JSON.stringify(reply),new Date().toISOString());
+        this.run("INSERT INTO operations.outbox(device_key,request,hash) VALUES(?,?,?)",key,request,hash);
+        return reply;
+      }finally{this.agentTransaction=false;this.agentActor=undefined}
+    });
+  }
+  confirmAmount(doc:string,version:bigint,amount:bigint,currency:string){
+    if(!this.one("SELECT 1 FROM expense_review WHERE company_id=? AND document_id=? AND version=? AND amount=? AND currency=?",this.company,doc,version,amount,currency))
+      throw new UserError("review amount, currency or version changed",409);
+  }
+  reverseEntry(entry:string,date:string){
+    const doc=(table:string)=>this.one<{document_id:string}>(`SELECT document_id FROM ${table} WHERE company_id=? AND entry_id=?`,this.company,entry)?.document_id;
+    const inv=doc("expense_link");if(inv)return this.reverse(inv,date);
+    const payment=doc("bank_match");if(payment)return this.unmatch(payment,date);
+    const credit=doc("credit_note");if(credit)return this.reverseCreditNote(credit,date);
+    if(this.one("SELECT 1 FROM advance WHERE company_id=? AND entry_id=?",this.company,entry))return this.reverseAdvance(entry,date);
+    if(this.one("SELECT 1 FROM advance_application WHERE company_id=? AND entry_id=?",this.company,entry))return this.reverseApplication(entry,date);
+    if(this.one("SELECT 1 FROM opening_payment WHERE company_id=? AND entry_id=?",this.company,entry))return this.reverseOpeningPayment(entry,date);
+    if(this.openingBalances().some(x=>x.entryId===entry&&x.date===date))return this.reverseOpeningBalances(entry);
+    throw new UserError("entry cannot be reversed on this date",409);
+  }
+  entries(from:string,to:string,account?:string,id?:string){
+    const groups=new Map<string,any>();
+    for(const r of this.ledgerRows(from,to)){
+      if(id&&r.entry!==id)continue;
+      const item=groups.get(r.entry)??{entry_id:r.entry,seq:String(r.seq),date:r.date,currency:r.currency,lines:[]};
+      item.lines.push({account:r.code,debit_minor:String(r.debit),credit_minor:String(r.credit)});
+      groups.set(r.entry,item);
+    }
+    return [...groups.values()].filter(x=>!account||x.lines.some((l:any)=>l.account===account));
+  }
+  reportFile(name:string,from:string,to:string){
+    if(name==="ledger")return this.ledgerCsv(from,to);
+    const key=(name==="expenses"?"expense-report":name)+".csv";
+    const data=this.packFiles(from,to,false).find(f=>f.name===key);
+    if(!data)throw new UserError("unknown report");
+    return data.data.toString("utf8");
   }
 
   accounts() {
@@ -127,7 +302,7 @@ export class Books {
   }
 
   /** Manual entry: records what was typed as an extraction, then the review of it. */
-  review(id: string, input: ReviewInput): { version: number } {
+  review(id: string, input: ReviewInput): { version: number|string } {
     const vendor = businessKey(input.vendor), number = businessKey(input.number);
     if (!vendor || !number || vendor.length > 200 || number.length > 200) throw new UserError("vendor and invoice number are required (max 200 characters)");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new UserError("date must be YYYY-MM-DD");
@@ -144,7 +319,7 @@ export class Books {
       this.run("INSERT INTO expense_extraction VALUES (?,?,?,?,?)", this.company, id, ev, JSON.stringify({ source: "manual", ...input }), now);
       this.run("INSERT INTO expense_review VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         this.company, id, rv, ev, this.reviewer, now, vendor, number, input.date, input.currency, amount, input.expenseAccount, "payables");
-      return { version: Number(rv) };
+      return { version: wireCounter(rv) };
     });
   }
 
@@ -252,7 +427,7 @@ export class Books {
     return this.refusals(() => {
       const t = this.latestBank().find((x) => x.upstream_id === input.bankId && x.currency === input.currency);
       if (!t || BigInt(t.revision) !== input.revision) throw new UserError("that bank row changed or is missing; reload and choose again", 409);
-      if (t.state !== "COMPLETED" || t.fee !== 0n || t.amount >= 0n) throw new UserError("only a completed payment out, without a fee, can be an advance", 409);
+      if (t.state !== "COMPLETED" || !t.feeReported || t.fee !== 0n || t.amount >= 0n) throw new UserError("only a completed payment out, without a fee, can be an advance", 409);
       return { advanceId: this.postPair("supplier-advances", "bank", -t.amount, t.currency, t.booked_date!, "supplier advance", (entry) =>
         this.run("INSERT INTO advance VALUES (?,?,?,'revolut-csv',?,?,?,?,?,?)",
           this.company, entry, vendor, t.upstream_id, t.currency, t.revision, -t.amount, this.reviewer, new Date().toISOString())) };
@@ -519,7 +694,7 @@ export class Books {
   }
 
   private paysOpening(t: ReturnType<Books["latestBank"]>[number]): boolean {
-    if (t.state !== "COMPLETED" || t.fee !== 0n || t.amount >= 0n) return false;
+    if (t.state !== "COMPLETED" || !t.feeReported || t.fee !== 0n || t.amount >= 0n) return false;
     const opened = this.one<{ d: string }>(
       `SELECT e.accounting_date AS d FROM opening_balance o JOIN journal_entry e ON e.company_id = o.company_id AND e.id = o.entry_id
        WHERE o.company_id = ? AND o.currency = ? AND NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.company_id = o.company_id AND r.reverses_id = o.entry_id)`,
@@ -630,10 +805,10 @@ export class Books {
     const due = v.amount - this.credited(documentId, "payables") - this.applied(documentId);
     const floor = this.paymentFloor(documentId);
     return (bank ?? this.latestBank())
-      .filter((t) => t.state === "COMPLETED" && t.fee === 0n && due > 0n && t.amount === -due && t.booked_date! >= floor && t.currency === v.currency &&
+      .filter((t) => t.state === "COMPLETED" && t.feeReported && t.fee === 0n && due > 0n && t.amount === -due && t.booked_date! >= floor && t.currency === v.currency &&
         t.booked_date! >= from && t.booked_date! <= to && this.rowUse(t.upstream_id, t.currency) === null &&
         t.booked_date! >= invoiceUndone && t.booked_date! >= this.rowFreeFrom(t.upstream_id, t.currency))
-      .map((t) => ({ id: t.upstream_id, currency: t.currency, revision: Number(t.revision), date: t.booked_date!,
+      .map((t) => ({ id: t.upstream_id, currency: t.currency, revision: wireCounter(t.revision), date: t.booked_date!,
         amount: formatAmount(t.amount), description: t.description, namesVendor: businessKey(t.description).includes(v.vendor_key) }));
   }
 
@@ -679,11 +854,14 @@ export class Books {
    * row count is a sequence; the epoch is made once per data directory.
    */
   position(): { epoch: string; watermark: number } {
+    return this.snapshot(stamp=>this.readPosition(stamp));
+  }
+  private readPosition(stamp?:string){
+    if(stamp&&this.cachedWatermark?.stamp===stamp)return {epoch:this.epoch(),watermark:this.cachedWatermark.value};
     const tables = this.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'");
     const watermark = tables.reduce((sum, t) => sum + Number(this.one<{ n: bigint }>(`SELECT count(*) AS n FROM "${t.name}"`)!.n), 0);
-    const file = join(this.dataDir, "activity-epoch");
-    try { writeFileSync(file, randomUUID(), { flag: "wx", mode: 0o600 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
-    return { epoch: readFileSync(file, "utf8"), watermark };
+    if(stamp)this.cachedWatermark={stamp,value:watermark};
+    return { epoch:this.epoch(),watermark };
   }
 
   documents() {
@@ -716,7 +894,7 @@ export class Books {
         paidOn: paid?.date ?? null,
         // The ledger's own supplier key, so the screen matches advances exactly as posting does.
         supplierKey: r?.vendor_key ?? null,
-        review: r ? { version: Number(r.version), vendor: r.vendor, number: r.number, date: r.accounting_date, currency: r.currency, amount: formatAmount(r.amount), expenseAccount: r.expense_account_id } : null,
+        review: r ? { version: wireCounter(r.version), vendor: r.vendor, number: r.number, date: r.accounting_date, currency: r.currency, amount: formatAmount(r.amount), expenseAccount: r.expense_account_id } : null,
       };
     });
   }
@@ -725,6 +903,7 @@ export class Books {
   importRevolut(bytes: Buffer): { added: number; unchanged: number } {
     let legs: ReturnType<typeof readRevolutCsv>;
     try { legs = readRevolutCsv(bytes); } catch (e) { throw new UserError((e as Error).message); }
+    if(legs.some(l=>l.fee===null&&!["PENDING","REVERTED"].includes(l.state)))throw new UserError("unreported Fee: provide an export with explicit fees, nothing was imported",422);
     const sha = createHash("sha256").update(bytes).digest("hex");
     return this.tx(() => {
       // A file seen before still has its rows checked: it may now be older than what is stored.
@@ -742,16 +921,31 @@ export class Books {
         if (seen) throw new UserError(`transaction ${l.upstreamId} (${l.currency}) matches an older version than the one stored: nothing was imported`, 409);
         const rev = this.one<{ v: bigint }>(`SELECT COALESCE(max(revision), 0) + 1 AS v FROM bank_transaction WHERE ${where}`, ...key)!.v;
         this.run("INSERT INTO bank_transaction VALUES (?,'revolut-csv',?,?,?,?,?,?,?,?,?,?)",
-          this.company, l.upstreamId, l.currency, rev, sha, l.contentSha256, l.state, l.bookedDate, l.amount, l.fee, l.description);
+          this.company, l.upstreamId, l.currency, rev, sha, l.contentSha256, l.state, l.bookedDate, l.amount, l.fee??0n, l.description);
         added++;
       }
       return { added, unchanged: legs.length - added };
     });
   }
 
-  private latestBank() {
-    return this.all<{ upstream_id: string; currency: string; state: string; booked_date: string | null; amount: bigint; fee: bigint; description: string; category: string | null; previous: string | null; revision: bigint }>(
-      `SELECT t.upstream_id, t.currency, t.state, t.booked_date, t.amount, t.fee, t.description,
+  // Derived from immutable, verified CSV bytes. Never persist a second
+  // authority for whether a fee can qualify for settlement. Keep only
+  // explicit zero digests. The historical SQL column cannot store null.
+  private readonly explicitZeros=new Map<string,Buffer>();
+  private feeBytes=0;
+  private rememberZeros(key:string,index:Buffer){
+    if(this.explicitZeros.has(key))return;
+    while(this.explicitZeros.size>=4096||this.feeBytes+index.length>32*1024*1024){
+      const oldest=this.explicitZeros.keys().next().value!;
+      this.feeBytes-=this.explicitZeros.get(oldest)!.length;
+      this.explicitZeros.delete(oldest);
+    }
+    this.explicitZeros.set(key,index);
+    this.feeBytes+=index.length;
+  }
+  private latestBank(audit=false) {
+    const rows=this.all<{ import_sha256:string; content_sha256:string; upstream_id: string; currency: string; state: string; booked_date: string | null; amount: bigint; fee: bigint; description: string; category: string | null; previous: string | null; revision: bigint }>(
+      `SELECT t.import_sha256,t.content_sha256,t.upstream_id, t.currency, t.state, t.booked_date, t.amount, t.fee, t.description,
          t.revision,
          (SELECT c.account_id FROM bank_category c WHERE c.company_id = t.company_id AND c.provider = t.provider
             AND c.upstream_id = t.upstream_id AND c.currency = t.currency AND c.revision = t.revision ORDER BY c.version DESC LIMIT 1) AS category,
@@ -760,23 +954,74 @@ export class Books {
        FROM bank_transaction t WHERE t.company_id = ? AND t.revision = (SELECT max(revision) FROM bank_transaction x
          WHERE x.company_id = t.company_id AND x.provider = t.provider AND x.upstream_id = t.upstream_id AND x.currency = t.currency)
        ORDER BY t.booked_date DESC, t.upstream_id, t.currency`, this.company);
+    // Historical blanks were stored as 0. Authenticate source and identify
+    // the exact revision before allowing any zero-fee use.
+    // Keep request-local references even if the bounded cross-request cache evicts.
+    const evidence=new Map<string,Buffer>();
+    return rows.map(t=>{
+      if(t.fee!==0n)return {...t,feeReported:true};
+      let reported=evidence.get(t.import_sha256)??(audit?undefined:this.explicitZeros.get(t.import_sha256));
+      if(!reported){
+        const raw=this.one<{source:Uint8Array}>("SELECT source FROM bank_import WHERE company_id=? AND sha256=?",this.company,t.import_sha256)?.source;
+        if(!raw||createHash("sha256").update(raw).digest("hex")!==t.import_sha256)throw new UserError("damaged source CSV",422);
+        reported=Buffer.from(readRevolutCsv(raw).filter(l=>l.fee===0n).map(l=>l.contentSha256).sort().join(""),"hex");
+        if(!audit)this.rememberZeros(t.import_sha256,reported);
+      }
+      evidence.set(t.import_sha256,reported);
+      const needle=Buffer.from(t.content_sha256,"hex");
+      let lo=0,hi=reported.length/32;
+      while(lo<hi){
+        const mid=(lo+hi)>>>1;
+        if(needle.compare(reported,mid*32,mid*32+32)>0)lo=mid+1;
+        else hi=mid;
+      }
+      const feeReported=needle.length===32&&lo*32<reported.length&&needle.compare(reported,lo*32,lo*32+32)===0;
+      return {...t,feeReported};
+    });
   }
 
   bankTransactions() {
+    return this.snapshot(()=>this.bankRows(),false);
+  }
+
+  private bankRows() {
+    // Compute usage and the last reversal date once in the same snapshot
+    // as the imported revisions. Mutation paths still recheck under the writer.
+    const key=(row:{currency:string;upstream_id:string})=>JSON.stringify([row.currency,row.upstream_id]);
+    const history=this.all<{currency:string;upstream_id:string;provider:string;kind:"advance"|"payment"|"opening";undo:string|null;entry_id:string;amount:bigint|null;date:string}>(
+      `SELECT u.currency,u.upstream_id,u.provider,u.kind,r.accounting_date AS undo,
+              u.entry_id,p.amount,e.accounting_date AS date
+       FROM bank_row_use u
+       JOIN journal_entry e ON e.company_id=u.company_id AND e.id=u.entry_id
+       LEFT JOIN journal_entry r ON r.company_id=u.company_id AND r.reverses_id=u.entry_id
+       LEFT JOIN opening_payment p ON u.kind='opening' AND p.company_id=u.company_id AND p.entry_id=u.entry_id
+       WHERE u.company_id=?`,this.company);
+    const active=new Map<string,typeof history[number]>(),free=new Map<string,string>();
+    for(const h of history){
+      const id=key(h);
+      if(h.undo!==null){
+        if(h.undo>(free.get(id)??""))free.set(id,h.undo);
+      }else if(h.provider==="revolut-csv"){
+        if(active.has(id))throw new UserError("multiple active uses of a bank row",409);
+        active.set(id,h);
+      }
+    }
+    const openingCurrencies=new Set(this.all<{currency:string}>("SELECT DISTINCT currency FROM opening_balance WHERE company_id=?",this.company).map(x=>x.currency));
     const rows = this.latestBank(), byText = new Map<string, string>();
     // The category last confirmed for the same bank wording is the suggestion for the next one.
     for (const t of rows) if (t.category && !byText.has(businessKey(t.description))) byText.set(businessKey(t.description), t.category);
     return rows.map((t) => {
-      const usedAs = this.rowUse(t.upstream_id, t.currency);
-      const canRecordAdvance = usedAs === null && t.state === "COMPLETED" && t.amount < 0n && t.fee === 0n
+      const id=key(t),use=active.get(id);
+      const usedAs=use?.kind==="opening"?"opening payment":use?.kind??null;
+      const canRecordAdvance = usedAs === null && t.state === "COMPLETED" && t.amount < 0n && t.feeReported && t.fee === 0n
         && t.booked_date !== null
-        && t.booked_date >= this.rowFreeFrom(t.upstream_id, t.currency);
-      const paid = usedAs === "opening payment" ? this.openingPaymentOfRow(t.upstream_id, t.currency) : undefined;
+        && t.booked_date >= (free.get(id)??"");
+      const paid = use?.kind==="opening" ? use : undefined;
       return {
-        usedAs, canRecordAdvance, paysOpening: this.paysOpening(t), openingPayment: paid ? { id: paid.entry_id, amount: formatAmount(paid.amount), date: paid.date } : null,
+        usedAs, canRecordAdvance, paysOpening: openingCurrencies.has(t.currency) && this.paysOpening(t), openingPayment: paid ? { id: paid.entry_id, amount: formatAmount(paid.amount!), date: paid.date } : null,
         id: t.upstream_id, currency: t.currency, state: t.state, date: t.booked_date, amount: formatAmount(t.amount),
-        fee: formatAmount(t.fee), description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? byText.get(businessKey(t.description)) ?? suggestCategory(t.description),
-        revision: Number(t.revision), changed: !t.category && t.previous !== null,
+        fee: t.feeReported ? formatAmount(t.fee) : null, description: t.description, category: t.category, suggestion: t.category ? null : t.previous ?? byText.get(businessKey(t.description)) ?? suggestCategory(t.description),
+        revision: wireCounter(t.revision), changed: !t.category && t.previous !== null,
       };
     });
   }
@@ -798,10 +1043,14 @@ export class Books {
     });
   }
 
-  private ledgerRows(from: string, to: string) {
+  private checkPeriod(from: string, to: string) {
     for (const d of [from, to])
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !new Date(`${d}T00:00:00Z`).toJSON()?.startsWith(d)) throw new UserError("from and to must be real dates, YYYY-MM-DD");
     if (from > to) throw new UserError("from must not be after to");
+  }
+
+  private ledgerRows(from: string, to: string) {
+    this.checkPeriod(from, to);
     // A reversal carries the vendor, number and original of the entry it reverses.
     return this.all<{ date: string; seq: bigint; entry: string; currency: string; code: string; name: string; type: string; debit: bigint; credit: bigint; vendor: string | null; number: string | null; sha256: string | null }>(
       `SELECT e.accounting_date AS date, e.seq, e.id AS entry, e.currency, a.code, a.name, a.type, l.debit, l.credit,
@@ -825,6 +1074,10 @@ export class Books {
    * expenses and bank outflows overlap, so they are reported side by side and never added together.
    */
   expenseReport(from: string, to: string) {
+    return this.expensesFrom(from, to, this.ledgerRows(from, to), this.latestBank());
+  }
+
+  private expensesFrom(from: string, to: string, period: ReturnType<Books["ledgerRows"]>, bankRows: ReturnType<Books["latestBank"]>) {
     const add = (m: Map<string, { currency: string; account: string; net: bigint }>, currency: string, account: string, v: bigint) => {
       const key = JSON.stringify([currency, account]);
       const cur = m.get(key) ?? { currency, account, net: 0n };
@@ -832,10 +1085,10 @@ export class Books {
       m.set(key, cur);
     };
     const ledger = new Map<string, { currency: string; account: string; net: bigint }>();
-    for (const r of this.ledgerRows(from, to)) if (r.type === "expense") add(ledger, r.currency, `${r.code} ${r.name}`, r.debit - r.credit);
+    for (const r of period) if (r.type === "expense") add(ledger, r.currency, `${r.code} ${r.name}`, r.debit - r.credit);
     const names = new Map(this.accounts().map((a) => [a.id, `${a.code} ${a.name}`]));
     const bank = new Map<string, { currency: string; account: string; net: bigint }>();
-    for (const t of this.latestBank()) {
+    for (const t of bankRows) {
       if (t.state !== "COMPLETED" || t.booked_date! < from || t.booked_date! > to || t.amount >= 0n) continue;
       add(bank, t.currency, t.category ? names.get(t.category)! : "Uncategorized", -t.amount);
     }
@@ -845,7 +1098,11 @@ export class Books {
   }
 
   ledgerCsv(from: string, to: string): string {
-    const lines = this.ledgerRows(from, to).map((r) => [
+    return this.formatLedger(this.ledgerRows(from, to));
+  }
+
+  private formatLedger(period: ReturnType<Books["ledgerRows"]>) {
+    const lines = period.map((r) => [
       r.date, String(r.seq), r.entry, r.currency, r.code, r.name, formatAmount(r.debit), formatAmount(r.credit), r.vendor ?? "", r.number ?? "", r.sha256 ?? "",
     ].map(cell).join(","));
     return ["date,seq,entry,currency,account_code,account_name,debit,credit,vendor_key,invoice_number_key,original_sha256", ...lines].join("\r\n") + "\r\n";
@@ -857,16 +1114,26 @@ export class Books {
    * cannot show that every document or bank row was imported.
    */
   accountantPack(from: string, to: string): Buffer {
+    return zip(this.packFiles(from,to,true));
+  }
+  private packFiles(from:string,to:string,includeOriginals:boolean):Entry[]{
     // One read transaction, so every file describes the same state.
     return this.tx(() => {
       // `amountColumn` holds formatAmount output, which stays a number even when negative.
       const csv = (header: string, rows: string[][], amountColumn = -1) =>
         Buffer.from([header, ...rows.map((r) => r.map((v, i) => (i === amountColumn ? `"${v}"` : cell(v))).join(","))].join("\r\n") + "\r\n");
-      const report = this.expenseReport(from, to);
+      this.checkPeriod(from, to);
       const balance = new Map<string, { currency: string; code: string; name: string; type: string; net: bigint }>();
       const history = this.ledgerRows("0001-01-01", to);
+      const period = history.filter((r) => r.date >= from);
+      const bank = this.latestBank(true);
+      const report = this.expensesFrom(from, to, period, bank);
+      const byAccount = new Map<string, typeof history>();
       for (const r of history) {
         const key = JSON.stringify([r.currency, r.code]);
+        const bucket = byAccount.get(key) ?? [];
+        bucket.push(r);
+        byAccount.set(key, bucket);
         const v = balance.get(key) ?? { currency: r.currency, code: r.code, name: r.name, type: r.type, net: 0n };
         v.net += r.debit - r.credit;
         balance.set(key, v);
@@ -889,7 +1156,7 @@ export class Books {
         ];
       });
       const general = accounts.flatMap((a) => {
-        const lines = history.filter((r) => r.currency === a.currency && r.code === a.code);
+        const lines = byAccount.get(JSON.stringify([a.currency, a.code]))!;
         let net = lines.reduce((n, r) => (r.date < from ? n + r.debit - r.credit : n), 0n);
         const head = [a.currency, a.code, a.name];
         return [[...head, from, "", "Brought forward", "", "", formatAmount(net)],
@@ -900,7 +1167,7 @@ export class Books {
       });
       // Reconciliation is reported as of the period end, like the trial balance. Bank row versions are
       // always the latest imported; there is no history of them by date.
-      const matched = this.matchesAsOf(to), open = this.invoicesAsOf(to), bank = this.latestBank();
+      const matched = this.matchesAsOf(to), open = this.invoicesAsOf(to);
       const paid = new Set(matched.map((m) => m.document_id));
       const openingPaid = this.openingPaymentsAsOf(to);
       // Invoices owing nothing at the period end (credit notes, applied advances) need no payment.
@@ -921,16 +1188,16 @@ export class Books {
          GROUP BY a.entry_id`, this.company, to);
       const rowKey = (id: string, currency: string) => JSON.stringify([id, currency]);
       const rows = new Map(bank.map((t) => [rowKey(t.upstream_id, t.currency), t]));
-      const matchOf = new Map(matched.map((m) => [rowKey(m.upstream_id, m.currency), m]));
+      const used = new Set([...matched, ...advances, ...openingPaid].map((m) => rowKey(m.upstream_id, m.currency)));
       const inPeriod = (date: string | null) => date === null || (date >= from && date <= to);
       const describe = (t: (typeof bank)[number]) =>
-        `${t.booked_date ?? "undated"} ${t.state} ${t.currency} ${formatAmount(t.amount)} fee ${formatAmount(t.fee)} category ${t.category ?? "none"}`;
-      const originals = new Set(this.ledgerRows(from, to).flatMap((r) => (r.sha256 ? [r.sha256] : [])));
+        `${t.booked_date ?? "undated"} ${t.state} ${t.currency} ${formatAmount(t.amount)} fee ${t.feeReported?formatAmount(t.fee):"unreported"} category ${t.category ?? "none"}`;
+      const originals = new Set(period.flatMap((r) => (r.sha256 ? [r.sha256] : [])));
       const docs = this.all<{ id: string; sha256: string; media_type: string }>(
         "SELECT id, sha256, media_type FROM document WHERE company_id = ? ORDER BY sha256", this.company);
       const files: Entry[] = [
         { name: "README.txt", data: Buffer.from(`OpenDynamics accountant pack, ${from} to ${to}\r\n\r\nWorking records only, not a tax return. No GST treatment, no SGD conversion. Opening balances are included only if entered.\r\nCompleteness is only relative to what was added to this register.\r\nLedger expenses and bank outflows overlap: do not add them.\r\nbalance-sheet.csv is per currency as of the period end, from ledger entries only: its bank figure is not a statement balance. No year has been closed, so Result to date covers every entry so far.\r\ngeneral-ledger.csv lists each account's balance brought forward to the period start and every line in the period, with a running balance (debits positive).\r\nReconciliation is only the one-to-one payment matches you confirmed; plus payments against the opening amount owed; no fees, FX, partial payments of an invoice or statement balance check. A category is not a match: unresolved.csv lists unpaid invoices (those cleared by credit notes or advances are left out; unused supplier advances are listed; amounts credited after payment are on account 1200) and matched status as of the period end, unmatched bank rows dated in this period or undated, and matched rows that changed since. Other rows dated outside the period are not listed. Unposted documents, bank row versions and categories are as they are today.\r\nmanifest.json lists the SHA-256 of every other file.\r\n`) },
-        { name: "ledger.csv", data: Buffer.from(this.ledgerCsv(from, to)) },
+        { name: "ledger.csv", data: Buffer.from(this.formatLedger(period)) },
         { name: "trial-balance.csv", data: csv("currency,account_code,account_name,net_debit_as_of_end", accounts.map((v) => [v.currency, v.code, v.name, formatAmount(v.net)]), 3) },
         { name: "balance-sheet.csv", data: csv("currency,section,account_code,account_name,amount_as_of_end", sheet, 4) },
         { name: "general-ledger.csv", data: csv("currency,account_code,account_name,date,seq,entry,debit,credit,net_debit_balance", general, 8) },
@@ -950,10 +1217,7 @@ export class Books {
             this.company, to, to).map((m) => ["payment_before_invoice", m.document_id, m.upstream_id]),
           // A category is not a match. Changed rows are listed if the row OR its payment falls in the period.
           ...bank.flatMap((t) => {
-            const m = matchOf.get(rowKey(t.upstream_id, t.currency));
-            const advanced = advances.some((a) => a.upstream_id === t.upstream_id && a.currency === t.currency);
-            const opening = openingPaid.some((p) => p.upstream_id === t.upstream_id && p.currency === t.currency);
-            return !m && !advanced && !opening && inPeriod(t.booked_date) ? [["bank_unreconciled", t.upstream_id, describe(t)]] : [];
+            return !used.has(rowKey(t.upstream_id, t.currency)) && inPeriod(t.booked_date) ? [["bank_unreconciled", t.upstream_id, describe(t)]] : [];
           }),
           ...matched.flatMap((m) => {
             const t = rows.get(rowKey(m.upstream_id, m.currency))!;
@@ -972,11 +1236,12 @@ export class Books {
           }),
           ...advances.filter((a) => a.left > 0n).map((a) => ["advance_unapplied", a.upstream_id, `${a.vendor_key} ${a.currency} ${formatAmount(a.left)}`])]) },
       ];
+      if(!includeOriginals)return files;
       const extension: Record<string, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" };
       // content() re-hashes each original, so a damaged file fails the export instead of shipping.
       for (const d of docs) if (originals.has(d.sha256)) files.push({ name: `originals/${d.sha256}.${extension[d.media_type]}`, data: this.content(d.id).bytes });
       const manifest = { from, to, files: files.map((f) => ({ name: f.name, bytes: f.data.length, sha256: createHash("sha256").update(f.data).digest("hex") })) };
-      return zip([...files, { name: "manifest.json", data: Buffer.from(JSON.stringify(manifest, null, 2) + "\n") }]);
+      return [...files, { name: "manifest.json", data: Buffer.from(JSON.stringify(manifest, null, 2) + "\n") }];
     });
   }
 
